@@ -336,48 +336,217 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  void _showTracksSheet() {
-    _resetHideTimer();
-    final tracks = _player.state.tracks;
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
+  String _formatTrackLabel(String? title, String? language, String id) {
+    final t = title?.trim();
+    final l = language?.trim();
+    if ((t == null || t.isEmpty) && (l == null || l.isEmpty)) {
+      if (id == 'auto') return '自动';
+      if (id == 'no') return '关闭 / 无';
+      return id.isEmpty ? '未知轨道' : '轨道 #$id';
+    }
+    final parts = <String>[];
+    if (t != null && t.isNotEmpty) parts.add(t);
+    if (l != null && l.isNotEmpty && l != t) parts.add(l);
+    if (id.isNotEmpty && id != 'auto' && id != 'no') {
+      return '${parts.join(' · ')} (#$id)';
+    }
+    return parts.join(' · ');
+  }
+
+  Widget _buildTrackRow({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected
+              ? const Color(0xFF4F8EF7).withValues(alpha: 0.16)
+              : Colors.transparent,
+          border: const Border(
+            bottom: BorderSide(color: Colors.white10, width: 0.5),
+          ),
+        ),
+        child: Row(
           children: [
-            const ListTile(
-              title: Text('音轨', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-            ...tracks.audio.map(
-              (a) => ListTile(
-                title: Text(a.title ?? a.language ?? a.id),
-                trailing:
-                    _player.state.track.audio == a ? const Icon(Icons.check) : null,
-                onTap: () {
-                  _player.setAudioTrack(a);
-                  Navigator.pop(ctx);
-                },
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.2,
+                  color: selected ? const Color(0xFF8AB4FF) : Colors.white.withValues(alpha: 0.9),
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                ),
               ),
             ),
-            const Divider(),
-            const ListTile(
-              title: Text('字幕', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-            ...tracks.subtitle.map(
-              (s) => ListTile(
-                title: Text(s.title ?? s.language ?? s.id),
-                trailing: _player.state.track.subtitle == s
-                    ? const Icon(Icons.check)
-                    : null,
-                onTap: () {
-                  _player.setSubtitleTrack(s);
-                  Navigator.pop(ctx);
-                },
+            if (selected)
+              const Padding(
+                padding: EdgeInsets.only(left: 6),
+                child: Icon(Icons.check_rounded, size: 16, color: Color(0xFF4F8EF7)),
               ),
-            ),
           ],
         ),
       ),
+    );
+  }
+
+  void _showTracksSheet() {
+    _resetHideTimer();
+    final tracks = _player.state.tracks;
+    final screenSize = MediaQuery.of(context).size;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF141923),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      constraints: BoxConstraints(
+        maxHeight: screenSize.height * 0.86,
+        maxWidth: 780,
+      ),
+      builder: (ctx) {
+        var currentAudio = _player.state.track.audio;
+        var currentSub = _player.state.track.subtitle;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              top: false,
+              child: SizedBox(
+                height: screenSize.height * 0.82,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                      child: Row(
+                        children: [
+                          const Text(
+                            '音轨与字幕',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            icon: const Icon(Icons.close_rounded, size: 18, color: Colors.white70),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                            tooltip: '关闭',
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1, color: Colors.white12),
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  color: Colors.white.withValues(alpha: 0.04),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.audiotrack_rounded, size: 14, color: Color(0xFF4F8EF7)),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        '音轨 (${tracks.audio.length})',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white70,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Divider(height: 1, color: Colors.white12),
+                                Expanded(
+                                  child: ListView.builder(
+                                    padding: EdgeInsets.zero,
+                                    itemCount: tracks.audio.length,
+                                    itemBuilder: (_, i) {
+                                      final a = tracks.audio[i];
+                                      return _buildTrackRow(
+                                        label: _formatTrackLabel(a.title, a.language, a.id),
+                                        selected: currentAudio == a,
+                                        onTap: () {
+                                          _player.setAudioTrack(a);
+                                          setSheetState(() => currentAudio = a);
+                                        },
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const VerticalDivider(width: 1, color: Colors.white12),
+                          Expanded(
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  color: Colors.white.withValues(alpha: 0.04),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.subtitles_rounded, size: 14, color: Color(0xFF4F8EF7)),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        '字幕 (${tracks.subtitle.length})',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white70,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Divider(height: 1, color: Colors.white12),
+                                Expanded(
+                                  child: ListView.builder(
+                                    padding: EdgeInsets.zero,
+                                    itemCount: tracks.subtitle.length,
+                                    itemBuilder: (_, i) {
+                                      final s = tracks.subtitle[i];
+                                      return _buildTrackRow(
+                                        label: _formatTrackLabel(s.title, s.language, s.id),
+                                        selected: currentSub == s,
+                                        onTap: () {
+                                          _player.setSubtitleTrack(s);
+                                          setSheetState(() => currentSub = s);
+                                        },
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
