@@ -9,6 +9,7 @@ import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
+import '../models/playback_settings.dart';
 import 'app_logger.dart';
 import 'media_history_service.dart';
 import 'smb_stream_proxy.dart';
@@ -26,7 +27,7 @@ class ThumbnailService {
   int _generation = 0;
   bool _pausedForPlayback = false;
 
-  static const int _maxWorkers = 3;
+  int _maxWorkers = 1;
   int _activeWorkers = 0;
   final Queue<Completer<void>> _waitQueue = Queue();
   final Set<String> _visibleKeys = {};
@@ -49,6 +50,15 @@ class ThumbnailService {
     if (paused) {
       cancelPending();
     }
+  }
+
+  void setMaxWorkers(int count) {
+    _maxWorkers = count.clamp(1, 3);
+  }
+
+  Future<void> cancelPendingAsync() async {
+    cancelPending();
+    await FFmpegKit.cancel().catchError((_) {});
   }
 
   void cancelPending() {
@@ -212,6 +222,7 @@ class ThumbnailService {
   }
 
   Future<void> _acquireSlot() async {
+    _maxWorkers = (await PlaybackSettings.load()).thumbnailConcurrency;
     if (_activeWorkers < _maxWorkers) {
       _activeWorkers++;
       return;

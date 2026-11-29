@@ -73,7 +73,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   Future<void> _loadDirectory({bool isRefresh = false}) async {
-    ThumbnailService.instance.cancelPending();
+    if (isRefresh) {
+      await ThumbnailService.instance.cancelPendingAsync();
+    } else {
+      ThumbnailService.instance.cancelPending();
+    }
     if (!isRefresh) {
       setState(() {
         _loading = true;

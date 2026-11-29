@@ -10,22 +10,26 @@ class PlaybackSettings {
   final int cacheSeconds;
   final int bufferSizeMb;
   final bool stopBufferOnExit;
+  final int thumbnailConcurrency;
 
   const PlaybackSettings({
     this.cacheSeconds = 15,
     this.bufferSizeMb = 1024,
     this.stopBufferOnExit = true,
+    this.thumbnailConcurrency = 1,
   });
 
   PlaybackSettings copyWith({
     int? cacheSeconds,
     int? bufferSizeMb,
     bool? stopBufferOnExit,
+    int? thumbnailConcurrency,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
       bufferSizeMb: bufferSizeMb ?? this.bufferSizeMb,
       stopBufferOnExit: stopBufferOnExit ?? this.stopBufferOnExit,
+      thumbnailConcurrency: (thumbnailConcurrency ?? this.thumbnailConcurrency).clamp(1, 3),
     );
   }
 
@@ -33,6 +37,7 @@ class PlaybackSettings {
         'cacheSeconds': cacheSeconds,
         'bufferSizeMb': bufferSizeMb,
         'stopBufferOnExit': stopBufferOnExit,
+        'thumbnailConcurrency': thumbnailConcurrency,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -40,6 +45,7 @@ class PlaybackSettings {
       cacheSeconds: (json['cacheSeconds'] as num?)?.toInt() ?? 15,
       bufferSizeMb: (json['bufferSizeMb'] as num?)?.toInt() ?? 1024,
       stopBufferOnExit: json['stopBufferOnExit'] as bool? ?? true,
+      thumbnailConcurrency: ((json['thumbnailConcurrency'] as num?)?.toInt() ?? 1).clamp(1, 3),
     );
   }
 

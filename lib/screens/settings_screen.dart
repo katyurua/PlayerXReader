@@ -613,6 +613,25 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         onChanged: (v) =>
                             _update(_settings.copyWith(stopBufferOnExit: v)),
                       ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.photo_library_outlined),
+                        title: const Text('缩略图提取并发数'),
+                        subtitle: Text('${_settings.thumbnailConcurrency} 路（默认 1 路，低带宽占用）'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickIntOption(
+                          title: '缩略图提取并发数',
+                          options: const [1, 2, 3],
+                          current: _settings.thumbnailConcurrency,
+                          unit: '路',
+                          onSelected: (v) async {
+                            ThumbnailService.instance.setMaxWorkers(v);
+                            await _update(
+                              _settings.copyWith(thumbnailConcurrency: v),
+                            );
+                          },
+                        ),
+                      ),
                     ],
                   ),
                 ),
