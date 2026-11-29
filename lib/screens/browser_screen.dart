@@ -15,6 +15,8 @@ import 'player_screen.dart';
 
 enum _SortMode { name, size, date }
 
+enum _ViewMode { list, grid, bookshelf }
+
 class BrowserScreen extends StatefulWidget {
   final String title;
   final MediaSourceType sourceType;
@@ -39,7 +41,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   List<BrowserItem> _items = [];
   bool _loading = true;
   String? _error;
-  bool _isGrid = false;
+  _ViewMode _viewMode = _ViewMode.list;
   _SortMode _sortMode = _SortMode.name;
   int _refreshNonce = 0;
   String? _latestPlayedKey;
@@ -239,9 +241,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
           ),
           actions: [
             IconButton(
-              icon: Icon(_isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded),
-              tooltip: '切换视图',
-              onPressed: () => setState(() => _isGrid = !_isGrid),
+              icon: Icon(
+                _viewMode == _ViewMode.list
+                    ? Icons.view_list_rounded
+                    : _viewMode == _ViewMode.grid
+                        ? Icons.grid_view_rounded
+                        : Icons.auto_stories_rounded,
+              ),
+              tooltip: _viewMode == _ViewMode.list
+                  ? '列表视图（点击切换网格）'
+                  : _viewMode == _ViewMode.grid
+                      ? '网格视图（点击切换书架）'
+                      : '书架视图（点击切换列表）',
+              onPressed: () => setState(() {
+                _viewMode = _ViewMode
+                    .values[(_viewMode.index + 1) % _ViewMode.values.length];
+              }),
             ),
             PopupMenuButton<_SortMode>(
               icon: const Icon(Icons.sort_rounded),
@@ -303,37 +318,58 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
     return RefreshIndicator(
       onRefresh: () => _loadDirectory(isRefresh: true),
-      child: _isGrid
+      child: _viewMode == _ViewMode.bookshelf
           ? GridView.builder(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(8),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 0.96,
+                crossAxisCount: 3,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 8,
+                childAspectRatio: 0.54,
               ),
               itemCount: _items.length,
               itemBuilder: (_, i) => _GridItemCard(
                 item: _items[i],
                 refreshNonce: _refreshNonce,
                 isHighlighted: _items[i].cacheKey == _latestPlayedKey,
+                isBookshelf: true,
                 onTap: () => _openItem(_items[i]),
               ),
             )
-          : ListView.separated(
-              controller: _scrollController,
-              physics: const AlwaysScrollableScrollPhysics(),
-              itemCount: _items.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (_, i) => _ListItemTile(
-                item: _items[i],
-                refreshNonce: _refreshNonce,
-                isHighlighted: _items[i].cacheKey == _latestPlayedKey,
-                onTap: () => _openItem(_items[i]),
-              ),
-            ),
+          : _viewMode == _ViewMode.grid
+              ? GridView.builder(
+                  controller: _scrollController,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(8),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                    childAspectRatio: 1.02,
+                  ),
+                  itemCount: _items.length,
+                  itemBuilder: (_, i) => _GridItemCard(
+                    item: _items[i],
+                    refreshNonce: _refreshNonce,
+                    isHighlighted: _items[i].cacheKey == _latestPlayedKey,
+                    isBookshelf: false,
+                    onTap: () => _openItem(_items[i]),
+                  ),
+                )
+              : ListView.separated(
+                  controller: _scrollController,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  itemCount: _items.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, i) => _ListItemTile(
+                    item: _items[i],
+                    refreshNonce: _refreshNonce,
+                    isHighlighted: _items[i].cacheKey == _latestPlayedKey,
+                    onTap: () => _openItem(_items[i]),
+                  ),
+                ),
     );
   }
 }
@@ -343,6 +379,7 @@ class _VideoThumbnailBox extends StatefulWidget {
   final int refreshNonce;
   final double width;
   final double height;
+  final BoxFit imageFit;
   final VoidCallback? onLoaded;
 
   const _VideoThumbnailBox({
@@ -350,6 +387,7 @@ class _VideoThumbnailBox extends StatefulWidget {
     required this.refreshNonce,
     required this.width,
     required this.height,
+    this.imageFit = BoxFit.cover,
     this.onLoaded,
   });
 
@@ -437,7 +475,7 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
           builder: (context, snap) {
             final data = snap.data;
             if (data != null) {
-              return Image.memory(data, fit: BoxFit.cover);
+              return Image.memory(data, fit: widget.imageFit);
             }
             return Center(
               child: Icon(
@@ -551,12 +589,14 @@ class _ListItemTileState extends State<_ListItemTile> {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      dense: true,
+      visualDensity: const VisualDensity(vertical: -2),
       leading: _VideoThumbnailBox(
         item: widget.item,
         refreshNonce: widget.refreshNonce,
-        width: 96,
-        height: 58,
+        width: 84,
+        height: 48,
         onLoaded: () {
           if (mounted) setState(() => _localNonce++);
         },
@@ -574,7 +614,7 @@ class _ListItemTileState extends State<_ListItemTile> {
         ),
       ),
       subtitle: Padding(
-        padding: const EdgeInsets.only(top: 4),
+        padding: const EdgeInsets.only(top: 2),
         child: _MediaMetaSubtitle(
           item: widget.item,
           refreshNonce: widget.refreshNonce + _localNonce,
@@ -589,12 +629,14 @@ class _GridItemCard extends StatefulWidget {
   final BrowserItem item;
   final int refreshNonce;
   final bool isHighlighted;
+  final bool isBookshelf;
   final VoidCallback onTap;
 
   const _GridItemCard({
     required this.item,
     required this.refreshNonce,
     required this.isHighlighted,
+    this.isBookshelf = false,
     required this.onTap,
   });
 
@@ -613,7 +655,7 @@ class _GridItemCardState extends State<_GridItemCard> {
       child: Card(
         margin: EdgeInsets.zero,
         child: Padding(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(5),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -623,18 +665,21 @@ class _GridItemCardState extends State<_GridItemCard> {
                   refreshNonce: widget.refreshNonce,
                   width: double.infinity,
                   height: double.infinity,
+                  imageFit:
+                      widget.isBookshelf ? BoxFit.contain : BoxFit.cover,
                   onLoaded: () {
                     if (mounted) setState(() => _localNonce++);
                   },
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 4),
               Text(
                 widget.item.name,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: widget.isBookshelf ? 12 : 13,
+                  height: 1.2,
                   color: widget.isHighlighted
                       ? Theme.of(context).colorScheme.primary
                       : null,

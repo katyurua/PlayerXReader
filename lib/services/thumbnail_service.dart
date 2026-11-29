@@ -40,6 +40,7 @@ class ThumbnailService {
   bool _pausedForPlayback = false;
 
   static const int _poolSize = 2;
+  int _creatingWorkers = 0;
   final List<_MpvThumbWorker> _workers = [];
   final Queue<Completer<_MpvThumbWorker>> _workerWaiters = Queue();
   final Set<String> _visibleKeys = {};
@@ -291,8 +292,10 @@ class ThumbnailService {
         return w;
       }
     }
-    if (_workers.length < _poolSize) {
-      final id = _workers.length + 1;
+    if (_workers.length + _creatingWorkers < _poolSize) {
+      _creatingWorkers++;
+      final id = _workers.length + _creatingWorkers;
+      try {
       final player = Player(
         configuration: const PlayerConfiguration(
           bufferSize: 4 * 1024 * 1024,
@@ -319,6 +322,9 @@ class ThumbnailService {
       _workers.add(worker);
       AppLogger.instance.log('THUMB', '创建缩略图 Worker #$id');
       return worker;
+      } finally {
+        _creatingWorkers--;
+      }
     }
     final c = Completer<_MpvThumbWorker>();
     _workerWaiters.add(c);

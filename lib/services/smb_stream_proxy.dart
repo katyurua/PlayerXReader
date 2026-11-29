@@ -452,6 +452,11 @@ class SmbStreamProxy {
         return;
       }
 
+      if (isThumb && (end - start + 1) > 2 * 1024 * 1024) {
+        // Cap open-ended thumbnail Range requests to 2 MB so mpv never drains 400 MB.
+        end = start + 2 * 1024 * 1024 - 1;
+        isRange = true;
+      }
       final contentLength = end - start + 1;
       req.response.statusCode =
           isRange ? HttpStatus.partialContent : HttpStatus.ok;
