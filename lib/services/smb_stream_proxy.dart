@@ -21,6 +21,12 @@ class SmbStreamProxy {
   static const int _maxCachedBlocks = 96; // ~12 MB
   final _blockCache = LinkedHashMap<String, Uint8List>();
   final _inFlightBlocks = <String, Future<Uint8List>>{};
+  int _playbackGeneration = 0;
+
+  void cancelPlaybackStreams() {
+    _playbackGeneration++;
+    AppLogger.instance.log('PROXY', '已终止活跃播放流与预读任务 (gen=$_playbackGeneration)');
+  }
 
   Future<void> start() async {
     if (_server != null) return;
@@ -70,13 +76,15 @@ class SmbStreamProxy {
     int blockIndex,
     int totalSize, {
     bool readAhead = true,
+    int? playGen,
   }) async {
+    if (playGen != null && playGen != _playbackGeneration) return Uint8List(0);
     final key = '$serverId|$smbPath|$_blockSize|$blockIndex';
     final cached = _blockCache.remove(key);
     if (cached != null) {
       _blockCache[key] = cached;
-      if (readAhead) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize);
+      if (readAhead && (playGen == null || playGen == _playbackGeneration)) {
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize, playGen: playGen);
       }
       return cached;
     }
@@ -103,8 +111,8 @@ class SmbStreamProxy {
     _inFlightBlocks[key] = future;
     try {
       final data = await future;
-      if (readAhead && data.isNotEmpty) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize);
+      if (readAhead && data.isNotEmpty && (playGen == null || playGen == _playbackGeneration)) {
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize, playGen: playGen);
       }
       return data;
     } finally {
@@ -117,9 +125,11 @@ class SmbStreamProxy {
     String serverId,
     String smbPath,
     int currentBlock,
-    int totalSize,
-  ) {
+    int totalSize, {
+    int? playGen,
+  }) {
     for (int i = 1; i <= _readAheadBlocks; i++) {
+      if (playGen != null && playGen != _playbackGeneration) break;
       final nextBlock = currentBlock + i;
       if (nextBlock * _blockSize >= totalSize) break;
       final key = '$serverId|$smbPath|$_blockSize|$nextBlock';
@@ -502,7 +512,9 @@ class SmbStreamProxy {
           offset += chunk.length;
         }
       } else {
-        while (offset <= end && !clientClosed) {
+        final playGen = _playbackGeneration;
+        AppLogger.instance.log('PROXY', 'Play Range $start-$end/$totalSize (gen=$playGen) $smbPath');
+        while (offset <= end && !clientClosed && playGen == _playbackGeneration) {
           final bIdx = offset ~/ _blockSize;
           final bOff = offset % _blockSize;
           final block = await _readBlock(
@@ -512,13 +524,23 @@ class SmbStreamProxy {
             bIdx,
             totalSize,
             readAhead: true,
+            playGen: playGen,
           );
-          if (block.isEmpty || bOff >= block.length || clientClosed) break;
+          if (block.isEmpty || bOff >= block.length || clientClosed || playGen != _playbackGeneration) break;
           final take = min(end - offset + 1, block.length - bOff);
-          req.response.add(Uint8List.sublistView(block, bOff, bOff + take));
-          await req.response.flush();
+          try {
+            req.response.add(Uint8List.sublistView(block, bOff, bOff + take));
+            await req.response.flush();
+          } catch (_) {
+            clientClosed = true;
+            break;
+          }
           offset += take;
         }
+        AppLogger.instance.log(
+          'PROXY',
+          'Play Range 结束: sent=${offset - start} B, closed=$clientClosed, aborted=${playGen != _playbackGeneration}',
+        );
       }
       if (!clientClosed) {
         await req.response.close();

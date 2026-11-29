@@ -44,6 +44,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   BoxFit _boxFit = BoxFit.contain;
   double _speed = 1.0;
   bool _isLongPress2x = false;
+  bool _isExiting = false;
   bool _isSpeedLocked = false;
   bool _longPressHandledToggle = false;
   Timer? _hintClearTimer;
@@ -219,6 +220,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _openCurrent() async {
     final item = _currentItem;
+    SmbStreamProxy.instance.cancelPlaybackStreams();
     final String uri = item.sourceType == MediaSourceType.local
         ? item.path
         : SmbStreamProxy.instance.buildUrl(
@@ -227,14 +229,119 @@ class _PlayerScreenState extends State<PlayerScreen> {
             size: item.size,
           );
 
-    AppLogger.instance.log('PLAYER', '开始播放: ${item.name}');
+    final progress = await MediaHistoryService.instance.getProgress(item.cacheKey);
+    final savedMs = progress.positionMs;
+    AppLogger.instance.log(
+      'PLAYER',
+      '开始播放: ${item.name} (历史进度=${savedMs}ms / 总时长=${progress.durationMs}ms)',
+    );
+
+    if (_player.platform is NativePlayer) {
+      final native = _player.platform as NativePlayer;
+      if (savedMs > 3000) {
+        await native.setProperty('start', (savedMs / 1000.0).toStringAsFixed(2));
+      } else {
+        await native.setProperty('start', 'none');
+      }
+    }
+
     await _player.open(Media(uri));
+    if (_player.platform is NativePlayer) {
+      await (_player.platform as NativePlayer).setProperty('start', 'none');
+    }
     await _player.setRate(_speed);
 
-    final prefs = await SharedPreferences.getInstance();
-    final savedMs = prefs.getInt('pos_${item.cacheKey}') ?? 0;
-    if (savedMs > 3000) {
-      await _player.seek(Duration(milliseconds: savedMs));
+    final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
+    final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);
+
+    if (savedMs > 3000 || savedAudio != null || savedSub != null) {
+      try {
+        await _player.stream.duration
+            .firstWhere((d) => d > Duration.zero)
+            .timeout(const Duration(seconds: 6));
+        if (!mounted) return;
+        if (savedMs > 3000 && _player.state.position.inMilliseconds < 2000) {
+          AppLogger.instance.log('PLAYER', '触发续播二次跳转校准: ${item.name} -> ${savedMs}ms');
+          await _player.seek(Duration(milliseconds: savedMs));
+        }
+        await _restoreSavedTracks(item, savedAudio, savedSub);
+      } catch (e) {
+        AppLogger.instance.log('PLAYER', '等待视频轨道/时长就绪超时: ${item.name} ($e)');
+      }
+    }
+  }
+
+  Future<void> _restoreSavedTracks(
+    BrowserItem item,
+    SavedTrackSelection? savedAudio,
+    SavedTrackSelection? savedSub,
+  ) async {
+    if (!mounted) return;
+    var tracks = _player.state.tracks;
+    // Wait briefly if tracks list hasn't populated beyond auto/no yet
+    if (tracks.audio.length <= 2 && tracks.subtitle.length <= 2) {
+      try {
+        tracks = await _player.stream.tracks
+            .firstWhere((t) => t.audio.length > 2 || t.subtitle.length > 2)
+            .timeout(const Duration(milliseconds: 1200));
+      } catch (_) {
+        tracks = _player.state.tracks;
+      }
+    }
+    if (!mounted) return;
+
+    if (savedAudio != null) {
+      AudioTrack? match;
+      for (final a in tracks.audio) {
+        if (a.id == savedAudio.id) {
+          match = a;
+          break;
+        }
+      }
+      if (match == null && savedAudio.id != 'auto' && savedAudio.id != 'no') {
+        for (final a in tracks.audio) {
+          if (a.title != null &&
+              a.title == savedAudio.title &&
+              a.language == savedAudio.language) {
+            match = a;
+            break;
+          }
+        }
+      }
+      if (match != null && _player.state.track.audio != match) {
+        await _player.setAudioTrack(match);
+        AppLogger.instance.log(
+          'PLAYER',
+          '自动恢复记忆音轨: ${item.name} -> id=${match.id}, title=${match.title ?? match.language ?? ""}',
+        );
+      }
+    }
+
+    if (savedSub != null) {
+      SubtitleTrack? match;
+      for (final s in tracks.subtitle) {
+        if (s.id == savedSub.id) {
+          match = s;
+          break;
+        }
+      }
+      if (match == null && savedSub.id != 'auto' && savedSub.id != 'no') {
+        for (final s in tracks.subtitle) {
+          if (s.title != null &&
+              s.title == savedSub.title &&
+              s.language == savedSub.language) {
+            match = s;
+            break;
+          }
+        }
+      }
+      if (match != null && _player.state.track.subtitle != match) {
+        await _player.setSubtitleTrack(match);
+        AppLogger.instance.log(
+          'PLAYER',
+          '自动恢复记忆字幕: ${item.name} -> id=${match.id}, title=${match.title ?? match.language ?? ""}',
+        );
+      }
     }
   }
 
@@ -250,14 +357,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _currentItem.cacheKey,
       _position.inMilliseconds,
     );
-    if (updateThumb && _currentItem.isVideo && _position.inSeconds >= 3) {
-      unawaited(
-        ThumbnailService.instance.updateThumbnailAtPosition(
-          _currentItem,
-          _position.inMilliseconds,
-        ),
+    if (updateThumb) {
+      AppLogger.instance.log(
+        'PLAYER',
+        '同步保存播放进度: ${_currentItem.name} -> ${_position.inMilliseconds}ms / ${_duration.inMilliseconds}ms',
       );
     }
+
   }
 
   Future<void> _playIndex(int index) async {
@@ -560,6 +666,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                         onTap: () {
                                           _player.setAudioTrack(a);
                                           setSheetState(() => currentAudio = a);
+                                          MediaHistoryService.instance.saveAudioTrack(
+                                            _currentItem.cacheKey,
+                                            id: a.id,
+                                            language: a.language,
+                                            title: a.title,
+                                          );
+                                          AppLogger.instance.log(
+                                            'PLAYER',
+                                            '记住音轨选择: ${_currentItem.name} -> id=${a.id}, lang=${a.language}, title=${a.title}',
+                                          );
                                         },
                                       );
                                     },
@@ -604,6 +720,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                         onTap: () {
                                           _player.setSubtitleTrack(s);
                                           setSheetState(() => currentSub = s);
+                                          MediaHistoryService.instance.saveSubtitleTrack(
+                                            _currentItem.cacheKey,
+                                            id: s.id,
+                                            language: s.language,
+                                            title: s.title,
+                                          );
+                                          AppLogger.instance.log(
+                                            'PLAYER',
+                                            '记住字幕选择: ${_currentItem.name} -> id=${s.id}, lang=${s.language}, title=${s.title}',
+                                          );
                                         },
                                       );
                                     },
@@ -694,6 +820,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
+  Future<void> _exitPlayer() async {
+    if (_isExiting) return;
+    _isExiting = true;
+    final exitItem = _currentItem;
+    final exitPosMs = _position.inMilliseconds;
+    AppLogger.instance.log(
+      'PLAYER',
+      '退出播放器: ${exitItem.name}, 位置=${exitPosMs}ms / ${_duration.inMilliseconds}ms',
+    );
+    _hideTimer?.cancel();
+    _saveTimer?.cancel();
+    _statsTimer?.cancel();
+    _seekDebounceTimer?.cancel();
+    _hintClearTimer?.cancel();
+
+    await _saveProgress(updateThumb: true);
+    SmbStreamProxy.instance.cancelPlaybackStreams();
+    try {
+      if (_playbackSettings.stopBufferOnExit) {
+        await _player.stop().timeout(const Duration(seconds: 2), onTimeout: () {});
+      }
+    } catch (_) {}
+
+    ThumbnailService.instance.setPlaybackPaused(false);
+    if (exitItem.isVideo && exitPosMs >= 3000) {
+      unawaited(
+        ThumbnailService.instance.updateThumbnailAtPosition(exitItem, exitPosMs),
+      );
+    }
+
+    await _restoreOrientation();
+    if (mounted) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
   @override
   void dispose() {
     _hideTimer?.cancel();
@@ -701,24 +863,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _statsTimer?.cancel();
     _seekDebounceTimer?.cancel();
     _hintClearTimer?.cancel();
-    ThumbnailService.instance.setPlaybackPaused(false);
-    _saveProgress(updateThumb: true);
+    if (!_isExiting) {
+      SmbStreamProxy.instance.cancelPlaybackStreams();
+      ThumbnailService.instance.setPlaybackPaused(false);
+      _saveProgress(updateThumb: false);
+      _restoreOrientation();
+    }
     for (final s in _subs) {
       s.cancel();
     }
-    if (_playbackSettings.stopBufferOnExit) {
-      _player.stop().whenComplete(() => _player.dispose());
-    } else {
-      _player.dispose();
-    }
-    _restoreOrientation();
+    _player.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _exitPlayer();
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         fit: StackFit.expand,
@@ -1050,7 +1216,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           IconButton(
                             icon: const Icon(Icons.arrow_back,
                                 color: Colors.white),
-                            onPressed: () => Navigator.pop(context),
+                            onPressed: _exitPlayer,
                           ),
                         if (!_locked)
                           Expanded(
@@ -1224,6 +1390,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
         ],
+      ),
       ),
     );
   }

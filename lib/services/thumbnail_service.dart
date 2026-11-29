@@ -147,13 +147,9 @@ class ThumbnailService {
   Future<void> updateThumbnailAtPosition(BrowserItem item, int positionMs) async {
     if (!item.isVideo || positionMs < 3000 || _pausedForPlayback) return;
     final key = item.cacheKey;
-    _memoryCache.remove(key);
     _failedKeys.remove(key);
-    try {
-      final f = await _cacheFile(key);
-      if (await f.exists()) await f.delete();
-    } catch (_) {}
     _visibleKeys.add(key);
+    AppLogger.instance.log('THUMB', '退出播放更新缩略图: ${item.name} @ ${positionMs}ms');
     await getThumbnail(item, generation: _generation, forceAtMs: positionMs);
   }
 
@@ -206,7 +202,7 @@ class ThumbnailService {
       if (bytes != null && bytes.length > 500) {
         _failedKeys.remove(key);
         _putMemory(key, bytes);
-        unawaited(_writeToDisk(key, bytes));
+        unawaited(_writeToDisk(key, bytes, overwrite: task.forceAtMs != null));
         AppLogger.instance.log(
           'THUMB',
           '漫画封面成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${sw.elapsedMilliseconds}ms)',
@@ -601,10 +597,10 @@ class ThumbnailService {
     return null;
   }
 
-  Future<void> _writeToDisk(String key, Uint8List bytes) async {
+  Future<void> _writeToDisk(String key, Uint8List bytes, {bool overwrite = false}) async {
     try {
       final f = await _cacheFile(key);
-      if (!await f.exists()) {
+      if (overwrite || !await f.exists()) {
         await f.writeAsBytes(bytes, flush: false);
       }
     } catch (_) {}

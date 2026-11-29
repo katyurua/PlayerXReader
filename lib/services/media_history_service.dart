@@ -26,6 +26,19 @@ class MediaProgress {
   }
 }
 
+
+class SavedTrackSelection {
+  final String id;
+  final String? language;
+  final String? title;
+
+  const SavedTrackSelection({
+    required this.id,
+    this.language,
+    this.title,
+  });
+}
+
 class MediaHistoryService {
   MediaHistoryService._();
   static final MediaHistoryService instance = MediaHistoryService._();
@@ -61,5 +74,67 @@ class MediaHistoryService {
     if (durationMs <= 0) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('dur_$cacheKey', durationMs);
+  }
+
+  Future<void> saveAudioTrack(
+    String cacheKey, {
+    required String id,
+    String? language,
+    String? title,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('audio_id_$cacheKey', id);
+    if (language != null) {
+      await prefs.setString('audio_lang_$cacheKey', language);
+    } else {
+      await prefs.remove('audio_lang_$cacheKey');
+    }
+    if (title != null) {
+      await prefs.setString('audio_title_$cacheKey', title);
+    } else {
+      await prefs.remove('audio_title_$cacheKey');
+    }
+  }
+
+  Future<void> saveSubtitleTrack(
+    String cacheKey, {
+    required String id,
+    String? language,
+    String? title,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('sub_id_$cacheKey', id);
+    if (language != null) {
+      await prefs.setString('sub_lang_$cacheKey', language);
+    } else {
+      await prefs.remove('sub_lang_$cacheKey');
+    }
+    if (title != null) {
+      await prefs.setString('sub_title_$cacheKey', title);
+    } else {
+      await prefs.remove('sub_title_$cacheKey');
+    }
+  }
+
+  Future<SavedTrackSelection?> getAudioTrack(String cacheKey) async {
+    final prefs = await SharedPreferences.getInstance();
+    final id = prefs.getString('audio_id_$cacheKey');
+    if (id == null || id.isEmpty) return null;
+    return SavedTrackSelection(
+      id: id,
+      language: prefs.getString('audio_lang_$cacheKey'),
+      title: prefs.getString('audio_title_$cacheKey'),
+    );
+  }
+
+  Future<SavedTrackSelection?> getSubtitleTrack(String cacheKey) async {
+    final prefs = await SharedPreferences.getInstance();
+    final id = prefs.getString('sub_id_$cacheKey');
+    if (id == null || id.isEmpty) return null;
+    return SavedTrackSelection(
+      id: id,
+      language: prefs.getString('sub_lang_$cacheKey'),
+      title: prefs.getString('sub_title_$cacheKey'),
+    );
   }
 }
