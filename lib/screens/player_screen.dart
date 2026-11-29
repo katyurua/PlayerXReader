@@ -44,6 +44,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _speed = 1.0;
   bool _isLongPress2x = false;
   bool _isExiting = false;
+  bool _openingMedia = false;
   bool _isSpeedLocked = false;
   bool _longPressHandledToggle = false;
   Timer? _hintClearTimer;
@@ -218,55 +219,55 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _openCurrent() async {
+    _openingMedia = true;
     final item = _currentItem;
-    SmbStreamProxy.instance.cancelPlaybackStreams();
-    final String uri = item.sourceType == MediaSourceType.local
-        ? item.path
-        : SmbStreamProxy.instance.buildUrl(
-            serverId: item.smbServerId!,
-            smbPath: item.path,
-            size: item.size,
-          );
+    try {
+      SmbStreamProxy.instance.cancelPlaybackStreams();
+      final String uri = item.sourceType == MediaSourceType.local
+          ? item.path
+          : SmbStreamProxy.instance.buildUrl(
+              serverId: item.smbServerId!,
+              smbPath: item.path,
+              size: item.size,
+            );
 
-    final progress = await MediaHistoryService.instance.getProgress(item.cacheKey);
-    final savedMs = progress.positionMs;
-    AppLogger.instance.log(
-      'PLAYER',
-      '开始播放: ${item.name} (历史进度=${savedMs}ms / 总时长=${progress.durationMs}ms)',
-    );
+      final progress = await MediaHistoryService.instance.getProgress(item.cacheKey);
+      final savedMs = progress.positionMs;
+      AppLogger.instance.log(
+        'PLAYER',
+        '开始播放: ${item.name} (历史进度=${savedMs}ms / 总时长=${progress.durationMs}ms)',
+      );
 
-    if (_player.platform is NativePlayer) {
-      final native = _player.platform as NativePlayer;
-      if (savedMs > 3000) {
-        await native.setProperty('start', (savedMs / 1000.0).toStringAsFixed(2));
-      } else {
-        await native.setProperty('start', 'none');
-      }
-    }
+      final media = Media(
+        uri,
+        start: savedMs > 3000 ? Duration(milliseconds: savedMs) : null,
+      );
+      await _player.open(media);
+      await _player.setRate(_speed);
 
-    await _player.open(Media(uri));
-    if (_player.platform is NativePlayer) {
-      await (_player.platform as NativePlayer).setProperty('start', 'none');
-    }
-    await _player.setRate(_speed);
+      final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
+      final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);
 
-    final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
-    final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);
-
-    if (savedMs > 3000 || savedAudio != null || savedSub != null) {
-      try {
-        await _player.stream.duration
-            .firstWhere((d) => d > Duration.zero)
-            .timeout(const Duration(seconds: 6));
-        if (!mounted) return;
-        if (savedMs > 3000 && _player.state.position.inMilliseconds < 2000) {
-          AppLogger.instance.log('PLAYER', '触发续播二次跳转校准: ${item.name} -> ${savedMs}ms');
-          await _player.seek(Duration(milliseconds: savedMs));
+      if (savedMs > 3000 || savedAudio != null || savedSub != null) {
+        try {
+          await _player.stream.duration
+              .firstWhere((d) => d > Duration.zero)
+              .timeout(const Duration(seconds: 6));
+          if (!mounted) return;
+          if (savedMs > 3000) {
+            await Future.delayed(const Duration(milliseconds: 120));
+            if (mounted && _player.state.position.inMilliseconds < 2000) {
+              AppLogger.instance.log('PLAYER', '触发续播校准跳转: ${item.name} -> ${savedMs}ms');
+              await _player.seek(Duration(milliseconds: savedMs));
+            }
+          }
+          await _restoreSavedTracks(item, savedAudio, savedSub);
+        } catch (e) {
+          AppLogger.instance.log('PLAYER', '等待视频轨道/时长就绪超时: ${item.name} ($e)');
         }
-        await _restoreSavedTracks(item, savedAudio, savedSub);
-      } catch (e) {
-        AppLogger.instance.log('PLAYER', '等待视频轨道/时长就绪超时: ${item.name} ($e)');
       }
+    } finally {
+      _openingMedia = false;
     }
   }
 
@@ -345,6 +346,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _saveProgress({bool updateThumb = false}) async {
+    if (_openingMedia && !updateThumb) return;
     if (_duration.inMilliseconds > 0) {
       await MediaHistoryService.instance.saveDuration(
         _currentItem.cacheKey,
