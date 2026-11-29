@@ -95,7 +95,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         bufferSize: 32 * 1024 * 1024,
       ),
     );
-    _controller = VideoController(_player);
+    _controller = VideoController(
+      _player,
+      configuration: const VideoControllerConfiguration(
+        enableHardwareAcceleration: true,
+        hwdec: 'mediacodec-copy,mediacodec,auto-safe',
+      ),
+    );
 
     _enterFullscreenLandscape();
     _initBrightness();
@@ -135,11 +141,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _useHardwareDecode = useHw;
       });
     }
+    try {
+      await _controller.platform.future.timeout(const Duration(seconds: 3));
+    } catch (_) {}
     if (_player.platform is NativePlayer) {
       final native = _player.platform as NativePlayer;
       // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
       await native.setProperty('hr-seek', 'no');
-      await native.setProperty('hwdec', useHw ? 'mediacodec-copy,auto-copy,auto' : 'no');
+      await native.setProperty('hwdec', useHw ? 'mediacodec-copy,mediacodec,auto-safe' : 'no');
       if (ps.bufferSizeMb == 0) {
         await native.setProperty('cache', 'no');
         await native.setProperty('demuxer-max-bytes', '0');
@@ -438,7 +447,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// - `4.x`：跳过全部 B 帧（`bidir`），进一步减轻解码压力
   /// - `>= 6.0x`：仅解码关键帧（`nonkey`），保障超高倍速流畅度
   Future<void> _applyPlaybackRate(double rate) async {
-    await _applyPlaybackRate(rate);
+    await _player.setRate(rate);
     if (_player.platform is NativePlayer) {
       final native = _player.platform as NativePlayer;
       final String skipFrame;
@@ -470,7 +479,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _toggleHardwareDecode() async {
     _resetHideTimer();
     final next = !_useHardwareDecode;
-    final targetHwdec = next ? 'mediacodec-copy,auto-copy,auto' : 'no';
+    final targetHwdec = next ? 'mediacodec-copy,mediacodec,auto-safe' : 'no';
     setState(() => _useHardwareDecode = next);
     await AppDatabase.instance.setKv('player_hwdec_v1', next.toString());
 
