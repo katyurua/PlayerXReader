@@ -14,7 +14,7 @@
 确保已安装 Flutter SDK（建议 >= 3.38）与 Android SDK（API 35）：
 ```bash
 flutter pub get
-flutter build apk --release --split-per-abi
+flutter build apk --release --split-per-abi --android-skip-build-dependency-validation
 ```
 生成的 APK 位于 `build/app/outputs/flutter-apk/`（真机通常安装 `app-arm64-v8a-release.apk`）。
 
