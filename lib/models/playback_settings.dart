@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class PlaybackSettings {
-  static const _prefsKey = 'playback_settings_v1';
+  static const _prefsKey = 'playback_settings_v2';
+  static const List<int> bufferSizeOptionsMb = [
+    0, 16, 32, 64, 128, 256, 512, 1024, 2048,
+  ];
 
   final int cacheSeconds;
   final int bufferSizeMb;
@@ -10,7 +13,7 @@ class PlaybackSettings {
 
   const PlaybackSettings({
     this.cacheSeconds = 15,
-    this.bufferSizeMb = 32,
+    this.bufferSizeMb = 1024,
     this.stopBufferOnExit = true,
   });
 
@@ -35,7 +38,7 @@ class PlaybackSettings {
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
     return PlaybackSettings(
       cacheSeconds: (json['cacheSeconds'] as num?)?.toInt() ?? 15,
-      bufferSizeMb: (json['bufferSizeMb'] as num?)?.toInt() ?? 32,
+      bufferSizeMb: (json['bufferSizeMb'] as num?)?.toInt() ?? 1024,
       stopBufferOnExit: json['stopBufferOnExit'] as bool? ?? true,
     );
   }

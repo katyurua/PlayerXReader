@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
+import '../services/media_history_service.dart';
+import '../services/thumbnail_service.dart';
 import '../services/smb_stream_proxy.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -97,6 +99,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _initAndOpen() async {
+    ThumbnailService.instance.setPlaybackPaused(true);
     final gs = await GestureSettings.load();
     final ps = await PlaybackSettings.load();
     if (mounted) {
@@ -109,11 +112,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final native = _player.platform as NativePlayer;
       // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
       await native.setProperty('hr-seek', 'no');
-      await native.setProperty('cache-secs', '${ps.cacheSeconds}');
-      await native.setProperty(
-        'demuxer-max-bytes',
-        '${ps.bufferSizeMb * 1024 * 1024}',
-      );
+      if (ps.bufferSizeMb == 0) {
+        await native.setProperty('cache', 'no');
+        await native.setProperty('demuxer-max-bytes', '0');
+      } else {
+        await native.setProperty('cache-secs', '${ps.cacheSeconds}');
+        await native.setProperty(
+          'demuxer-max-bytes',
+          '${ps.bufferSizeMb * 1024 * 1024}',
+        );
+      }
     }
     await _openCurrent();
   }
@@ -204,10 +212,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  Future<void> _saveProgress() async {
-    if (_duration.inSeconds < 10) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('pos_${_currentItem.cacheKey}', _position.inMilliseconds);
+  Future<void> _saveProgress({bool updateThumb = false}) async {
+    if (_duration.inMilliseconds > 0) {
+      await MediaHistoryService.instance.saveDuration(
+        _currentItem.cacheKey,
+        _duration.inMilliseconds,
+      );
+    }
+    if (_duration.inSeconds < 5) return;
+    await MediaHistoryService.instance.savePosition(
+      _currentItem.cacheKey,
+      _position.inMilliseconds,
+    );
+    if (updateThumb && _currentItem.isVideo && _position.inSeconds >= 3) {
+      unawaited(
+        ThumbnailService.instance.updateThumbnailAtPosition(
+          _currentItem,
+          _position.inMilliseconds,
+        ),
+      );
+    }
   }
 
   Future<void> _playIndex(int index) async {
@@ -350,7 +374,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _hideTimer?.cancel();
     _saveTimer?.cancel();
-    _saveProgress();
+    ThumbnailService.instance.setPlaybackPaused(false);
+    _saveProgress(updateThumb: true);
     for (final s in _subs) {
       s.cancel();
     }
@@ -371,13 +396,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          Center(
-            child: Video(
-              controller: _controller,
-              fit: _boxFit,
-              controls: NoVideoControls,
+          if (_currentItem.isAudio)
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.music_note_rounded, size: 96, color: Color(0xFF4F8EF7)),
+                  const SizedBox(height: 16),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 32),
+                    child: Text(
+                      _currentItem.name,
+                      style: const TextStyle(color: Colors.white, fontSize: 18),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Center(
+              child: Video(
+                controller: _controller,
+                fit: _boxFit,
+                controls: NoVideoControls,
+              ),
             ),
-          ),
 
           // Full-screen gesture detector (always receives taps on empty video area)
           if (!_locked)

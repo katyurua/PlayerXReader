@@ -2,11 +2,11 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../models/browser_item.dart';
-import '../models/gesture_settings.dart';
-import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
+import '../services/media_history_service.dart';
 import '../services/smb_service.dart';
 import '../services/thumbnail_service.dart';
+import 'comic_reader_screen.dart';
 import 'player_screen.dart';
 
 enum _SortMode { name, size, date }
@@ -37,6 +37,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   String? _error;
   bool _isGrid = false;
   _SortMode _sortMode = _SortMode.name;
+  int _refreshNonce = 0;
 
   @override
   void initState() {
@@ -51,12 +52,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
     super.dispose();
   }
 
-  Future<void> _loadDirectory() async {
+  Future<void> _loadDirectory({bool isRefresh = false}) async {
     ThumbnailService.instance.cancelPending();
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (!isRefresh) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       List<BrowserItem> loaded;
       if (widget.sourceType == MediaSourceType.local) {
@@ -76,7 +79,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             modified: stat.modified,
             sourceType: MediaSourceType.local,
           );
-          if (item.isDirectory || item.isVideo) {
+          if (item.isSupported) {
             loaded.add(item);
           }
         }
@@ -87,10 +90,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
         );
       }
       _sortItems(loaded);
+      if (isRefresh) {
+        await ThumbnailService.instance.clearBrokenForItems(loaded);
+      }
       if (mounted) {
         setState(() {
           _items = loaded;
           _loading = false;
+          _refreshNonce++;
         });
       }
     } catch (e) {
@@ -121,17 +128,32 @@ class _BrowserScreenState extends State<BrowserScreen> {
     });
   }
 
-  void _openItem(BrowserItem item) {
+  Future<void> _openItem(BrowserItem item) async {
     if (item.isDirectory) {
       _history.add(_currentPath);
       _currentPath = item.path;
-      _loadDirectory();
+      await _loadDirectory();
       return;
     }
 
-    final playlist = _items.where((e) => e.isVideo).toList();
+    if (item.isComic) {
+      final comics = _items.where((e) => e.isComic).toList();
+      final idx = comics.indexWhere((e) => e.path == item.path);
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ComicReaderScreen(
+            comics: comics,
+            initialIndex: idx >= 0 ? idx : 0,
+          ),
+        ),
+      );
+      return;
+    }
+
+    final playlist = _items.where((e) => e.isPlayableMedia).toList();
     final idx = playlist.indexWhere((e) => e.path == item.path);
-    Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => PlayerScreen(
@@ -140,6 +162,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
         ),
       ),
     );
+    if (mounted) {
+      setState(() => _refreshNonce++);
+    }
   }
 
   Future<bool> _handleBack() async {
@@ -215,7 +240,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
               const SizedBox(height: 12),
               Text(_error!, textAlign: TextAlign.center),
               const SizedBox(height: 12),
-              FilledButton(onPressed: _loadDirectory, child: const Text('重试')),
+              FilledButton(
+                onPressed: () => _loadDirectory(),
+                child: const Text('重试'),
+              ),
             ],
           ),
         ),
@@ -223,18 +251,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
     if (_items.isEmpty) {
       return RefreshIndicator(
-        onRefresh: _loadDirectory,
+        onRefresh: () => _loadDirectory(isRefresh: true),
         child: ListView(
           children: const [
             SizedBox(height: 160),
-            Center(child: Text('当前目录没有文件夹或视频')),
+            Center(child: Text('当前目录没有支持的媒体或漫画文件')),
           ],
         ),
       );
     }
 
     return RefreshIndicator(
-      onRefresh: _loadDirectory,
+      onRefresh: () => _loadDirectory(isRefresh: true),
       child: _isGrid
           ? GridView.builder(
               padding: const EdgeInsets.all(12),
@@ -242,11 +270,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 crossAxisCount: 2,
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
-                childAspectRatio: 1.05,
+                childAspectRatio: 0.96,
               ),
               itemCount: _items.length,
               itemBuilder: (_, i) => _GridItemCard(
                 item: _items[i],
+                refreshNonce: _refreshNonce,
                 onTap: () => _openItem(_items[i]),
               ),
             )
@@ -255,6 +284,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (_, i) => _ListItemTile(
                 item: _items[i],
+                refreshNonce: _refreshNonce,
                 onTap: () => _openItem(_items[i]),
               ),
             ),
@@ -264,13 +294,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
 class _VideoThumbnailBox extends StatefulWidget {
   final BrowserItem item;
+  final int refreshNonce;
   final double width;
   final double height;
+  final VoidCallback? onLoaded;
 
   const _VideoThumbnailBox({
     required this.item,
+    required this.refreshNonce,
     required this.width,
     required this.height,
+    this.onLoaded,
   });
 
   @override
@@ -283,18 +317,31 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
   @override
   void initState() {
     super.initState();
-    if (widget.item.isVideo) {
-      _future = ThumbnailService.instance.getThumbnail(widget.item, generation: ThumbnailService.instance.currentGeneration);
+    _trigger();
+  }
+
+  void _trigger() {
+    if (widget.item.isVideo || widget.item.isComic) {
+      _future = ThumbnailService.instance
+          .getThumbnail(
+            widget.item,
+            generation: ThumbnailService.instance.currentGeneration,
+          )
+          .then((bytes) {
+        if (bytes != null) widget.onLoaded?.call();
+        return bytes;
+      });
+    } else {
+      _future = null;
     }
   }
 
   @override
   void didUpdateWidget(covariant _VideoThumbnailBox oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.item.cacheKey != widget.item.cacheKey) {
-      _future = widget.item.isVideo
-          ? ThumbnailService.instance.getThumbnail(widget.item)
-          : null;
+    if (oldWidget.item.cacheKey != widget.item.cacheKey ||
+        oldWidget.refreshNonce != widget.refreshNonce) {
+      _trigger();
     }
   }
 
@@ -309,6 +356,18 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
           borderRadius: BorderRadius.circular(8),
         ),
         child: const Icon(Icons.folder_rounded, color: Color(0xFFFFC857), size: 34),
+      );
+    }
+
+    if (widget.item.isAudio) {
+      return Container(
+        width: widget.width,
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E2433),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Icon(Icons.music_note_rounded, color: Color(0xFF4F8EF7), size: 32),
       );
     }
 
@@ -327,18 +386,25 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
                 fit: StackFit.expand,
                 children: [
                   Image.memory(data, fit: BoxFit.cover),
-                  const Center(
-                    child: Icon(
-                      Icons.play_circle_outline_rounded,
-                      color: Colors.white70,
-                      size: 28,
+                  if (widget.item.isVideo)
+                    const Center(
+                      child: Icon(
+                        Icons.play_circle_outline_rounded,
+                        color: Colors.white70,
+                        size: 28,
+                      ),
                     ),
-                  ),
                 ],
               );
             }
-            return const Center(
-              child: Icon(Icons.movie_outlined, color: Colors.white54, size: 28),
+            return Center(
+              child: Icon(
+                widget.item.isComic
+                    ? Icons.menu_book_rounded
+                    : Icons.movie_outlined,
+                color: Colors.white54,
+                size: 28,
+              ),
             );
           },
         ),
@@ -347,42 +413,151 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
   }
 }
 
-class _ListItemTile extends StatelessWidget {
+class _MediaMetaSubtitle extends StatefulWidget {
   final BrowserItem item;
+  final int refreshNonce;
+
+  const _MediaMetaSubtitle({
+    required this.item,
+    required this.refreshNonce,
+  });
+
+  @override
+  State<_MediaMetaSubtitle> createState() => _MediaMetaSubtitleState();
+}
+
+class _MediaMetaSubtitleState extends State<_MediaMetaSubtitle> {
+  MediaProgress? _progress;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MediaMetaSubtitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.cacheKey != widget.item.cacheKey ||
+        oldWidget.refreshNonce != widget.refreshNonce) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    if (!widget.item.isPlayableMedia) return;
+    final p = await MediaHistoryService.instance.getProgress(widget.item.cacheKey);
+    if (mounted) setState(() => _progress = p);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.item.isDirectory) {
+      return const Text('文件夹', style: TextStyle(fontSize: 12));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(widget.item.formattedSize, style: const TextStyle(fontSize: 12)),
+            Text(
+              widget.item.formatLabel,
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        if (widget.item.isPlayableMedia)
+          Text(
+            _progress?.displayText ?? '--:--',
+            style: TextStyle(
+              fontSize: 11,
+              color: Theme.of(context).colorScheme.outline,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ListItemTile extends StatefulWidget {
+  final BrowserItem item;
+  final int refreshNonce;
   final VoidCallback onTap;
 
-  const _ListItemTile({required this.item, required this.onTap});
+  const _ListItemTile({
+    required this.item,
+    required this.refreshNonce,
+    required this.onTap,
+  });
+
+  @override
+  State<_ListItemTile> createState() => _ListItemTileState();
+}
+
+class _ListItemTileState extends State<_ListItemTile> {
+  int _localNonce = 0;
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      leading: _VideoThumbnailBox(item: item, width: 96, height: 56),
+      leading: _VideoThumbnailBox(
+        item: widget.item,
+        refreshNonce: widget.refreshNonce,
+        width: 96,
+        height: 58,
+        onLoaded: () {
+          if (mounted) setState(() => _localNonce++);
+        },
+      ),
       title: Text(
-        item.name,
+        widget.item.name,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(fontSize: 14),
       ),
-      subtitle: item.isDirectory
-          ? const Text('文件夹', style: TextStyle(fontSize: 12))
-          : Text(item.formattedSize, style: const TextStyle(fontSize: 12)),
-      onTap: onTap,
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: _MediaMetaSubtitle(
+          item: widget.item,
+          refreshNonce: widget.refreshNonce + _localNonce,
+        ),
+      ),
+      onTap: widget.onTap,
     );
   }
 }
 
-class _GridItemCard extends StatelessWidget {
+class _GridItemCard extends StatefulWidget {
   final BrowserItem item;
+  final int refreshNonce;
   final VoidCallback onTap;
 
-  const _GridItemCard({required this.item, required this.onTap});
+  const _GridItemCard({
+    required this.item,
+    required this.refreshNonce,
+    required this.onTap,
+  });
+
+  @override
+  State<_GridItemCard> createState() => _GridItemCardState();
+}
+
+class _GridItemCardState extends State<_GridItemCard> {
+  int _localNonce = 0;
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
+      onTap: widget.onTap,
       child: Card(
         margin: EdgeInsets.zero,
         child: Padding(
@@ -392,23 +567,27 @@ class _GridItemCard extends StatelessWidget {
             children: [
               Expanded(
                 child: _VideoThumbnailBox(
-                  item: item,
+                  item: widget.item,
+                  refreshNonce: widget.refreshNonce,
                   width: double.infinity,
                   height: double.infinity,
+                  onLoaded: () {
+                    if (mounted) setState(() => _localNonce++);
+                  },
                 ),
               ),
               const SizedBox(height: 8),
               Text(
-                item.name,
+                widget.item.name,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 13),
               ),
-              if (!item.isDirectory)
-                Text(
-                  item.formattedSize,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+              const SizedBox(height: 2),
+              _MediaMetaSubtitle(
+                item: widget.item,
+                refreshNonce: widget.refreshNonce + _localNonce,
+              ),
             ],
           ),
         ),

@@ -1,8 +1,7 @@
 import 'package:dart_smb2/dart_smb2.dart';
 import '../models/browser_item.dart';
-import '../models/gesture_settings.dart';
-import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
+import '../models/smb_settings.dart';
 
 class SmbService {
   SmbService._();
@@ -15,6 +14,7 @@ class SmbService {
     final existing = _pools[config.id];
     if (existing != null) return existing;
 
+    final smbSettings = await SmbSettings.load();
     final hostWithPort =
         config.port == 445 ? config.host : '${config.host}:${config.port}';
     final pool = await Smb2Pool.connect(
@@ -23,8 +23,9 @@ class SmbService {
       user: config.username.isEmpty ? 'guest' : config.username,
       password: config.password,
       domain: config.domain.isEmpty ? null : config.domain,
-      seal: config.requireEncryption,
-      workers: 4,
+      seal: config.requireEncryption || smbSettings.defaultSeal,
+      workers: smbSettings.workers,
+      timeout: Duration(seconds: smbSettings.timeoutSeconds),
     );
     _pools[config.id] = pool;
     _configs[config.id] = config;
@@ -68,11 +69,22 @@ class SmbService {
         sourceType: MediaSourceType.smb,
         smbServerId: config.id,
       );
-      if (item.isDirectory || item.isVideo) {
+      if (item.isSupported) {
         items.add(item);
       }
     }
     return items;
+  }
+
+  Future<void> downloadToFile(
+    String serverId,
+    String smbPath,
+    String destPath, {
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final pool = _pools[serverId];
+    if (pool == null) throw StateError('SMB not connected');
+    await pool.downloadToFile(smbPath, destPath, onProgress: onProgress);
   }
 
   Future<void> disconnect(String serverId) async {

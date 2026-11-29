@@ -1,10 +1,112 @@
 import 'package:flutter/material.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
-import '../models/playback_settings.dart';
+import '../services/media_history_service.dart';
+import '../services/thumbnail_service.dart';
+import '../models/smb_settings.dart';
+import '../services/smb_service.dart';
+import '../services/smb_stream_proxy.dart';
+import '../services/thumbnail_service.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
+
+  String _fmtBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  Future<void> _showClearCacheDialog(BuildContext context) async {
+    final thumbBytes = await ThumbnailService.instance.getThumbnailCacheBytes();
+    final videoBytes = SmbStreamProxy.instance.estimatedCacheBytes;
+    if (!context.mounted) return;
+
+    bool clearThumbs = true;
+    bool clearVideo = true;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: const Text('清除缓存'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('缩略图缓存'),
+                subtitle: Text(_fmtBytes(thumbBytes)),
+                value: clearThumbs,
+                onChanged: (v) => setModalState(() => clearThumbs = v ?? false),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('视频缓存'),
+                subtitle: Text(_fmtBytes(videoBytes)),
+                value: clearVideo,
+                onChanged: (v) => setModalState(() => clearVideo = v ?? false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('清除'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true) return;
+    if (clearThumbs) {
+      await ThumbnailService.instance.clearThumbnailCache();
+    }
+    if (clearVideo) {
+      SmbStreamProxy.instance.clearVideoCache();
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已清除所选缓存')),
+      );
+    }
+  }
+
+  Future<void> _resetAllDefaults(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('恢复默认设置'),
+        content: const Text('将恢复手势设置、播放网络设置与 SMB 参数为默认值，已保存的 SMB 服务器不受影响。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认恢复'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await const GestureSettings().save();
+    await const PlaybackSettings().save();
+    await const SmbSettings().save();
+    await SmbStreamProxy.instance.reloadSettings();
+    await SmbService.instance.disconnectAll();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已恢复全部默认设置')),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +142,40 @@ class SettingsScreen extends StatelessWidget {
                       builder: (_) => const PlaybackSettingsScreen(),
                     ),
                   ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.lan_outlined),
+                  title: const Text('SMB 网络设置'),
+                  subtitle: const Text('并发连接数、超时、预读块与加密参数'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const SmbSettingsScreen(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.cleaning_services_outlined),
+                  title: const Text('清除缓存'),
+                  subtitle: const Text('选择清除缩略图或视频缓存'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _showClearCacheDialog(context),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.restore_rounded),
+                  title: const Text('一键恢复默认设置'),
+                  subtitle: const Text('重置手势、播放与 SMB 参数'),
+                  onTap: () => _resetAllDefaults(context),
                 ),
               ],
             ),
@@ -125,10 +261,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.all(16),
-              child: Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
+              child: Text(title, style: Theme.of(context).textTheme.titleMedium),
             ),
             const Divider(height: 1),
             ...options.map(
@@ -145,9 +278,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
         ),
       ),
     );
-    if (chosen != null) {
-      onSelected(chosen);
-    }
+    if (chosen != null) onSelected(chosen);
   }
 
   @override
@@ -157,14 +288,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
         title: const Text('手势设置'),
         actions: [
           TextButton(
-            onPressed: () async {
-              await _update(const GestureSettings());
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已恢复默认手势设置')),
-                );
-              }
-            },
+            onPressed: () => _update(const GestureSettings()),
             child: const Text('恢复默认'),
           ),
         ],
@@ -367,8 +491,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     final chosen = await showModalBottomSheet<int>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             Padding(
               padding: const EdgeInsets.all(16),
@@ -428,7 +552,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickIntOption(
                           title: '缓存大小（MB）',
-                          options: const [8, 16, 32, 64, 128],
+                          options: PlaybackSettings.bufferSizeOptionsMb,
                           current: _settings.bufferSizeMb,
                           unit: 'MB',
                           onSelected: (v) =>
@@ -443,6 +567,172 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         value: _settings.stopBufferOnExit,
                         onChanged: (v) =>
                             _update(_settings.copyWith(stopBufferOnExit: v)),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class SmbSettingsScreen extends StatefulWidget {
+  const SmbSettingsScreen({super.key});
+
+  @override
+  State<SmbSettingsScreen> createState() => _SmbSettingsScreenState();
+}
+
+class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
+  SmbSettings _settings = const SmbSettings();
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final loaded = await SmbSettings.load();
+    if (mounted) {
+      setState(() {
+        _settings = loaded;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _update(SmbSettings next, {bool reconnect = false}) async {
+    setState(() => _settings = next);
+    await next.save();
+    await SmbStreamProxy.instance.reloadSettings();
+    if (reconnect) {
+      await SmbService.instance.disconnectAll();
+    }
+  }
+
+  Future<void> _pickInt({
+    required String title,
+    required List<int> options,
+    required int current,
+    required String unit,
+    required ValueChanged<int> onSelected,
+  }) async {
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+            ),
+            const Divider(height: 1),
+            ...options.map(
+              (v) => ListTile(
+                title: Text('$v $unit'),
+                trailing: v == current
+                    ? Icon(Icons.check,
+                        color: Theme.of(context).colorScheme.primary)
+                    : null,
+                onTap: () => Navigator.pop(ctx, v),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null) onSelected(chosen);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('SMB 网络设置')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Card(
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.hub_outlined),
+                        title: const Text('并发连接数 (Workers)'),
+                        subtitle: Text('${_settings.workers} 个独立 Isolate 连接'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickInt(
+                          title: '并发连接数',
+                          options: const [2, 4, 6, 8],
+                          current: _settings.workers,
+                          unit: '个',
+                          onSelected: (v) => _update(
+                            _settings.copyWith(workers: v),
+                            reconnect: true,
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.hourglass_bottom_rounded),
+                        title: const Text('请求超时时间'),
+                        subtitle: Text('${_settings.timeoutSeconds} 秒'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickInt(
+                          title: '请求超时时间',
+                          options: const [10, 20, 30, 60],
+                          current: _settings.timeoutSeconds,
+                          unit: '秒',
+                          onSelected: (v) => _update(
+                            _settings.copyWith(timeoutSeconds: v),
+                            reconnect: true,
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.lock_outline_rounded),
+                        title: const Text('默认强制 SMB3 加密 (Seal)'),
+                        subtitle: const Text('全局启用 AES-GCM 传输加密'),
+                        value: _settings.defaultSeal,
+                        onChanged: (v) => _update(
+                          _settings.copyWith(defaultSeal: v),
+                          reconnect: true,
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.view_module_outlined),
+                        title: const Text('代理读取分块大小'),
+                        subtitle: Text('${_settings.blockSizeKb} KB'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickInt(
+                          title: '代理读取分块大小',
+                          options: const [64, 128, 256, 512],
+                          current: _settings.blockSizeKb,
+                          unit: 'KB',
+                          onSelected: (v) =>
+                              _update(_settings.copyWith(blockSizeKb: v)),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.fast_forward_outlined),
+                        title: const Text('按需预读块数 (Read-ahead)'),
+                        subtitle: Text('${_settings.readAheadBlocks} 块'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickInt(
+                          title: '按需预读块数',
+                          options: const [0, 1, 2, 4],
+                          current: _settings.readAheadBlocks,
+                          unit: '块',
+                          onSelected: (v) =>
+                              _update(_settings.copyWith(readAheadBlocks: v)),
+                        ),
                       ),
                     ],
                   ),
@@ -476,7 +766,7 @@ class AboutScreen extends StatelessWidget {
                   SizedBox(height: 6),
                   Text('版本：1.0.0'),
                   SizedBox(height: 12),
-                  Text('轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 网络视频播放器。'),
+                  Text('轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 媒体及漫画播放器。'),
                   SizedBox(height: 8),
                   Text('内核：libmpv (media_kit) + libsmb2 (dart_smb2)'),
                 ],

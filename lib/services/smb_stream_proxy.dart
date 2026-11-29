@@ -4,12 +4,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:dart_smb2/dart_smb2.dart';
+import '../models/smb_settings.dart';
 import 'smb_service.dart';
 
-/// Local loopback HTTP server with:
-/// 1. 256 KB aligned block LRU cache + 1-block async read-ahead
-/// 2. Container-aware directed jump prewarming for MP4 (skipping mdat to moov)
-///    and MKV (reading SeekHead to jump straight to Cues).
 class SmbStreamProxy {
   SmbStreamProxy._();
   static final SmbStreamProxy instance = SmbStreamProxy._();
@@ -17,15 +14,39 @@ class SmbStreamProxy {
   HttpServer? _server;
   int get port => _server?.port ?? 0;
 
-  static const int _blockSize = 128 * 1024; // 128 KB aligned block for <0.5s seek
-  static const int _maxCachedBlocks = 96; // 12 MB total LRU cache
+  int _blockSize = 128 * 1024;
+  int _readAheadBlocks = 2;
+  static const int _maxCachedBlocks = 96; // ~12 MB
   final _blockCache = LinkedHashMap<String, Uint8List>();
   final _inFlightBlocks = <String, Future<Uint8List>>{};
 
   Future<void> start() async {
     if (_server != null) return;
+    await reloadSettings();
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server!.listen(_handleRequest, onError: (_) {});
+  }
+
+  Future<void> reloadSettings() async {
+    final s = await SmbSettings.load();
+    final newSize = s.blockSizeKb * 1024;
+    if (newSize != _blockSize) {
+      _blockSize = newSize;
+      _blockCache.clear();
+    }
+    _readAheadBlocks = s.readAheadBlocks;
+  }
+
+  int get estimatedCacheBytes {
+    int sum = 0;
+    for (final b in _blockCache.values) {
+      sum += b.length;
+    }
+    return sum;
+  }
+
+  void clearVideoCache() {
+    _blockCache.clear();
   }
 
   String buildUrl({
@@ -46,13 +67,12 @@ class SmbStreamProxy {
     int totalSize, {
     bool readAhead = true,
   }) async {
-    final key = '$serverId|$smbPath|$blockIndex';
+    final key = '$serverId|$smbPath|$_blockSize|$blockIndex';
     final cached = _blockCache.remove(key);
     if (cached != null) {
-      _blockCache[key] = cached; // refresh LRU
+      _blockCache[key] = cached;
       if (readAhead) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex + 1, totalSize);
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex + 2, totalSize);
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize);
       }
       return cached;
     }
@@ -80,8 +100,7 @@ class SmbStreamProxy {
     try {
       final data = await future;
       if (readAhead && data.isNotEmpty) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex + 1, totalSize);
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex + 2, totalSize);
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize);
       }
       return data;
     } finally {
@@ -93,25 +112,29 @@ class SmbStreamProxy {
     Smb2Pool pool,
     String serverId,
     String smbPath,
-    int nextBlock,
+    int currentBlock,
     int totalSize,
   ) {
-    if (nextBlock * _blockSize >= totalSize) return;
-    final key = '$serverId|$smbPath|$nextBlock';
-    if (_blockCache.containsKey(key) || _inFlightBlocks.containsKey(key)) return;
-    unawaited(
-      _readBlock(
-        pool,
-        serverId,
-        smbPath,
-        nextBlock,
-        totalSize,
-        readAhead: false,
-      ).catchError((_) => Uint8List(0)),
-    );
+    for (int i = 1; i <= _readAheadBlocks; i++) {
+      final nextBlock = currentBlock + i;
+      if (nextBlock * _blockSize >= totalSize) break;
+      final key = '$serverId|$smbPath|$_blockSize|$nextBlock';
+      if (_blockCache.containsKey(key) || _inFlightBlocks.containsKey(key)) {
+        continue;
+      }
+      unawaited(
+        _readBlock(
+          pool,
+          serverId,
+          smbPath,
+          nextBlock,
+          totalSize,
+          readAhead: false,
+        ).catchError((_) => Uint8List(0)),
+      );
+    }
   }
 
-  /// Reads an arbitrary byte slice through the block cache.
   Future<Uint8List> _readSlice(
     Smb2Pool pool,
     String serverId,
@@ -143,8 +166,6 @@ class SmbStreamProxy {
     return out.takeBytes();
   }
 
-  /// Directed container-aware prewarming so mpv can jump straight to a
-  /// middle keyframe (40%-60%) without scanning mdat or earlier MKV clusters.
   Future<void> prewarmContainerIndex({
     required String serverId,
     required String smbPath,
@@ -156,7 +177,6 @@ class SmbStreamProxy {
 
     try {
       final lower = smbPath.toLowerCase();
-      // Warm block 0 first (256 KB).
       final head = await _readBlock(
         pool,
         serverId,
@@ -205,12 +225,10 @@ class SmbStreamProxy {
       if (boxSize < 8) break;
 
       if (type == 'moov') {
-        // Pre-cache up to 512 KB of moov index so mpv finds middle keyframe instantly.
         final warmLen = min(boxSize, 512 * 1024);
         await _readSlice(pool, serverId, smbPath, offset, warmLen, totalSize);
         break;
       }
-      // Jump straight past mdat/free/wide/ftyp without reading its payload!
       offset += boxSize;
     }
   }
@@ -222,7 +240,6 @@ class SmbStreamProxy {
     Uint8List head,
     int totalSize,
   ) async {
-    // Verify EBML magic: 0x1A 0x45 0xDF 0xA3
     if (head.length < 32 ||
         head[0] != 0x1A ||
         head[1] != 0x45 ||
@@ -235,8 +252,6 @@ class SmbStreamProxy {
     if (ebmlSize == null) return;
     pos = ebmlSize.$2 + ebmlSize.$1;
     if (pos + 12 > head.length) return;
-
-    // Expect Segment ID: 0x18 0x53 0x80 0x67
     if (head[pos] != 0x18 ||
         head[pos + 1] != 0x53 ||
         head[pos + 2] != 0x80 ||
@@ -248,7 +263,6 @@ class SmbStreamProxy {
     if (segSize == null) return;
     final segmentDataStart = segSize.$2;
 
-    // Scan top-level Segment children inside head for SeekHead (0x114D9B74).
     int cur = segmentDataStart;
     final limit = min(head.length, segmentDataStart + 65536);
     while (cur + 6 < limit) {
@@ -260,7 +274,6 @@ class SmbStreamProxy {
       final dataEnd = dataStart + size.$1;
 
       if (id.$1 == 0x114D9B74) {
-        // Parse SeekHead entries for Cues (0x1C53BB6B)
         final cuesOffset = _parseSeekHeadForCues(
           head,
           dataStart,
@@ -281,10 +294,7 @@ class SmbStreamProxy {
         }
         break;
       }
-      if (id.$1 == 0x1F43B675) {
-        // Reached first Cluster, stop scanning.
-        break;
-      }
+      if (id.$1 == 0x1F43B675) break;
       if (dataEnd <= cur) break;
       cur = dataEnd;
     }
@@ -318,9 +328,7 @@ class SmbStreamProxy {
           if (valEnd <= p) break;
           p = valEnd;
         }
-        if (seekId == 0x1C53BB6B && seekPos != null) {
-          return seekPos;
-        }
+        if (seekId == 0x1C53BB6B && seekPos != null) return seekPos;
       }
       if (childEnd <= cur) break;
       cur = childEnd;
@@ -495,6 +503,8 @@ class SmbStreamProxy {
     if (lower.endsWith('.avi')) return 'video/x-msvideo';
     if (lower.endsWith('.mov')) return 'video/quicktime';
     if (lower.endsWith('.ts') || lower.endsWith('.m2ts')) return 'video/mp2t';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    if (lower.endsWith('.flac')) return 'audio/flac';
     return 'application/octet-stream';
   }
 }

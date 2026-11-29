@@ -3,12 +3,15 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:archive/archive.dart';
 import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
+import 'media_history_service.dart';
+import 'smb_service.dart';
 import 'smb_stream_proxy.dart';
 
 class _MpvThumbWorker {
@@ -26,17 +29,25 @@ class ThumbnailService {
   final _plugin = FcNativeVideoThumbnail();
   final _memoryCache = LinkedHashMap<String, Uint8List>();
   final _inFlight = <String, Future<Uint8List?>>{};
+  final _failedKeys = <String>{};
   static const int _maxMemoryItems = 250;
 
-  // Generation counter for immediate directory-leave cancellation.
   int _generation = 0;
+  bool _pausedForPlayback = false;
 
-  // Pool of 3 reused lightweight libmpv instances for fast parallel extraction.
-  static const int _poolSize = 3;
+  static const int _poolSize = 2;
   final List<_MpvThumbWorker> _workers = [];
   final Queue<Completer<_MpvThumbWorker>> _workerWaiters = Queue();
 
-  /// Call when leaving or refreshing a directory to immediately abort pending thumbnails.
+  int get currentGeneration => _generation;
+
+  void setPlaybackPaused(bool paused) {
+    _pausedForPlayback = paused;
+    if (paused) {
+      cancelPending();
+    }
+  }
+
   void cancelPending() {
     _generation++;
     _inFlight.clear();
@@ -47,63 +58,161 @@ class ThumbnailService {
     }
   }
 
-  Future<Uint8List?> getThumbnail(BrowserItem item, {int? generation}) {
-    if (!item.isVideo) return Future.value(null);
+  Future<int> getThumbnailCacheBytes() async {
+    try {
+      final dir = await _thumbDir();
+      if (!await dir.exists()) return 0;
+      int sum = 0;
+      await for (final entity in dir.list()) {
+        if (entity is File) {
+          sum += await entity.length();
+        }
+      }
+      return sum;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<void> clearThumbnailCache() async {
+    _memoryCache.clear();
+    _failedKeys.clear();
+    try {
+      final dir = await _thumbDir();
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+    } catch (_) {}
+  }
+
+  /// Pull-to-refresh helper: only re-extracts missing or broken thumbnails.
+  Future<void> clearBrokenForItems(List<BrowserItem> items) async {
+    for (final item in items) {
+      if (!item.isVideo && !item.isComic) continue;
+      final key = item.cacheKey;
+      _failedKeys.remove(key);
+      final mem = _memoryCache[key];
+      if (mem != null && mem.length > 500) continue;
+      final f = await _cacheFile(key);
+      if (await f.exists()) {
+        final len = await f.length();
+        if (len <= 500) {
+          await f.delete();
+        }
+      }
+    }
+  }
+
+  /// Update thumbnail to match the user's last watched position.
+  Future<void> updateThumbnailAtPosition(BrowserItem item, int positionMs) async {
+    if (!item.isVideo || positionMs < 3000) return;
+    final key = item.cacheKey;
+    _memoryCache.remove(key);
+    _failedKeys.remove(key);
+    try {
+      final f = await _cacheFile(key);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+    await getThumbnail(item, generation: _generation, forceAtMs: positionMs);
+  }
+
+  Future<Uint8List?> getThumbnail(
+    BrowserItem item, {
+    int? generation,
+    int? forceAtMs,
+  }) {
+    if (!item.isVideo && !item.isComic) return Future.value(null);
+    if (_pausedForPlayback) return Future.value(null);
     final targetGen = generation ?? _generation;
     if (targetGen != _generation) return Future.value(null);
 
     final key = item.cacheKey;
-    final mem = _memoryCache[key];
-    if (mem != null) return Future.value(mem);
+    if (forceAtMs == null) {
+      final mem = _memoryCache[key];
+      if (mem != null && mem.length > 500) return Future.value(mem);
+      if (_failedKeys.contains(key)) return Future.value(null);
+    }
 
     return _inFlight.putIfAbsent(key, () async {
       try {
-        if (targetGen != _generation) return null;
+        if (targetGen != _generation || _pausedForPlayback) return null;
 
-        final diskBytes = await _readFromDisk(key);
-        if (diskBytes != null) {
-          _putMemory(key, diskBytes);
-          return diskBytes;
+        if (forceAtMs == null) {
+          final diskBytes = await _readFromDisk(key);
+          if (diskBytes != null && diskBytes.length > 500) {
+            _putMemory(key, diskBytes);
+            return diskBytes;
+          }
         }
-        if (targetGen != _generation) return null;
+        if (targetGen != _generation || _pausedForPlayback) return null;
 
         Uint8List? bytes;
-        if (item.sourceType == MediaSourceType.local) {
-          try {
-            bytes = await _plugin.saveThumbnailToBytes(
-              srcFile: item.path,
-              width: 320,
-              height: 180,
-              srcFileUri: false,
-              format: 'jpeg',
-              quality: 75,
-            );
-          } catch (_) {}
-          if ((bytes == null || bytes.isEmpty) && targetGen == _generation) {
-            bytes = await _extractWithPool(item.path, targetGen);
-          }
+        if (item.isComic) {
+          bytes = await _extractComicCover(item, targetGen);
         } else {
-          if (targetGen != _generation) return null;
-          await SmbStreamProxy.instance.prewarmContainerIndex(
-            serverId: item.smbServerId!,
-            smbPath: item.path,
-            totalSize: item.size,
-          );
-          if (targetGen != _generation) return null;
-          final url = SmbStreamProxy.instance.buildUrl(
-            serverId: item.smbServerId!,
-            smbPath: item.path,
-            size: item.size,
-          );
-          bytes = await _extractWithPool(url, targetGen);
+          final progress = await MediaHistoryService.instance.getProgress(key);
+          final posMs = forceAtMs ?? progress.positionMs;
+
+          if (item.sourceType == MediaSourceType.local) {
+            try {
+              bytes = await _plugin.saveThumbnailToBytes(
+                srcFile: item.path,
+                width: 320,
+                height: 180,
+                srcFileUri: false,
+                format: 'jpeg',
+                quality: 75,
+                at: posMs > 3000
+                    ? FcVideoThumbnailTime(
+                        posMs * 1000,
+                        FcVideoThumbnailTimeUnit.microseconds,
+                      )
+                    : null,
+              );
+            } catch (_) {}
+            if ((bytes == null || bytes.isEmpty) &&
+                targetGen == _generation &&
+                !_pausedForPlayback) {
+              bytes = await _extractWithPool(
+                item.path,
+                key,
+                targetGen,
+                atMs: posMs,
+              );
+            }
+          } else {
+            if (targetGen != _generation || _pausedForPlayback) return null;
+            await SmbStreamProxy.instance.prewarmContainerIndex(
+              serverId: item.smbServerId!,
+              smbPath: item.path,
+              totalSize: item.size,
+            );
+            if (targetGen != _generation || _pausedForPlayback) return null;
+            final url = SmbStreamProxy.instance.buildUrl(
+              serverId: item.smbServerId!,
+              smbPath: item.path,
+              size: item.size,
+            );
+            bytes = await _extractWithPool(
+              url,
+              key,
+              targetGen,
+              atMs: posMs,
+            );
+          }
         }
 
-        if (bytes != null && bytes.isNotEmpty) {
+        if (bytes != null && bytes.length > 500) {
+          _failedKeys.remove(key);
           _putMemory(key, bytes);
           unawaited(_writeToDisk(key, bytes));
+          return bytes;
+        } else {
+          _failedKeys.add(key);
+          return null;
         }
-        return bytes;
       } catch (_) {
+        _failedKeys.add(key);
         return null;
       } finally {
         _inFlight.remove(key);
@@ -111,7 +220,40 @@ class ThumbnailService {
     });
   }
 
-  int get currentGeneration => _generation;
+  Future<Uint8List?> _extractComicCover(BrowserItem item, int targetGen) async {
+    try {
+      String localPath = item.path;
+      if (item.sourceType == MediaSourceType.smb) {
+        final dir = await getTemporaryDirectory();
+        final tmp = File(p.join(dir.path, 'comic_cache_${item.cacheKey.hashCode}.cbz'));
+        if (!await tmp.exists()) {
+          await SmbService.instance.downloadToFile(
+            item.smbServerId!,
+            item.path,
+            tmp.path,
+          );
+        }
+        localPath = tmp.path;
+      }
+      if (targetGen != _generation) return null;
+      final fileBytes = await File(localPath).readAsBytes();
+      final archive = ZipDecoder().decodeBytes(fileBytes);
+      final images = archive.files.where((f) {
+        if (!f.isFile) return false;
+        final n = f.name.toLowerCase();
+        return n.endsWith('.jpg') ||
+            n.endsWith('.jpeg') ||
+            n.endsWith('.png') ||
+            n.endsWith('.webp');
+      }).toList()
+        ..sort((a, b) => a.name.compareTo(b.name));
+      if (images.isEmpty) return null;
+      final content = images.first.content;
+      return content is Uint8List ? content : Uint8List.fromList(content);
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<_MpvThumbWorker> _acquireWorker() async {
     for (final w in _workers) {
@@ -133,12 +275,9 @@ class ThumbnailService {
         await native.setProperty('demuxer-max-back-bytes', '0');
         await native.setProperty('aid', 'no');
         await native.setProperty('sid', 'no');
-        // Software single-keyframe decode avoids MediaCodec init overhead per file.
-        await native.setProperty('hwdec', 'no');
+        await native.setProperty('hwdec', 'auto-copy');
         await native.setProperty('vd-lavc-fast', 'yes');
         await native.setProperty('vd-lavc-skiploopfilter', 'all');
-        await native.setProperty('vd-lavc-threads', '2');
-        await native.setProperty('start', '50%');
         await native.setProperty('hr-seek', 'no');
       }
       final controller = VideoController(player);
@@ -162,23 +301,50 @@ class ThumbnailService {
     }
   }
 
-  Future<Uint8List?> _extractWithPool(String src, int targetGen) async {
-    if (targetGen != _generation) return null;
+  Future<Uint8List?> _extractWithPool(
+    String src,
+    String cacheKey,
+    int targetGen, {
+    int atMs = 0,
+  }) async {
+    if (targetGen != _generation || _pausedForPlayback) return null;
     final worker = await _acquireWorker();
     try {
-      if (targetGen != _generation) return null;
+      if (targetGen != _generation || _pausedForPlayback) return null;
+
+      if (worker.player.platform is NativePlayer) {
+        final native = worker.player.platform as NativePlayer;
+        if (atMs > 3000) {
+          await native.setProperty('start', '${atMs ~/ 1000}');
+        } else {
+          await native.setProperty('start', '50%');
+        }
+      }
+
+      // Wait for first decoded video frame dimensions instead of UI Texture callback
+      // (avoids hanging when no Video widget is mounted off-screen).
+      final decodedFuture = worker.player.stream.width
+          .firstWhere((w) => w != null && w > 0)
+          .timeout(const Duration(seconds: 5));
+
       await worker.player.open(Media(src), play: true);
-      if (targetGen != _generation) {
+      await decodedFuture;
+
+      if (targetGen != _generation || _pausedForPlayback) {
         await worker.player.stop();
         return null;
       }
-      await worker.controller.waitUntilFirstFrameRendered
-          .timeout(const Duration(seconds: 4));
-      if (targetGen != _generation) {
-        await worker.player.stop();
-        return null;
-      }
+
+      // Give libmpv a brief moment to push the frame to screenshot buffer.
+      await Future.delayed(const Duration(milliseconds: 140));
       await worker.player.pause();
+
+      final dur = worker.player.state.duration;
+      if (dur.inMilliseconds > 0) {
+        unawaited(MediaHistoryService.instance
+            .saveDuration(cacheKey, dur.inMilliseconds));
+      }
+
       final shot = await worker.player.screenshot(format: 'image/jpeg');
       await worker.player.stop();
       return shot;
@@ -199,10 +365,14 @@ class ThumbnailService {
     _memoryCache[key] = bytes;
   }
 
-  Future<File> _cacheFile(String key) async {
+  Future<Directory> _thumbDir() async {
     final dir = await getTemporaryDirectory();
+    return Directory(p.join(dir.path, 'video_thumbs'));
+  }
+
+  Future<File> _cacheFile(String key) async {
+    final thumbDir = await _thumbDir();
     final safeName = base64Url.encode(utf8.encode(key)).replaceAll('=', '');
-    final thumbDir = Directory(p.join(dir.path, 'video_thumbs'));
     if (!await thumbDir.exists()) {
       await thumbDir.create(recursive: true);
     }

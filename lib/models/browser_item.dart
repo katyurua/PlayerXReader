@@ -20,29 +20,35 @@ class BrowserItem {
   });
 
   static const _videoExtensions = <String>{
-    '.mp4',
-    '.mkv',
-    '.avi',
-    '.mov',
-    '.wmv',
-    '.flv',
-    '.webm',
-    '.m4v',
-    '.ts',
-    '.m2ts',
-    '.3gp',
-    '.mpg',
-    '.mpeg',
-    '.rmvb',
+    '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v',
+    '.ts', '.m2ts', '.mts', '.3gp', '.3g2', '.mpg', '.mpeg', '.vob',
+    '.ogv', '.rm', '.rmvb', '.asf', '.divx', '.f4v', '.mxf', '.iso',
   };
 
-  bool get isVideo {
-    if (isDirectory) return false;
+  static const _audioExtensions = <String>{
+    '.mp3', '.flac', '.wav', '.aac', '.m4a', '.ogg', '.opus', '.wma',
+    '.ape', '.alac', '.dsf', '.dff', '.wv', '.aiff', '.ac3', '.dts', '.mka',
+  };
+
+  static const _comicExtensions = <String>{'.cbz', '.zip'};
+
+  String get extension {
     final lower = name.toLowerCase();
     final dot = lower.lastIndexOf('.');
-    if (dot < 0) return false;
-    return _videoExtensions.contains(lower.substring(dot));
+    return dot < 0 ? '' : lower.substring(dot);
   }
+
+  String get formatLabel {
+    if (isDirectory) return '';
+    final ext = extension;
+    return ext.startsWith('.') ? ext.substring(1).toUpperCase() : ext.toUpperCase();
+  }
+
+  bool get isVideo => !isDirectory && _videoExtensions.contains(extension);
+  bool get isAudio => !isDirectory && _audioExtensions.contains(extension);
+  bool get isComic => !isDirectory && _comicExtensions.contains(extension);
+  bool get isPlayableMedia => isVideo || isAudio;
+  bool get isSupported => isDirectory || isVideo || isAudio || isComic;
 
   String get cacheKey =>
       sourceType == MediaSourceType.local ? 'local:$path' : 'smb:${smbServerId ?? ''}:$path:$size';
