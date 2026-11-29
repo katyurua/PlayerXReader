@@ -40,8 +40,7 @@ class BrowserSettings {
   }
 
   static Future<BrowserSettings> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_prefsKey);
+    final raw = await AppDatabase.instance.getKv(_prefsKey);
     if (raw == null || raw.isEmpty) return const BrowserSettings();
     try {
       return BrowserSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
@@ -51,7 +50,6 @@ class BrowserSettings {
   }
 
   Future<void> save() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefsKey, jsonEncode(toJson()));
+    await AppDatabase.instance.setKv(_prefsKey, jsonEncode(toJson()));
   }
 }

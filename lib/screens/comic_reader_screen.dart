@@ -69,8 +69,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   Future<void> _initAndLoad() async {
     _settings = await ComicSettings.load();
-    final prefs = await SharedPreferences.getInstance();
-    final savedModeName = prefs.getString('comic_reading_mode_v1');
+    final savedModeName = await AppDatabase.instance.getKv('comic_reading_mode_v1');
     if (savedModeName != null) {
       for (final m in ComicReadingMode.values) {
         if (m.name == savedModeName) {
@@ -124,8 +123,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       final reader = await StreamingZipReader.open(_currentComic)
         ..prefetchCount = _settings.prefetchPages
         ..maxCacheBytes = _settings.cacheSizeMb * 1024 * 1024;
-      final prefs = await SharedPreferences.getInstance();
-      final savedPage = (prefs.getInt('comic_page_${_currentComic.cacheKey}') ?? 0)
+      final rawPage = await AppDatabase.instance.getComicPage(_currentComic.cacheKey);
+      final savedPage = rawPage
           .clamp(0, reader.entries.isEmpty ? 0 : reader.entries.length - 1);
 
       if (!mounted) {
@@ -168,8 +167,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   Future<void> _savePage(int page) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('comic_page_${_currentComic.cacheKey}', page);
+    await AppDatabase.instance.saveComicPage(_currentComic.cacheKey, page);
   }
 
   void _precacheNeighbors(int page) {
@@ -599,8 +597,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                           icon: const Icon(Icons.menu_book_rounded, color: Colors.white),
                           tooltip: '阅读模式',
                           onSelected: (m) async {
-                            final prefs = await SharedPreferences.getInstance();
-                            await prefs.setString('comic_reading_mode_v1', m.name);
+                            await AppDatabase.instance.setKv('comic_reading_mode_v1', m.name);
                             if (!mounted) return;
                             setState(() {
                               _mode = m;

@@ -17,14 +17,12 @@ class AppLogger {
   final ListQueue<String> _lines = ListQueue<String>(_maxLines);
 
   Future<void> init() async {
-    final prefs = await SharedPreferences.getInstance();
-    _enabled = prefs.getBool(_prefsKey) ?? false;
+    _enabled = (await AppDatabase.instance.getKv(_prefsKey)) == 'true';
   }
 
   Future<void> setEnabled(bool value) async {
     _enabled = value;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_prefsKey, value);
+    await AppDatabase.instance.setKv(_prefsKey, (value).toString());
     if (value) {
       log('LOG', '调试日志已开启');
     }

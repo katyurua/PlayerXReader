@@ -2,7 +2,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
 import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
@@ -42,19 +41,6 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       raw = await _secureStorage.read(key: _prefsKey);
     } catch (_) {}
-
-    // Migrate legacy plaintext SharedPreferences if present, then wipe it.
-    if (raw == null || raw.isEmpty) {
-      final prefs = await SharedPreferences.getInstance();
-      final legacy = prefs.getString(_prefsKey);
-      if (legacy != null && legacy.isNotEmpty) {
-        raw = legacy;
-        try {
-          await _secureStorage.write(key: _prefsKey, value: legacy);
-          await prefs.remove(_prefsKey);
-        } catch (_) {}
-      }
-    }
 
     if (raw != null && raw.isNotEmpty) {
       try {

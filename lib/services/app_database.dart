@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:path/path.dart' as p;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 class ArchiveMetaRecord {
@@ -85,107 +84,9 @@ class AppDatabase {
       },
     );
     _db = db;
-    await _migrateFromSharedPreferencesIfNeeded(db);
     return db;
   }
 
-  Future<void> _migrateFromSharedPreferencesIfNeeded(Database db) async {
-    try {
-      final rows = await db.query(
-        'app_kv',
-        where: 'k = ?',
-        whereArgs: ['_migrated_prefs_v1'],
-        limit: 1,
-      );
-      if (rows.isNotEmpty) return;
-
-      final prefs = await SharedPreferences.getInstance();
-      final keys = prefs.getKeys();
-      if (keys.isNotEmpty) {
-        final batch = db.batch();
-        final mediaMap = <String, Map<String, Object?>>{};
-
-        Map<String, Object?> ensureMedia(String cacheKey) {
-          return mediaMap.putIfAbsent(cacheKey, () => {'cache_key': cacheKey});
-        }
-
-        for (final k in keys) {
-          if (k == 'saved_smb_servers_v1') continue; // 加密数据由 FlutterSecureStorage 管理
-          if (k.startsWith('pos_')) {
-            final ck = k.substring(4);
-            ensureMedia(ck)['position_ms'] = prefs.getInt(k) ?? 0;
-          } else if (k.startsWith('dur_')) {
-            final ck = k.substring(4);
-            ensureMedia(ck)['duration_ms'] = prefs.getInt(k) ?? 0;
-          } else if (k.startsWith('last_at_')) {
-            final ck = k.substring(8);
-            ensureMedia(ck)['last_played_at'] = prefs.getInt(k) ?? 0;
-          } else if (k.startsWith('audio_id_')) {
-            final ck = k.substring(9);
-            ensureMedia(ck)['audio_id'] = prefs.getString(k);
-          } else if (k.startsWith('audio_lang_')) {
-            final ck = k.substring(11);
-            ensureMedia(ck)['audio_lang'] = prefs.getString(k);
-          } else if (k.startsWith('audio_title_')) {
-            final ck = k.substring(12);
-            ensureMedia(ck)['audio_title'] = prefs.getString(k);
-          } else if (k.startsWith('sub_id_')) {
-            final ck = k.substring(7);
-            ensureMedia(ck)['sub_id'] = prefs.getString(k);
-          } else if (k.startsWith('sub_lang_')) {
-            final ck = k.substring(9);
-            ensureMedia(ck)['sub_lang'] = prefs.getString(k);
-          } else if (k.startsWith('sub_title_')) {
-            final ck = k.substring(10);
-            ensureMedia(ck)['sub_title'] = prefs.getString(k);
-          } else if (k.startsWith('comic_page_')) {
-            final ck = k.substring(11);
-            final page = prefs.getInt(k) ?? 0;
-            batch.insert(
-              'comic_progress',
-              {
-                'cache_key': ck,
-                'last_page': page,
-                'updated_at': DateTime.now().millisecondsSinceEpoch,
-              },
-              conflictAlgorithm: ConflictAlgorithm.ignore,
-            );
-          } else {
-            final val = prefs.get(k);
-            if (val != null) {
-              batch.insert(
-                'app_kv',
-                {'k': k, 'v': val.toString()},
-                conflictAlgorithm: ConflictAlgorithm.ignore,
-              );
-            }
-          }
-        }
-
-        final now = DateTime.now().millisecondsSinceEpoch;
-        for (final entry in mediaMap.values) {
-          entry['updated_at'] = now;
-          batch.insert(
-            'media_history',
-            entry,
-            conflictAlgorithm: ConflictAlgorithm.ignore,
-          );
-        }
-        batch.insert(
-          'app_kv',
-          {'k': '_migrated_prefs_v1', 'v': '1'},
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-        await batch.commit(noResult: true);
-      } else {
-        await db.insert(
-          'app_kv',
-          {'k': '_migrated_prefs_v1', 'v': '1'},
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      }
-    } catch (_) {}
-  }
 
   // ---- Generic KV (settings & lightweight app state) ----
 
