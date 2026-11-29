@@ -9,7 +9,6 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
-import '../models/gesture_settings.dart';
 import 'smb_stream_proxy.dart';
 
 class ThumbnailService {
@@ -19,12 +18,13 @@ class ThumbnailService {
   final _plugin = FcNativeVideoThumbnail();
   final _memoryCache = LinkedHashMap<String, Uint8List>();
   final _inFlight = <String, Future<Uint8List?>>{};
-  static const int _maxMemoryItems = 150;
+  static const int _maxMemoryItems = 200;
 
-  // Limit concurrent thumbnail extractions to keep scrolling smooth.
-  int _activeWorkers = 0;
-  static const int _maxWorkers = 2;
-  final _waitQueue = Queue<Completer<void>>();
+  // Serialize MPV thumbnail extraction on a single reused lightweight Player
+  // to avoid spawning heavy native instances or saturating SMB bandwidth.
+  Future<void> _mpvLock = Future.value();
+  Player? _thumbPlayer;
+  VideoController? _thumbController;
 
   Future<Uint8List?> getThumbnail(BrowserItem item) {
     if (!item.isVideo) return Future.value(null);
@@ -40,42 +40,37 @@ class ThumbnailService {
           return diskBytes;
         }
 
-        await _acquireSlot();
-        try {
-          Uint8List? bytes;
-          final String src = item.sourceType == MediaSourceType.local
-              ? item.path
-              : SmbStreamProxy.instance.buildUrl(
-                  serverId: item.smbServerId!,
-                  smbPath: item.path,
-                  size: item.size,
-                );
-
-          // 1. Try native MediaMetadataRetriever (srcFileUri: false works for both file paths and HTTP URLs)
+        Uint8List? bytes;
+        if (item.sourceType == MediaSourceType.local) {
+          // Local files: native MediaMetadataRetriever is near-instant.
           try {
             bytes = await _plugin.saveThumbnailToBytes(
-              srcFile: src,
+              srcFile: item.path,
               width: 320,
               height: 180,
               srcFileUri: false,
               format: 'jpeg',
-              quality: 80,
+              quality: 75,
             );
           } catch (_) {}
-
-          // 2. Fallback to libmpv (media_kit) for MKV/AVI/TS or HTTP loopback streams
           if (bytes == null || bytes.isEmpty) {
-            bytes = await _extractWithMpv(src);
+            bytes = await _extractWithMpvSerialized(item.path);
           }
-
-          if (bytes != null && bytes.isNotEmpty) {
-            _putMemory(key, bytes);
-            unawaited(_writeToDisk(key, bytes));
-          }
-          return bytes;
-        } finally {
-          _releaseSlot();
+        } else {
+          // SMB files: go straight to reused 1MB-capped libmpv (reads header + first keyframe only).
+          final url = SmbStreamProxy.instance.buildUrl(
+            serverId: item.smbServerId!,
+            smbPath: item.path,
+            size: item.size,
+          );
+          bytes = await _extractWithMpvSerialized(url);
         }
+
+        if (bytes != null && bytes.isNotEmpty) {
+          _putMemory(key, bytes);
+          unawaited(_writeToDisk(key, bytes));
+        }
+        return bytes;
       } catch (_) {
         return null;
       } finally {
@@ -84,60 +79,62 @@ class ThumbnailService {
     });
   }
 
+  Future<Uint8List?> _extractWithMpvSerialized(String src) {
+    final prev = _mpvLock;
+    final completer = Completer<void>();
+    _mpvLock = completer.future;
+    return prev.then((_) => _extractWithMpv(src)).whenComplete(() {
+      if (!completer.isCompleted) completer.complete();
+    });
+  }
+
+  Future<void> _ensureMpv() async {
+    if (_thumbPlayer != null && _thumbController != null) return;
+    final player = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 1 * 1024 * 1024,
+      ),
+    );
+    if (player.platform is NativePlayer) {
+      final native = player.platform as NativePlayer;
+      await native.setProperty('cache', 'no');
+      await native.setProperty('demuxer-max-bytes', '1048576');
+      await native.setProperty('demuxer-max-back-bytes', '0');
+      await native.setProperty('aid', 'no');
+      await native.setProperty('sid', 'no');
+      await native.setProperty('hwdec', 'mediacodec');
+    }
+    final controller = VideoController(player);
+    await player.setVolume(0);
+    _thumbPlayer = player;
+    _thumbController = controller;
+  }
+
   Future<Uint8List?> _extractWithMpv(String src) async {
-    Player? player;
     try {
-      player = Player(
-        configuration: const PlayerConfiguration(
-          bufferSize: 4 * 1024 * 1024,
-        ),
-      );
-      final controller = VideoController(player);
-      await player.setVolume(0);
+      await _ensureMpv();
+      final player = _thumbPlayer!;
+      final controller = _thumbController!;
+
+      // Wait for width > 0 (first frame decoded) without seeking into large files.
+      final frameFuture = player.stream.width
+          .firstWhere((w) => w != null && w > 0)
+          .timeout(const Duration(seconds: 5));
+
       await player.open(Media(src), play: true);
-
+      await frameFuture;
       await controller.waitUntilFirstFrameRendered
-          .timeout(const Duration(seconds: 6));
-
-      final dur = player.state.duration;
-      if (dur.inSeconds > 4) {
-        final seekTarget = Duration(
-          seconds: (dur.inSeconds * 0.1).round().clamp(2, 15),
-        );
-        await player.seek(seekTarget);
-        await Future.delayed(const Duration(milliseconds: 350));
-      } else {
-        await Future.delayed(const Duration(milliseconds: 200));
-      }
-
+          .timeout(const Duration(seconds: 3));
       await player.pause();
+
       final shot = await player.screenshot(format: 'image/jpeg');
+      await player.stop();
       return shot;
     } catch (_) {
-      return null;
-    } finally {
       try {
-        await player?.dispose();
+        await _thumbPlayer?.stop();
       } catch (_) {}
-    }
-  }
-
-  Future<void> _acquireSlot() async {
-    if (_activeWorkers < _maxWorkers) {
-      _activeWorkers++;
-      return;
-    }
-    final c = Completer<void>();
-    _waitQueue.add(c);
-    await c.future;
-  }
-
-  void _releaseSlot() {
-    if (_waitQueue.isNotEmpty) {
-      final next = _waitQueue.removeFirst();
-      next.complete();
-    } else {
-      _activeWorkers = (_activeWorkers - 1).clamp(0, _maxWorkers);
+      return null;
     }
   }
 

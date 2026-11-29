@@ -14,7 +14,7 @@ class SmbStreamProxy {
   HttpServer? _server;
   int get port => _server?.port ?? 0;
 
-  static const int _chunkSize = 512 * 1024; // 512 KB per SMB read
+  static const int _chunkSize = 128 * 1024; // 128 KB per SMB read for fast seek & abort
 
   Future<void> start() async {
     if (_server != null) return;
