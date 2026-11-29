@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image/image.dart' as img;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
@@ -76,7 +78,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _reader = null;
 
     try {
-      final reader = await StreamingZipReader.open(_currentComic);
+      final reader = await StreamingZipReader.open(_currentComic)
+        ..prefetchCount = _settings.prefetchPages
+        ..maxCacheBytes = _settings.cacheSizeMb * 1024 * 1024;
       final prefs = await SharedPreferences.getInstance();
       final savedPage = (prefs.getInt('comic_page_${_currentComic.cacheKey}') ?? 0)
           .clamp(0, reader.entries.isEmpty ? 0 : reader.entries.length - 1);
@@ -210,6 +214,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Future<void> _updateSettings(ComicSettings next) async {
     final restartSlide =
         _slideshowActive && next.slideshowSeconds != _settings.slideshowSeconds;
+    if (_reader != null) {
+      _reader!.prefetchCount = next.prefetchPages;
+      _reader!.maxCacheBytes = next.cacheSizeMb * 1024 * 1024;
+    }
     setState(() => _settings = next);
     await next.save();
     if (restartSlide) _startSlideshow();
@@ -271,6 +279,46 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   setSheetState(() {});
                 },
               ),
+              const Divider(),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('锐化滤镜'),
+                value: _settings.sharpenEnabled,
+                onChanged: (v) async {
+                  await _updateSettings(_settings.copyWith(sharpenEnabled: v));
+                  setSheetState(() {});
+                },
+              ),
+              if (_settings.sharpenEnabled) ...[
+                Wrap(
+                  spacing: 8,
+                  children: ComicSharpenFilter.values.map((f) {
+                    return ChoiceChip(
+                      label: Text(f.label),
+                      selected: _settings.sharpenFilter == f,
+                      onSelected: (_) async {
+                        await _updateSettings(
+                            _settings.copyWith(sharpenFilter: f));
+                        setSheetState(() {});
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 8),
+                Text('锐化程度：${_settings.sharpenStrength.toStringAsFixed(1)}'),
+                Slider(
+                  value: _settings.sharpenStrength,
+                  min: 0.1,
+                  max: 2.0,
+                  divisions: 19,
+                  label: _settings.sharpenStrength.toStringAsFixed(1),
+                  onChanged: (v) async {
+                    await _updateSettings(
+                        _settings.copyWith(sharpenStrength: v));
+                    setSheetState(() {});
+                  },
+                ),
+              ],
             ],
           ),
         ),
@@ -348,6 +396,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                           pageIndex: i,
                           fit: BoxFit.fitWidth,
                           filterQuality: _settings.scaleAlgorithm.filterQuality,
+                          settings: _settings,
                         ),
                       )
                     : PageView.builder(
@@ -367,6 +416,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                             pageIndex: i,
                             fit: BoxFit.contain,
                             filterQuality: _settings.scaleAlgorithm.filterQuality,
+                            settings: _settings,
                           ),
                         ),
                       ),
@@ -498,12 +548,14 @@ class _StreamingComicPage extends StatefulWidget {
   final int pageIndex;
   final BoxFit fit;
   final FilterQuality filterQuality;
+  final ComicSettings settings;
 
   const _StreamingComicPage({
     required this.reader,
     required this.pageIndex,
     required this.fit,
     required this.filterQuality,
+    required this.settings,
   });
 
   @override
@@ -516,16 +568,32 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
   @override
   void initState() {
     super.initState();
-    _future = widget.reader.getPage(widget.pageIndex);
+    _future = _loadProcessed();
   }
 
   @override
   void didUpdateWidget(covariant _StreamingComicPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.reader != widget.reader ||
-        oldWidget.pageIndex != widget.pageIndex) {
-      _future = widget.reader.getPage(widget.pageIndex);
+        oldWidget.pageIndex != widget.pageIndex ||
+        oldWidget.settings.sharpenEnabled != widget.settings.sharpenEnabled ||
+        oldWidget.settings.sharpenFilter != widget.settings.sharpenFilter ||
+        oldWidget.settings.sharpenStrength != widget.settings.sharpenStrength) {
+      _future = _loadProcessed();
     }
+  }
+
+  Future<Uint8List?> _loadProcessed() async {
+    final raw = await widget.reader.getPage(widget.pageIndex);
+    if (raw == null || !widget.settings.sharpenEnabled) return raw;
+    final kernel = widget.settings.sharpenFilter.kernel;
+    final amount = widget.settings.sharpenStrength;
+    return await Isolate.run(() {
+      final decoded = img.decodeImage(raw);
+      if (decoded == null) return raw;
+      final out = img.convolution(decoded, filter: kernel, amount: amount);
+      return Uint8List.fromList(img.encodeJpg(out, quality: 92));
+    });
   }
 
   @override

@@ -33,7 +33,10 @@ class StreamingZipReader {
 
   final _pageCache = LinkedHashMap<int, Uint8List>();
   final _inFlight = <int, Future<Uint8List?>>{};
-  static const int _maxCachedPages = 16;
+  int prefetchCount = 1;
+  int maxCacheBytes = 1024 * 1024 * 1024;
+  int _currentCacheBytes = 0;
+  static int totalGlobalCacheBytes = 0;
 
   StreamingZipReader._(this.item, this.totalSize);
 
@@ -181,15 +184,21 @@ class StreamingZipReader {
           final raw = ZLibDecoder(raw: true).convert(compData);
           decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
         } else {
-          // Fallback via archive package for uncommon methods.
-          final decomp = Inflate(compData).getBytes();
-          decoded = Uint8List.fromList(decomp);
+          throw UnsupportedError('不支持的 ZIP 压缩方式: ${entry.compressionMethod}');
         }
 
-        if (_pageCache.length >= _maxCachedPages) {
-          _pageCache.remove(_pageCache.keys.first);
+        while (_currentCacheBytes + decoded.length > maxCacheBytes &&
+            _pageCache.isNotEmpty) {
+          final firstKey = _pageCache.keys.first;
+          final removed = _pageCache.remove(firstKey);
+          if (removed != null) {
+            _currentCacheBytes -= removed.length;
+            totalGlobalCacheBytes = (totalGlobalCacheBytes - removed.length).clamp(0, 1 << 62);
+          }
         }
         _pageCache[index] = decoded;
+        _currentCacheBytes += decoded.length;
+        totalGlobalCacheBytes += decoded.length;
         if (prefetchNeighbors) _prefetchAround(index);
         return decoded;
       } catch (_) {
@@ -201,7 +210,8 @@ class StreamingZipReader {
   }
 
   void _prefetchAround(int index) {
-    for (final next in [index + 1, index + 2, index - 1]) {
+    for (int i = 1; i <= prefetchCount; i++) {
+      final next = index + i;
       if (next >= 0 &&
           next < entries.length &&
           !_pageCache.containsKey(next) &&
@@ -212,6 +222,8 @@ class StreamingZipReader {
   }
 
   Future<void> close() async {
+    totalGlobalCacheBytes = (totalGlobalCacheBytes - _currentCacheBytes).clamp(0, 1 << 62);
+    _currentCacheBytes = 0;
     _pageCache.clear();
     _inFlight.clear();
     await _raf?.close();

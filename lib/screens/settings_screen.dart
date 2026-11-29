@@ -877,6 +877,120 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           ],
                         ),
                       ),
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('预读缓存页数（下一张图片）：${_settings.prefetchPages} 页'),
+                            Slider(
+                              value: _settings.prefetchPages.toDouble(),
+                              min: 1,
+                              max: 15,
+                              divisions: 14,
+                              label: '${_settings.prefetchPages} 页',
+                              onChanged: (v) => _update(
+                                  _settings.copyWith(prefetchPages: v.round())),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.memory_rounded),
+                        title: const Text('漫画独立缓存大小'),
+                        subtitle: Text('${_settings.cacheSizeMb} MB'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          final chosen = await showModalBottomSheet<int>(
+                            context: context,
+                            builder: (ctx) => SafeArea(
+                              child: ListView(
+                                shrinkWrap: true,
+                                children: ComicSettings.cacheSizeOptionsMb
+                                    .map(
+                                      (mb) => ListTile(
+                                        title: Text('$mb MB'),
+                                        trailing: _settings.cacheSizeMb == mb
+                                            ? const Icon(Icons.check)
+                                            : null,
+                                        onTap: () => Navigator.pop(ctx, mb),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            ),
+                          );
+                          if (chosen != null) {
+                            await _update(_settings.copyWith(cacheSizeMb: chosen));
+                          }
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.auto_fix_high_outlined),
+                        title: const Text('锐化滤镜'),
+                        subtitle: const Text('手动开启图片锐化增强'),
+                        value: _settings.sharpenEnabled,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(sharpenEnabled: v)),
+                      ),
+                      if (_settings.sharpenEnabled) ...[
+                        ListTile(
+                          title: const Text('锐化滤镜类型'),
+                          subtitle: Text(_settings.sharpenFilter.label),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final chosen =
+                                await showModalBottomSheet<ComicSharpenFilter>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: ComicSharpenFilter.values
+                                      .map(
+                                        (f) => ListTile(
+                                          title: Text(f.label),
+                                          trailing: _settings.sharpenFilter == f
+                                              ? const Icon(Icons.check)
+                                              : null,
+                                          onTap: () => Navigator.pop(ctx, f),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(
+                                  _settings.copyWith(sharpenFilter: chosen));
+                            }
+                          },
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                  '锐化程度：${_settings.sharpenStrength.toStringAsFixed(1)}'),
+                              Slider(
+                                value: _settings.sharpenStrength,
+                                min: 0.1,
+                                max: 2.0,
+                                divisions: 19,
+                                label:
+                                    _settings.sharpenStrength.toStringAsFixed(1),
+                                onChanged: (v) => _update(
+                                    _settings.copyWith(sharpenStrength: v)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
