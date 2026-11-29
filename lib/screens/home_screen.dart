@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../services/secure_storage_service.dart';
 import '../models/browser_item.dart';
 import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
@@ -25,8 +25,6 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const _prefsKey = 'saved_smb_servers_v1';
-  static const _secureStorage = FlutterSecureStorage();
   List<SmbServerConfig> _servers = [];
   bool _loading = true;
 
@@ -37,26 +35,17 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadServers() async {
-    String? raw;
-    try {
-      raw = await _secureStorage.read(key: _prefsKey);
-    } catch (_) {}
-
-    if (raw != null && raw.isNotEmpty) {
-      try {
-        _servers = SmbServerConfig.decodeList(raw);
-      } catch (_) {}
-    }
+    final loaded = await SecureStorageService.instance.loadSmbServers();
     if (mounted) {
-      setState(() => _loading = false);
+      setState(() {
+        _servers = loaded;
+        _loading = false;
+      });
     }
   }
 
   Future<void> _saveServers() async {
-    await _secureStorage.write(
-      key: _prefsKey,
-      value: SmbServerConfig.encodeList(_servers),
-    );
+    await SecureStorageService.instance.saveSmbServers(_servers);
   }
 
   Future<void> _openLocalBrowser() async {

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
@@ -9,6 +8,7 @@ import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
+import '../utils/cache_key_utils.dart';
 import '../models/playback_settings.dart';
 import 'app_logger.dart';
 import 'media_history_service.dart';
@@ -557,30 +557,9 @@ class ThumbnailService {
     return Directory(p.join(dir.path, 'video_thumbs'));
   }
 
-  static String _safeCacheStem(String key) {
-    final b64 = base64Url.encode(utf8.encode(key)).replaceAll('=', '');
-    if (b64.length <= 180) return b64;
-    final bytes = utf8.encode(key);
-    int h1 = 0x811c9dc5;
-    int h2 = 0x9e3779b9;
-    int h3 = 0x85ebca6b;
-    int h4 = 0xc2b2ae35;
-    for (int i = 0; i < bytes.length; i++) {
-      final b = bytes[i];
-      h1 = ((h1 ^ b) * 0x01000193) & 0xFFFFFFFF;
-      h2 = ((h2 + b + i) * 0x85ebca6b) & 0xFFFFFFFF;
-      h3 = ((h3 ^ (b + (i << 3))) * 0xc2b2ae35) & 0xFFFFFFFF;
-      h4 = ((h4 + (b ^ 0x5a) + i * 31) * 0x27d4eb2f) & 0xFFFFFFFF;
-    }
-    return 'h_${h1.toRadixString(16).padLeft(8, '0')}'
-        '${h2.toRadixString(16).padLeft(8, '0')}'
-        '${h3.toRadixString(16).padLeft(8, '0')}'
-        '${h4.toRadixString(16).padLeft(8, '0')}_${bytes.length}';
-  }
-
   Future<File> _cacheFile(String key) async {
     final thumbDir = await _thumbDir();
-    final safeName = _safeCacheStem(key);
+    final safeName = CacheKeyUtils.safeFileStem(key);
     if (!await thumbDir.exists()) {
       await thumbDir.create(recursive: true);
     }
