@@ -139,7 +139,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final native = _player.platform as NativePlayer;
       // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
       await native.setProperty('hr-seek', 'no');
-      await native.setProperty('hwdec', useHw ? 'auto-safe' : 'no');
+      await native.setProperty('hwdec', useHw ? 'mediacodec-copy,auto-copy,auto' : 'no');
       if (ps.bufferSizeMb == 0) {
         await native.setProperty('cache', 'no');
         await native.setProperty('demuxer-max-bytes', '0');
@@ -470,21 +470,51 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _toggleHardwareDecode() async {
     _resetHideTimer();
     final next = !_useHardwareDecode;
+    final targetHwdec = next ? 'mediacodec-copy,auto-copy,auto' : 'no';
     setState(() => _useHardwareDecode = next);
     await AppDatabase.instance.setKv('player_hwdec_v1', next.toString());
+
+    String actualHwdec = '-';
     if (_player.platform is NativePlayer) {
       final native = _player.platform as NativePlayer;
       try {
-        await native.setProperty('hwdec', next ? 'auto-safe' : 'no');
+        await native.setProperty('hwdec', targetHwdec);
+        await Future.delayed(const Duration(milliseconds: 200));
+        actualHwdec = await native.getProperty('hwdec-current');
+        // 若运行中直接改 hwdec 未能触发解码器重建，则从当前进度无缝重载以生效
+        final needReopen = next
+            ? (actualHwdec == 'no' || actualHwdec.isEmpty)
+            : (actualHwdec != 'no' && actualHwdec.isNotEmpty);
+        if (needReopen && mounted) {
+          final resumePos = _position;
+          final item = _currentItem;
+          final uri = item.sourceType == MediaSourceType.local
+              ? item.path
+              : SmbStreamProxy.instance.buildUrl(
+                  serverId: item.smbServerId!,
+                  smbPath: item.path,
+                  size: item.size,
+                );
+          AppLogger.instance.log(
+            'PLAYER',
+            '解码器未热切换(hwdec-current=$actualHwdec)，从 ${resumePos.inMilliseconds}ms 重载以应用 $targetHwdec',
+          );
+          await _player.open(Media(uri, start: resumePos));
+          await _applyPlaybackRate(_speed);
+          await Future.delayed(const Duration(milliseconds: 350));
+          actualHwdec = await native.getProperty('hwdec-current');
+        }
       } catch (_) {}
     }
     AppLogger.instance.log(
       'PLAYER',
-      '切换解码模式: ${next ? "硬件解码 (auto-safe)" : "软件解码 (no)"}',
+      '切换解码模式: ${next ? "硬解" : "软解"} ($targetHwdec), 实际 hwdec-current=$actualHwdec',
     );
-    _showHintTemporarily(next ? '已切换至硬件解码' : '已切换至软件解码');
-    if (_showStats) {
-      Future.delayed(const Duration(milliseconds: 300), _refreshStats);
+    _showHintTemporarily(
+      next ? '已切换硬解 ($actualHwdec)' : '已切换软解 ($actualHwdec)',
+    );
+    if (_showStats && mounted) {
+      _refreshStats();
     }
   }
 
