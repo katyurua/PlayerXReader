@@ -1,0 +1,524 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:screen_brightness/screen_brightness.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/browser_item.dart';
+import '../services/smb_stream_proxy.dart';
+
+class PlayerScreen extends StatefulWidget {
+  final List<BrowserItem> playlist;
+  final int initialIndex;
+
+  const PlayerScreen({
+    super.key,
+    required this.playlist,
+    required this.initialIndex,
+  });
+
+  @override
+  State<PlayerScreen> createState() => _PlayerScreenState();
+}
+
+class _PlayerScreenState extends State<PlayerScreen> {
+  late final Player _player;
+  late final VideoController _controller;
+  late int _currentIndex;
+
+  bool _showControls = true;
+  bool _locked = false;
+  bool _isLandscape = true;
+  BoxFit _boxFit = BoxFit.contain;
+  double _speed = 1.0;
+
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  bool _isPlaying = false;
+  bool _isBuffering = true;
+  double _volume = 100.0;
+  double _brightness = 0.5;
+  String? _gestureHint;
+
+  Timer? _hideTimer;
+  Timer? _saveTimer;
+  final List<StreamSubscription> _subs = [];
+
+  BrowserItem get _currentItem => widget.playlist[_currentIndex];
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex;
+    _player = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 32 * 1024 * 1024,
+      ),
+    );
+    _controller = VideoController(_player);
+
+    _enterFullscreenLandscape();
+    _initBrightness();
+    _bindStreams();
+    _openCurrent();
+    _resetHideTimer();
+  }
+
+  Future<void> _enterFullscreenLandscape() async {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
+
+  Future<void> _restoreOrientation() async {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
+
+  Future<void> _initBrightness() async {
+    try {
+      _brightness = await ScreenBrightness().application;
+    } catch (_) {}
+  }
+
+  void _bindStreams() {
+    _subs.add(_player.stream.position.listen((p) {
+      if (mounted) setState(() => _position = p);
+    }));
+    _subs.add(_player.stream.duration.listen((d) {
+      if (mounted) setState(() => _duration = d);
+    }));
+    _subs.add(_player.stream.playing.listen((p) {
+      if (mounted) setState(() => _isPlaying = p);
+    }));
+    _subs.add(_player.stream.buffering.listen((b) {
+      if (mounted) setState(() => _isBuffering = b);
+    }));
+    _subs.add(_player.stream.volume.listen((v) {
+      _volume = v;
+    }));
+    _subs.add(_player.stream.completed.listen((done) {
+      if (done && _currentIndex < widget.playlist.length - 1) {
+        _playIndex(_currentIndex + 1);
+      }
+    }));
+
+    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _saveProgress();
+    });
+  }
+
+  Future<void> _openCurrent() async {
+    final item = _currentItem;
+    final String uri = item.sourceType == MediaSourceType.local
+        ? item.path
+        : SmbStreamProxy.instance.buildUrl(
+            serverId: item.smbServerId!,
+            smbPath: item.path,
+            size: item.size,
+          );
+
+    await _player.open(Media(uri));
+    await _player.setRate(_speed);
+
+    final prefs = await SharedPreferences.getInstance();
+    final savedMs = prefs.getInt('pos_${item.cacheKey}') ?? 0;
+    if (savedMs > 3000) {
+      await _player.seek(Duration(milliseconds: savedMs));
+    }
+  }
+
+  Future<void> _saveProgress() async {
+    if (_duration.inSeconds < 10) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('pos_${_currentItem.cacheKey}', _position.inMilliseconds);
+  }
+
+  Future<void> _playIndex(int index) async {
+    await _saveProgress();
+    setState(() {
+      _currentIndex = index;
+      _position = Duration.zero;
+      _duration = Duration.zero;
+    });
+    await _openCurrent();
+  }
+
+  void _resetHideTimer() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted && _isPlaying) {
+        setState(() => _showControls = false);
+      }
+    });
+  }
+
+  void _toggleControls() {
+    setState(() => _showControls = !_showControls);
+    if (_showControls) _resetHideTimer();
+  }
+
+  Future<void> _toggleOrientation() async {
+    _isLandscape = !_isLandscape;
+    if (_isLandscape) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+    }
+  }
+
+  void _cycleBoxFit() {
+    setState(() {
+      if (_boxFit == BoxFit.contain) {
+        _boxFit = BoxFit.cover;
+      } else if (_boxFit == BoxFit.cover) {
+        _boxFit = BoxFit.fill;
+      } else {
+        _boxFit = BoxFit.contain;
+      }
+    });
+  }
+
+  void _showSpeedSheet() {
+    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: speeds
+              .map(
+                (s) => ListTile(
+                  title: Text('${s}x'),
+                  trailing: _speed == s ? const Icon(Icons.check) : null,
+                  onTap: () {
+                    setState(() => _speed = s);
+                    _player.setRate(s);
+                    Navigator.pop(ctx);
+                  },
+                ),
+              )
+              .toList(),
+        ),
+      ),
+    );
+  }
+
+  void _showTracksSheet() {
+    final tracks = _player.state.tracks;
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(
+              title: Text('音轨', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            ...tracks.audio.map(
+              (a) => ListTile(
+                title: Text(a.title ?? a.language ?? a.id),
+                trailing:
+                    _player.state.track.audio == a ? const Icon(Icons.check) : null,
+                onTap: () {
+                  _player.setAudioTrack(a);
+                  Navigator.pop(ctx);
+                },
+              ),
+            ),
+            const Divider(),
+            const ListTile(
+              title: Text('字幕', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            ...tracks.subtitle.map(
+              (s) => ListTile(
+                title: Text(s.title ?? s.language ?? s.id),
+                trailing: _player.state.track.subtitle == s
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () {
+                  _player.setSubtitleTrack(s);
+                  Navigator.pop(ctx);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _fmt(Duration d) {
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    _saveTimer?.cancel();
+    _saveProgress();
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _player.dispose();
+    _restoreOrientation();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: Video(
+              controller: _controller,
+              fit: _boxFit,
+              controls: NoVideoControls,
+            ),
+          ),
+
+          // Gesture layer
+          if (!_locked)
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _toggleControls,
+              onDoubleTapDown: (details) {
+                final isLeft = details.localPosition.dx < size.width / 2;
+                final target = _position +
+                    Duration(seconds: isLeft ? -10 : 10);
+                final clamped = Duration(
+                  milliseconds: target.inMilliseconds.clamp(
+                    0,
+                    _duration.inMilliseconds > 0
+                        ? _duration.inMilliseconds
+                        : 0,
+                  ),
+                );
+                _player.seek(clamped);
+                setState(() => _gestureHint = isLeft ? '快退 10 秒' : '快进 10 秒');
+                Future.delayed(const Duration(milliseconds: 700), () {
+                  if (mounted) setState(() => _gestureHint = null);
+                });
+              },
+              onVerticalDragUpdate: (details) async {
+                final delta = -details.delta.dy / size.height;
+                if (details.localPosition.dx < size.width / 2) {
+                  _brightness = (_brightness + delta).clamp(0.0, 1.0);
+                  try {
+                    await ScreenBrightness().setApplicationScreenBrightness(_brightness);
+                  } catch (_) {}
+                  if (mounted) {
+                    setState(() =>
+                        _gestureHint = '亮度 ${(_brightness * 100).round()}%');
+                  }
+                } else {
+                  _volume = (_volume + delta * 100).clamp(0.0, 100.0);
+                  await _player.setVolume(_volume);
+                  if (mounted) {
+                    setState(() => _gestureHint = '音量 ${_volume.round()}%');
+                  }
+                }
+              },
+              onVerticalDragEnd: (_) => setState(() => _gestureHint = null),
+            )
+          else
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _toggleControls,
+            ),
+
+          if (_isBuffering)
+            const Center(child: CircularProgressIndicator(color: Colors.white)),
+
+          if (_gestureHint != null)
+            Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  _gestureHint!,
+                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                ),
+              ),
+            ),
+
+          // Controls overlay
+          if (_showControls)
+            Container(
+              color: Colors.black38,
+              child: SafeArea(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    // Top bar
+                    Row(
+                      children: [
+                        if (!_locked)
+                          IconButton(
+                            icon: const Icon(Icons.arrow_back, color: Colors.white),
+                            onPressed: () => Navigator.pop(context),
+                          ),
+                        if (!_locked)
+                          Expanded(
+                            child: Text(
+                              _currentItem.name,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          )
+                        else
+                          const Spacer(),
+                        if (!_locked) ...[
+                          IconButton(
+                            icon: const Icon(Icons.subtitles_outlined,
+                                color: Colors.white),
+                            tooltip: '音轨与字幕',
+                            onPressed: _showTracksSheet,
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.aspect_ratio,
+                                color: Colors.white),
+                            tooltip: '画面比例',
+                            onPressed: _cycleBoxFit,
+                          ),
+                          TextButton(
+                            onPressed: _showSpeedSheet,
+                            child: Text(
+                              '${_speed}x',
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                        ],
+                        IconButton(
+                          icon: Icon(
+                            _locked ? Icons.lock : Icons.lock_open,
+                            color: Colors.white,
+                          ),
+                          onPressed: () {
+                            setState(() => _locked = !_locked);
+                            _resetHideTimer();
+                          },
+                        ),
+                      ],
+                    ),
+
+                    // Bottom bar
+                    if (!_locked)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  _fmt(_position),
+                                  style: const TextStyle(
+                                      color: Colors.white, fontSize: 12),
+                                ),
+                                Expanded(
+                                  child: Slider(
+                                    value: _duration.inMilliseconds > 0
+                                        ? _position.inMilliseconds
+                                            .clamp(0, _duration.inMilliseconds)
+                                            .toDouble()
+                                        : 0,
+                                    max: _duration.inMilliseconds > 0
+                                        ? _duration.inMilliseconds.toDouble()
+                                        : 1,
+                                    onChanged: (v) {
+                                      _player.seek(
+                                        Duration(milliseconds: v.round()),
+                                      );
+                                      _resetHideTimer();
+                                    },
+                                  ),
+                                ),
+                                Text(
+                                  _fmt(_duration),
+                                  style: const TextStyle(
+                                      color: Colors.white, fontSize: 12),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    IconButton(
+                                      icon: const Icon(Icons.skip_previous,
+                                          color: Colors.white),
+                                      onPressed: _currentIndex > 0
+                                          ? () => _playIndex(_currentIndex - 1)
+                                          : null,
+                                    ),
+                                    IconButton(
+                                      icon: Icon(
+                                        _isPlaying
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                        color: Colors.white,
+                                        size: 32,
+                                      ),
+                                      onPressed: () {
+                                        _player.playOrPause();
+                                        _resetHideTimer();
+                                      },
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.skip_next,
+                                          color: Colors.white),
+                                      onPressed: _currentIndex <
+                                              widget.playlist.length - 1
+                                          ? () => _playIndex(_currentIndex + 1)
+                                          : null,
+                                    ),
+                                  ],
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.screen_rotation,
+                                      color: Colors.white),
+                                  onPressed: _toggleOrientation,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

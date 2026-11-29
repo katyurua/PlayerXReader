@@ -1,0 +1,35 @@
+import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
+import 'screens/home_screen.dart';
+import 'services/smb_stream_proxy.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
+  await SmbStreamProxy.instance.start();
+  runApp(const SmbVideoPlayerApp());
+}
+
+class SmbVideoPlayerApp extends StatelessWidget {
+  const SmbVideoPlayerApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'SMB Video Player',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        colorSchemeSeed: const Color(0xFF4F8EF7),
+        scaffoldBackgroundColor: const Color(0xFF0E1015),
+        cardColor: const Color(0xFF171A23),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF0E1015),
+          elevation: 0,
+        ),
+      ),
+      home: const HomeScreen(),
+    );
+  }
+}

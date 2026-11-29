@@ -1,0 +1,89 @@
+import 'package:dart_smb2/dart_smb2.dart';
+import '../models/browser_item.dart';
+import '../models/smb_server.dart';
+
+class SmbService {
+  SmbService._();
+  static final SmbService instance = SmbService._();
+
+  final Map<String, Smb2Pool> _pools = {};
+  final Map<String, SmbServerConfig> _configs = {};
+
+  Future<Smb2Pool> getPool(SmbServerConfig config) async {
+    final existing = _pools[config.id];
+    if (existing != null) return existing;
+
+    final pool = await Smb2Pool.connect(
+      host: config.host,
+      port: config.port,
+      share: config.share,
+      user: config.username.isEmpty ? 'guest' : config.username,
+      password: config.password,
+      domain: config.domain.isEmpty ? null : config.domain,
+      seal: config.requireEncryption,
+    );
+    _pools[config.id] = pool;
+    _configs[config.id] = config;
+    return pool;
+  }
+
+  Smb2Pool? getCachedPool(String serverId) => _pools[serverId];
+
+  Future<List<String>> listShares(SmbServerConfig config) async {
+    final shares = await Smb2Pool.listSharesOn(
+      host: config.host,
+      port: config.port,
+      user: config.username.isEmpty ? 'guest' : config.username,
+      password: config.password,
+      domain: config.domain.isEmpty ? null : config.domain,
+    );
+    return shares
+        .where((s) => !s.name.endsWith(r'$'))
+        .map((s) => s.name)
+        .toList();
+  }
+
+  Future<List<BrowserItem>> listDirectory(
+    SmbServerConfig config,
+    String relativePath,
+  ) async {
+    final pool = await getPool(config);
+    final entries = await pool.listDirectory(relativePath);
+    final items = <BrowserItem>[];
+    for (final entry in entries) {
+      if (entry.name == '.' || entry.name == '..') continue;
+      final childPath =
+          relativePath.isEmpty ? entry.name : '$relativePath/${entry.name}';
+      final item = BrowserItem(
+        name: entry.name,
+        path: childPath,
+        isDirectory: entry.isDirectory,
+        size: entry.size,
+        modified: entry.modified,
+        sourceType: MediaSourceType.smb,
+        smbServerId: config.id,
+      );
+      if (item.isDirectory || item.isVideo) {
+        items.add(item);
+      }
+    }
+    return items;
+  }
+
+  Future<void> disconnect(String serverId) async {
+    final pool = _pools.remove(serverId);
+    _configs.remove(serverId);
+    if (pool != null) {
+      await pool.disconnect();
+    }
+  }
+
+  Future<void> disconnectAll() async {
+    final pools = _pools.values.toList();
+    _pools.clear();
+    _configs.clear();
+    for (final pool in pools) {
+      await pool.disconnect();
+    }
+  }
+}

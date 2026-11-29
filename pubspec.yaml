@@ -1,0 +1,30 @@
+name: smb_video_player
+description: Lightweight Android video player with built-in local & SMB 3.0 file browser, video thumbnails, and mpv (media_kit) playback.
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+  flutter: ">=3.38.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_video: ^1.0.7
+  dart_smb2: ^0.5.0
+  fc_native_video_thumbnail: ^4.0.0
+  shared_preferences: ^2.3.3
+  path_provider: ^2.1.5
+  path: ^1.9.1
+  permission_handler: ^11.3.1
+  screen_brightness: ^2.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
