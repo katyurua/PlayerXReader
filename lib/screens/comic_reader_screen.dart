@@ -33,6 +33,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   int _totalPages = 0;
   int _currentPage = 0;
+  final ValueNotifier<int> _pageNotifier = ValueNotifier<int>(0);
   bool _showControls = true;
   ComicReadingMode _mode = ComicReadingMode.ltr;
   final Map<int, GlobalKey> _verticalPageKeys = {};
@@ -103,7 +104,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       }
     }
     if (bestPage != null && bestPage != _currentPage) {
-      setState(() => _currentPage = bestPage!);
+      _currentPage = bestPage;
+      _pageNotifier.value = bestPage;
       _savePage(bestPage);
     }
   }
@@ -148,6 +150,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         _reader = reader;
         _totalPages = reader.entries.length;
         _currentPage = savedPage;
+        _pageNotifier.value = savedPage;
         _verticalAnchorPage = savedPage;
         _loading = false;
       });
@@ -170,7 +173,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     if (_totalPages == 0) return;
     final target = page.clamp(0, _totalPages - 1);
     if (target == _currentPage && _mode != ComicReadingMode.vertical) return;
-    setState(() => _currentPage = target);
+    _currentPage = target;
+    _pageNotifier.value = target;
+    if (_mode != ComicReadingMode.vertical) setState(() {});
     _savePage(target);
     if (_mode != ComicReadingMode.vertical &&
         _pageController != null &&
@@ -378,6 +383,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   @override
   void dispose() {
     _slideshowTimer?.cancel();
+    _pageNotifier.dispose();
     _transformCtrl.dispose();
     _pageController?.dispose();
     _scrollController.dispose();
@@ -433,6 +439,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                     ? CustomScrollView(
                         controller: _scrollController,
                         center: _verticalCenterKey,
+                        cacheExtent: 2500,
                         physics: _isZoomed
                             ? const NeverScrollableScrollPhysics()
                             : const AlwaysScrollableScrollPhysics(),
@@ -510,7 +517,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         reverse: _mode == ComicReadingMode.rtl,
                         itemCount: _totalPages,
                         onPageChanged: (i) {
-                          setState(() => _currentPage = i);
+                          _currentPage = i;
+                          _pageNotifier.value = i;
                           _savePage(i);
                         },
                         itemBuilder: (_, i) => Center(
@@ -607,38 +615,48 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Row(
-                            children: [
-                              Text(
-                                '${_currentPage + 1} / $_totalPages',
-                                style: const TextStyle(color: Colors.white),
-                              ),
-                              Expanded(
-                                child: Slider(
-                                  value: _currentPage.toDouble(),
-                                  min: 0,
-                                  max: (_totalPages - 1)
-                                      .clamp(1, 999999)
-                                      .toDouble(),
-                                  onChanged: (v) => _jumpToPage(v.round()),
+                          ValueListenableBuilder<int>(
+                            valueListenable: _pageNotifier,
+                            builder: (_, pageVal, __) => Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      '${pageVal + 1} / $_totalPages',
+                                      style: const TextStyle(color: Colors.white),
+                                    ),
+                                    Expanded(
+                                      child: Slider(
+                                        value: pageVal
+                                            .clamp(0, (_totalPages - 1).clamp(0, 999999))
+                                            .toDouble(),
+                                        min: 0,
+                                        max: (_totalPages - 1)
+                                            .clamp(1, 999999)
+                                            .toDouble(),
+                                        onChanged: (v) => _jumpToPage(v.round()),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              TextButton.icon(
-                                onPressed: _currentPage > 0 ? _prevPage : null,
-                                icon: const Icon(Icons.chevron_left, color: Colors.white),
-                                label: const Text('上一页', style: TextStyle(color: Colors.white)),
-                              ),
-                              TextButton.icon(
-                                onPressed: _currentPage < _totalPages - 1 ? _nextPage : null,
-                                icon: const Icon(Icons.chevron_right, color: Colors.white),
-                                label: const Text('下一页', style: TextStyle(color: Colors.white)),
-                              ),
-                            ],
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    TextButton.icon(
+                                      onPressed: pageVal > 0 ? _prevPage : null,
+                                      icon: const Icon(Icons.chevron_left, color: Colors.white),
+                                      label: const Text('上一页', style: TextStyle(color: Colors.white)),
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: pageVal < _totalPages - 1 ? _nextPage : null,
+                                      icon: const Icon(Icons.chevron_right, color: Colors.white),
+                                      label: const Text('下一页', style: TextStyle(color: Colors.white)),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
@@ -734,7 +752,7 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
   }
 
   Widget _buildPlaceholder() {
-    final ratio = _aspectRatios[_ratioKey] ?? 0.707;
+    final ratio = widget.reader.pageRatios[widget.pageIndex] ?? _aspectRatios[_ratioKey] ?? 0.707;
     if (widget.fit == BoxFit.fitWidth) {
       return AspectRatio(
         aspectRatio: ratio,

@@ -50,7 +50,8 @@ class StreamingZipReader {
 
   final _memCache = LinkedHashMap<int, Uint8List>();
   final _inFlight = <int, Future<Uint8List?>>{};
-  static const int _maxMemPages = 24;
+  final Map<int, double> pageRatios = {};
+  static const int _maxMemPages = 40;
 
   int prefetchCount = 1;
   int maxCacheBytes = 1024 * 1024 * 1024;
@@ -295,6 +296,50 @@ class StreamingZipReader {
       _memCache.remove(_memCache.keys.first);
     }
     _memCache[index] = data;
+    if (!pageRatios.containsKey(index)) {
+      final r = _parseImageAspectRatio(data);
+      if (r != null && r > 0.05 && r < 20.0) {
+        pageRatios[index] = r;
+      }
+    }
+  }
+
+  static double? _parseImageAspectRatio(Uint8List b) {
+    if (b.length < 24) return null;
+    // PNG: 89 50 4E 47 ... IHDR width@16, height@20
+    if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) {
+      final bd = ByteData.sublistView(b, 16, 24);
+      final w = bd.getUint32(0);
+      final h = bd.getUint32(4);
+      if (w > 0 && h > 0) return w / h;
+    }
+    // GIF: 47 49 46 38 ... width@6, height@8 (LE)
+    if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) {
+      final bd = ByteData.sublistView(b, 6, 10);
+      final w = bd.getUint16(0, Endian.little);
+      final h = bd.getUint16(2, Endian.little);
+      if (w > 0 && h > 0) return w / h;
+    }
+    // JPEG: FF D8 ... scan SOF0..SOF3 (FF C0..C3)
+    if (b[0] == 0xFF && b[1] == 0xD8) {
+      int i = 2;
+      while (i + 9 < b.length) {
+        if (b[i] != 0xFF) break;
+        final marker = b[i + 1];
+        if (marker == 0xD9 || marker == 0xDA) break;
+        if (marker >= 0xC0 && marker <= 0xC3) {
+          final h = (b[i + 5] << 8) | b[i + 6];
+          final w = (b[i + 7] << 8) | b[i + 8];
+          if (w > 0 && h > 0) return w / h;
+          break;
+        }
+        if (i + 3 >= b.length) break;
+        final segLen = (b[i + 2] << 8) | b[i + 3];
+        if (segLen < 2) break;
+        i += 2 + segLen;
+      }
+    }
+    return null;
   }
 
   Future<File> _pageFile(int index) async {
