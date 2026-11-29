@@ -63,6 +63,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _isDraggingSeek = false;
   Duration _dragStartPosition = Duration.zero;
   Duration _dragTargetPosition = Duration.zero;
+  DateTime _lastDragTime = DateTime.now();
+  Timer? _seekDebounceTimer;
 
   Timer? _hideTimer;
   Timer? _saveTimer;
@@ -435,8 +437,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           '音频编码: $aCodec ($aKbps)',
           '缓冲时长: $cacheFmt   倍速: ${_speed}x',
           '缓存进度: ${_fmt(st.buffer)}',
-        ].join('
-');
+        ].join('\n');
       });
     }
   }
@@ -453,6 +454,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _hideTimer?.cancel();
     _saveTimer?.cancel();
     _statsTimer?.cancel();
+    _seekDebounceTimer?.cancel();
     ThumbnailService.instance.setPlaybackPaused(false);
     _saveProgress(updateThumb: true);
     for (final s in _subs) {
@@ -546,17 +548,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         _duration.inMilliseconds <= 0) {
                       return;
                     }
+                    _seekDebounceTimer?.cancel();
                     _isDraggingSeek = true;
                     _dragStartPosition = _position;
                     _dragTargetPosition = _position;
+                    _lastDragTime = DateTime.now();
                   },
                   onHorizontalDragUpdate: (details) {
                     if (!_isDraggingSeek || _duration.inMilliseconds <= 0) {
                       return;
                     }
-                    final deltaSec = (details.delta.dx / size.width) * 90.0;
-                    final nextMs = (_dragTargetPosition.inMilliseconds +
-                            (deltaSec * 1000).round())
+                    final now = DateTime.now();
+                    final dtMs = now.difference(_lastDragTime).inMilliseconds.clamp(1, 500);
+                    _lastDragTime = now;
+
+                    final fracDx = details.delta.dx / size.width;
+                    final speedScreenPerSec = fracDx.abs() / (dtMs / 1000.0);
+
+                    // Instantaneous adaptive granularity:
+                    // - Slow (<0.25 screen/s): fine-grained ~25s per screen width
+                    // - Medium (0.25..0.9 screen/s): smooth ramp
+                    // - Fast (>=0.9 screen/s): up to 50% of total duration per screen width
+                    final totalSec = _duration.inSeconds.toDouble();
+                    final double spanPerScreen;
+                    if (speedScreenPerSec < 0.25) {
+                      spanPerScreen = 25.0;
+                    } else if (speedScreenPerSec < 0.9) {
+                      final t = (speedScreenPerSec - 0.25) / 0.65;
+                      final fastSpan = (totalSec * 0.45).clamp(60.0, 1800.0);
+                      spanPerScreen = 25.0 + t * (fastSpan - 25.0);
+                    } else {
+                      spanPerScreen = (totalSec * 0.50).clamp(90.0, 2400.0);
+                    }
+
+                    final deltaMs = (fracDx * spanPerScreen * 1000).round();
+                    final nextMs = (_dragTargetPosition.inMilliseconds + deltaMs)
                         .clamp(0, _duration.inMilliseconds);
                     _dragTargetPosition = Duration(milliseconds: nextMs);
                     final diffSec =
@@ -571,7 +597,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   onHorizontalDragEnd: (_) {
                     if (_isDraggingSeek) {
                       _isDraggingSeek = false;
-                      _player.seek(_dragTargetPosition);
+                      final target = _dragTargetPosition;
+                      _seekDebounceTimer?.cancel();
+                      _seekDebounceTimer = Timer(
+                        const Duration(milliseconds: 50),
+                        () {
+                          if (mounted) _player.seek(target);
+                        },
+                      );
                     }
                     setState(() => _gestureHint = null);
                   },

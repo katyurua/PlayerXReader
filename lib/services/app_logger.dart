@@ -43,8 +43,7 @@ class AppLogger {
   }
 
   List<String> get lines => _lines.toList(growable: false);
-  String get fullText => _lines.join('
-');
+  String get fullText => _lines.join('\n');
 
   void clear() {
     _lines.clear();

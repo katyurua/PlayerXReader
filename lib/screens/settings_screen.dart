@@ -1067,8 +1067,7 @@ class LicensesScreen extends StatelessWidget {
                       _coreLibs[i].$1,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
-                    subtitle: Text('${_coreLibs[i].$2}
-协议：${_coreLibs[i].$3}'),
+                    subtitle: Text('${_coreLibs[i].$2}\n协议：${_coreLibs[i].$3}'),
                     isThreeLine: true,
                   ),
                 ],
@@ -1110,8 +1109,7 @@ class _LogSettingsScreenState extends State<LogSettingsScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('日志已导出'),
-          content: SelectableText('保存路径：
-$path'),
+          content: SelectableText('保存路径：\n$path'),
           actions: [
             TextButton(
               onPressed: () {
