@@ -65,7 +65,7 @@ class SmbService {
         path: childPath,
         isDirectory: entry.isDirectory,
         size: entry.size,
-        modified: null,
+        modified: entry.stat.modified,
         sourceType: MediaSourceType.smb,
         smbServerId: config.id,
       );

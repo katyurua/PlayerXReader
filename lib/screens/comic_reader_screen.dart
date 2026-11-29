@@ -37,6 +37,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   ComicReadingMode _mode = ComicReadingMode.ltr;
   final Map<int, GlobalKey> _verticalPageKeys = {};
   bool _programmaticScroll = false;
+  int _verticalAnchorPage = 0;
+  final GlobalKey _verticalCenterKey = GlobalKey();
   ComicSettings _settings = const ComicSettings();
 
   bool _slideshowActive = false;
@@ -132,9 +134,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _pageController?.dispose();
       _pageController = PageController(initialPage: savedPage);
 
-      // Pre-warm initial page before rendering
+      // Pre-warm initial page and neighbors before rendering
       if (reader.entries.isNotEmpty) {
         await reader.getPage(savedPage);
+        if (savedPage > 0) await reader.getPage(savedPage - 1);
       }
 
       if (!mounted) {
@@ -145,13 +148,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         _reader = reader;
         _totalPages = reader.entries.length;
         _currentPage = savedPage;
+        _verticalAnchorPage = savedPage;
         _loading = false;
       });
-      if (_mode == ComicReadingMode.vertical && savedPage > 0) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _jumpToPage(savedPage);
-        });
-      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -177,23 +176,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         _pageController != null &&
         _pageController!.hasClients) {
       _pageController!.jumpToPage(target);
-    } else if (_mode == ComicReadingMode.vertical &&
-        _scrollController.hasClients) {
-      final keyCtx = _verticalPageKeys[target]?.currentContext;
-      if (keyCtx != null) {
-        _programmaticScroll = true;
-        Scrollable.ensureVisible(
-          keyCtx,
-          duration: Duration.zero,
-          alignment: 0.0,
-        ).whenComplete(() => _programmaticScroll = false);
-      } else {
-        final maxScroll = _scrollController.position.maxScrollExtent;
-        final ratio = _totalPages > 1 ? target / (_totalPages - 1) : 0.0;
-        _programmaticScroll = true;
-        _scrollController.jumpTo((maxScroll * ratio).clamp(0.0, maxScroll));
+    } else if (_mode == ComicReadingMode.vertical) {
+      _programmaticScroll = true;
+      setState(() {
+        _verticalAnchorPage = target;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scrollController.hasClients) {
+          _scrollController.jumpTo(0.0);
+        }
         _programmaticScroll = false;
-      }
+      });
     }
   }
 
@@ -437,26 +430,77 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 maxScale: 4.0,
                 panEnabled: _isZoomed,
                 child: _mode == ComicReadingMode.vertical
-                    ? ListView.separated(
+                    ? CustomScrollView(
                         controller: _scrollController,
+                        center: _verticalCenterKey,
                         physics: _isZoomed
                             ? const NeverScrollableScrollPhysics()
                             : const AlwaysScrollableScrollPhysics(),
-                        itemCount: _totalPages,
-                        separatorBuilder: (_, __) => Container(
-                          height: _settings.verticalDividerPx.toDouble(),
-                          color: Colors.black,
-                        ),
-                        itemBuilder: (_, i) => KeyedSubtree(
-                          key: _verticalPageKeys.putIfAbsent(i, () => GlobalKey()),
-                          child: _StreamingComicPage(
-                          reader: _reader!,
-                          pageIndex: i,
-                          fit: BoxFit.fitWidth,
-                          filterQuality: _settings.scaleAlgorithm.filterQuality,
-                          settings: _settings,
-                        ),
-                        ),
+                        slivers: [
+                          if (_verticalAnchorPage > 0)
+                            SliverList(
+                              delegate: SliverChildBuilderDelegate(
+                                (ctx, idx) {
+                                  final pageIdx = _verticalAnchorPage - 1 - idx;
+                                  return Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      KeyedSubtree(
+                                        key: _verticalPageKeys.putIfAbsent(
+                                            pageIdx, () => GlobalKey()),
+                                        child: _StreamingComicPage(
+                                          reader: _reader!,
+                                          pageIndex: pageIdx,
+                                          fit: BoxFit.fitWidth,
+                                          filterQuality: _settings
+                                              .scaleAlgorithm.filterQuality,
+                                          settings: _settings,
+                                        ),
+                                      ),
+                                      Container(
+                                        height: _settings.verticalDividerPx
+                                            .toDouble(),
+                                        color: Colors.black,
+                                      ),
+                                    ],
+                                  );
+                                },
+                                childCount: _verticalAnchorPage,
+                              ),
+                            ),
+                          SliverList(
+                            key: _verticalCenterKey,
+                            delegate: SliverChildBuilderDelegate(
+                              (ctx, idx) {
+                                final pageIdx = _verticalAnchorPage + idx;
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    KeyedSubtree(
+                                      key: _verticalPageKeys.putIfAbsent(
+                                          pageIdx, () => GlobalKey()),
+                                      child: _StreamingComicPage(
+                                        reader: _reader!,
+                                        pageIndex: pageIdx,
+                                        fit: BoxFit.fitWidth,
+                                        filterQuality: _settings
+                                            .scaleAlgorithm.filterQuality,
+                                        settings: _settings,
+                                      ),
+                                    ),
+                                    if (pageIdx < _totalPages - 1)
+                                      Container(
+                                        height: _settings.verticalDividerPx
+                                            .toDouble(),
+                                        color: Colors.black,
+                                      ),
+                                  ],
+                                );
+                              },
+                              childCount: _totalPages - _verticalAnchorPage,
+                            ),
+                          ),
+                        ],
                       )
                     : PageView.builder(
                         controller: _pageController,
@@ -535,9 +579,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                               }
                             });
                             if (m == ComicReadingMode.vertical) {
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                _jumpToPage(_currentPage);
-                              });
+                              _jumpToPage(_currentPage);
                             }
                           },
                           itemBuilder: (_) => const [
@@ -630,12 +672,28 @@ class _StreamingComicPage extends StatefulWidget {
 }
 
 class _StreamingComicPageState extends State<_StreamingComicPage> {
-  late Future<Uint8List?> _future;
+  static final Map<String, double> _aspectRatios = {};
+  Uint8List? _syncBytes;
+  Future<Uint8List?>? _future;
+
+  String get _ratioKey => '${widget.reader.item.cacheKey}:${widget.pageIndex}';
 
   @override
   void initState() {
     super.initState();
-    _future = _loadProcessed();
+    _initData();
+  }
+
+  void _initData() {
+    final cached = widget.reader.getCachedPageSync(widget.pageIndex);
+    if (cached != null && !widget.settings.sharpenEnabled) {
+      _syncBytes = cached;
+      _future = null;
+      _recordRatio(cached);
+    } else {
+      _syncBytes = null;
+      _future = _loadProcessed();
+    }
   }
 
   @override
@@ -646,13 +704,25 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
         oldWidget.settings.sharpenEnabled != widget.settings.sharpenEnabled ||
         oldWidget.settings.sharpenFilter != widget.settings.sharpenFilter ||
         oldWidget.settings.sharpenStrength != widget.settings.sharpenStrength) {
-      _future = _loadProcessed();
+      _initData();
     }
+  }
+
+  void _recordRatio(Uint8List bytes) {
+    if (_aspectRatios.containsKey(_ratioKey)) return;
+    decodeImageFromList(bytes).then((decoded) {
+      if (decoded.height > 0) {
+        _aspectRatios[_ratioKey] = decoded.width / decoded.height;
+      }
+      decoded.dispose();
+    }).catchError((_) {});
   }
 
   Future<Uint8List?> _loadProcessed() async {
     final raw = await widget.reader.getPage(widget.pageIndex);
-    if (raw == null || !widget.settings.sharpenEnabled) return raw;
+    if (raw == null) return null;
+    _recordRatio(raw);
+    if (!widget.settings.sharpenEnabled) return raw;
     final kernel = widget.settings.sharpenFilter.kernel;
     final amount = widget.settings.sharpenStrength;
     return await Isolate.run(() {
@@ -663,8 +733,34 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
     });
   }
 
+  Widget _buildPlaceholder() {
+    final ratio = _aspectRatios[_ratioKey] ?? 0.707;
+    if (widget.fit == BoxFit.fitWidth) {
+      return AspectRatio(
+        aspectRatio: ratio,
+        child: const Center(
+          child: CircularProgressIndicator(color: Colors.white54),
+        ),
+      );
+    }
+    return const SizedBox(
+      height: 320,
+      child: Center(
+        child: CircularProgressIndicator(color: Colors.white54),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_syncBytes != null) {
+      return Image.memory(
+        _syncBytes!,
+        fit: widget.fit,
+        filterQuality: widget.filterQuality,
+        gaplessPlayback: true,
+      );
+    }
     return FutureBuilder<Uint8List?>(
       future: _future,
       builder: (context, snap) {
@@ -677,12 +773,7 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
             gaplessPlayback: true,
           );
         }
-        return const SizedBox(
-          height: 320,
-          child: Center(
-            child: CircularProgressIndicator(color: Colors.white54),
-          ),
-        );
+        return _buildPlaceholder();
       },
     );
   }

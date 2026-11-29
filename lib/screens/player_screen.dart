@@ -15,6 +15,7 @@ import '../services/media_history_service.dart';
 import '../services/app_logger.dart';
 import 'package:flutter/services.dart';
 import '../services/app_logger.dart';
+import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import '../services/smb_stream_proxy.dart';
 

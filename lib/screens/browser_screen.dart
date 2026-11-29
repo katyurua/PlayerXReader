@@ -8,6 +8,7 @@ import '../services/smb_service.dart';
 import '../services/app_logger.dart';
 import 'package:flutter/services.dart';
 import '../services/app_logger.dart';
+import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import 'comic_reader_screen.dart';
 import 'player_screen.dart';

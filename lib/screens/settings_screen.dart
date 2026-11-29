@@ -6,6 +6,7 @@ import '../services/media_history_service.dart';
 import '../services/app_logger.dart';
 import 'package:flutter/services.dart';
 import '../services/app_logger.dart';
+import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import '../models/smb_settings.dart';
 import '../services/smb_service.dart';
@@ -13,6 +14,7 @@ import '../services/smb_stream_proxy.dart';
 import '../services/app_logger.dart';
 import 'package:flutter/services.dart';
 import '../services/app_logger.dart';
+import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -27,10 +29,12 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _showClearCacheDialog(BuildContext context) async {
     final thumbBytes = await ThumbnailService.instance.getThumbnailCacheBytes();
     final videoBytes = SmbStreamProxy.instance.estimatedCacheBytes;
+    final comicBytes = await StreamingZipReader.getDiskCacheBytes();
     if (!context.mounted) return;
 
     bool clearThumbs = true;
     bool clearVideo = true;
+    bool clearComic = true;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -54,6 +58,13 @@ class SettingsScreen extends StatelessWidget {
                 value: clearVideo,
                 onChanged: (v) => setModalState(() => clearVideo = v ?? false),
               ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('漫画磁盘缓存'),
+                subtitle: Text(_fmtBytes(comicBytes)),
+                value: clearComic,
+                onChanged: (v) => setModalState(() => clearComic = v ?? false),
+              ),
             ],
           ),
           actions: [
@@ -76,6 +87,9 @@ class SettingsScreen extends StatelessWidget {
     }
     if (clearVideo) {
       SmbStreamProxy.instance.clearVideoCache();
+    }
+    if (clearComic) {
+      await StreamingZipReader.clearDiskCache();
     }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(

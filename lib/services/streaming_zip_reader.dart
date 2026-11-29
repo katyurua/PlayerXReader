@@ -1,13 +1,13 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
-import 'streaming_zip_reader.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
-import 'app_logger.dart';
 import 'smb_service.dart';
-import 'thumbnail_service.dart';
 
 class ZipImageEntry {
   final String name;
@@ -23,24 +23,74 @@ class ZipImageEntry {
     required this.uncompressedSize,
     required this.localHeaderOffset,
   });
+
+  Map<String, dynamic> toJson() => {
+        'n': name,
+        'm': compressionMethod,
+        'c': compressedSize,
+        'u': uncompressedSize,
+        'o': localHeaderOffset,
+      };
+
+  factory ZipImageEntry.fromJson(Map<String, dynamic> j) => ZipImageEntry(
+        name: j['n'] as String,
+        compressionMethod: (j['m'] as num).toInt(),
+        compressedSize: (j['c'] as num).toInt(),
+        uncompressedSize: (j['u'] as num).toInt(),
+        localHeaderOffset: (j['o'] as num).toInt(),
+      );
 }
 
-/// Streaming random-access ZIP/CBZ reader: reads ONLY the End-of-Central-Directory
-/// and Central Directory, then fetches & decompresses individual pages on demand.
+/// Streaming random-access ZIP/CBZ reader with persistent disk LRU cache.
 class StreamingZipReader {
   final BrowserItem item;
   final int totalSize;
   RandomAccessFile? _raf;
   List<ZipImageEntry> entries = [];
 
-  final _pageCache = LinkedHashMap<int, Uint8List>();
+  final _memCache = LinkedHashMap<int, Uint8List>();
   final _inFlight = <int, Future<Uint8List?>>{};
+  static const int _maxMemPages = 24;
+
   int prefetchCount = 1;
   int maxCacheBytes = 1024 * 1024 * 1024;
-  int _currentCacheBytes = 0;
-  static int totalGlobalCacheBytes = 0;
+  late final String _safeArchiveId;
 
-  StreamingZipReader._(this.item, this.totalSize);
+  StreamingZipReader._(this.item, this.totalSize) {
+    _safeArchiveId =
+        base64Url.encode(utf8.encode(item.cacheKey)).replaceAll('=', '');
+  }
+
+  static Future<Directory> _cacheDir() async {
+    final tmp = await getTemporaryDirectory();
+    final dir = Directory(p.join(tmp.path, 'comic_pages'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  static Future<int> getDiskCacheBytes() async {
+    try {
+      final dir = await _cacheDir();
+      int sum = 0;
+      await for (final entity in dir.list()) {
+        if (entity is File) sum += await entity.length();
+      }
+      return sum;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static Future<void> clearDiskCache() async {
+    try {
+      final dir = await _cacheDir();
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+    } catch (_) {}
+  }
 
   static Future<StreamingZipReader> open(BrowserItem item) async {
     int size = item.size;
@@ -51,9 +101,11 @@ class StreamingZipReader {
       size = await raf.length();
     }
     final reader = StreamingZipReader._(item, size).._raf = raf;
-    await reader._readCentralDirectory();
+    await reader._loadOrReadCentralDirectory();
     return reader;
   }
+
+  Uint8List? getCachedPageSync(int index) => _memCache[index];
 
   Future<Uint8List> _readRange(int offset, int length) async {
     if (offset >= totalSize || length <= 0) return Uint8List(0);
@@ -68,12 +120,90 @@ class StreamingZipReader {
     }
   }
 
+  Future<int> _getSourceModifiedMs() async {
+    if (item.modified != null) {
+      return item.modified!.millisecondsSinceEpoch;
+    }
+    try {
+      if (item.sourceType == MediaSourceType.local) {
+        final st = await File(item.path).stat();
+        return st.modified.millisecondsSinceEpoch;
+      } else {
+        final pool = SmbService.instance.getCachedPool(item.smbServerId!);
+        if (pool != null) {
+          final st = await pool.stat(item.path);
+          return st.modified.millisecondsSinceEpoch;
+        }
+      }
+    } catch (_) {}
+    return 0;
+  }
+
+  Future<void> _invalidateArchiveCache(Directory dir) async {
+    try {
+      await for (final entity in dir.list()) {
+        if (entity is File &&
+            p.basename(entity.path).startsWith('${_safeArchiveId}_')) {
+          await entity.delete();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadOrReadCentralDirectory() async {
+    final dir = await _cacheDir();
+    final srcModMs = await _getSourceModifiedMs();
+    final metaFile = File(p.join(dir.path, '${_safeArchiveId}_meta.json'));
+    final cdFile = File(p.join(dir.path, '${_safeArchiveId}_cd.json'));
+
+    bool cacheValid = false;
+    try {
+      if (await metaFile.exists() && await cdFile.exists()) {
+        final meta = jsonDecode(await metaFile.readAsString()) as Map<String, dynamic>;
+        final cachedAtMs = (meta['cachedAtMs'] as num?)?.toInt() ?? 0;
+        final cachedSrcModMs = (meta['sourceModifiedMs'] as num?)?.toInt() ?? -1;
+        // Valid only if source was not modified after cache creation and matches recorded mtime.
+        if (srcModMs > 0 &&
+            srcModMs <= cachedAtMs &&
+            srcModMs == cachedSrcModMs) {
+          cacheValid = true;
+        }
+      }
+    } catch (_) {}
+
+    if (cacheValid) {
+      try {
+        final raw = await cdFile.readAsString();
+        final list = jsonDecode(raw) as List<dynamic>;
+        entries = list
+            .map((e) => ZipImageEntry.fromJson(e as Map<String, dynamic>))
+            .toList();
+        return;
+      } catch (_) {}
+    }
+
+    // Source modified or no valid cache: wipe stale archive cache and rebuild.
+    await _invalidateArchiveCache(dir);
+    await _readCentralDirectory();
+
+    try {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      await cdFile.writeAsString(
+        jsonEncode(entries.map((e) => e.toJson()).toList()),
+        flush: false,
+      );
+      await metaFile.writeAsString(
+        jsonEncode({'sourceModifiedMs': srcModMs, 'cachedAtMs': nowMs}),
+        flush: false,
+      );
+    } catch (_) {}
+  }
+
   Future<void> _readCentralDirectory() async {
     final tailLen = min(65536 + 22, totalSize);
     final tailOffset = totalSize - tailLen;
     final tail = await _readRange(tailOffset, tailLen);
 
-    // Search backwards for EOCD signature 0x06054b50
     int eocdPos = -1;
     for (int i = tail.length - 22; i >= 0; i--) {
       if (tail[i] == 0x50 &&
@@ -159,17 +289,67 @@ class StreamingZipReader {
     return ma.length.compareTo(mb.length);
   }
 
+  void _putMem(int index, Uint8List data) {
+    _memCache.remove(index);
+    if (_memCache.length >= _maxMemPages) {
+      _memCache.remove(_memCache.keys.first);
+    }
+    _memCache[index] = data;
+  }
+
+  Future<File> _pageFile(int index) async {
+    final dir = await _cacheDir();
+    return File(p.join(dir.path, '${_safeArchiveId}_p$index.img'));
+  }
+
+  Future<void> _enforceDiskLimit() async {
+    try {
+      final dir = await _cacheDir();
+      final files = <({File file, int size, DateTime mtime})>[];
+      int total = 0;
+      await for (final entity in dir.list()) {
+        if (entity is File) {
+          final st = await entity.stat();
+          total += st.size;
+          files.add((file: entity, size: st.size, mtime: st.modified));
+        }
+      }
+      if (total <= maxCacheBytes) return;
+      files.sort((a, b) => a.mtime.compareTo(b.mtime));
+      for (final f in files) {
+        if (total <= maxCacheBytes) break;
+        try {
+          await f.file.delete();
+          total -= f.size;
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
   Future<Uint8List?> getPage(int index, {bool prefetchNeighbors = true}) {
     if (index < 0 || index >= entries.length) return Future.value(null);
-    final cached = _pageCache.remove(index);
-    if (cached != null) {
-      _pageCache[index] = cached;
+    final mem = _memCache.remove(index);
+    if (mem != null) {
+      _memCache[index] = mem;
       if (prefetchNeighbors) _prefetchAround(index);
-      return Future.value(cached);
+      return Future.value(mem);
     }
 
     return _inFlight.putIfAbsent(index, () async {
       try {
+        // 1. Check persistent disk cache first
+        final diskFile = await _pageFile(index);
+        if (await diskFile.exists()) {
+          final bytes = await diskFile.readAsBytes();
+          if (bytes.isNotEmpty) {
+            _putMem(index, bytes);
+            unawaited(diskFile.setLastModified(DateTime.now()).catchError((_) => diskFile));
+            if (prefetchNeighbors) _prefetchAround(index);
+            return bytes;
+          }
+        }
+
+        // 2. Stream single entry from local or SMB archive
         final entry = entries[index];
         final lh = await _readRange(entry.localHeaderOffset, 30);
         if (lh.length < 30) return null;
@@ -189,18 +369,14 @@ class StreamingZipReader {
           throw UnsupportedError('不支持的 ZIP 压缩方式: ${entry.compressionMethod}');
         }
 
-        while (_currentCacheBytes + decoded.length > maxCacheBytes &&
-            _pageCache.isNotEmpty) {
-          final firstKey = _pageCache.keys.first;
-          final removed = _pageCache.remove(firstKey);
-          if (removed != null) {
-            _currentCacheBytes -= removed.length;
-            totalGlobalCacheBytes = (totalGlobalCacheBytes - removed.length).clamp(0, 1 << 62);
-          }
-        }
-        _pageCache[index] = decoded;
-        _currentCacheBytes += decoded.length;
-        totalGlobalCacheBytes += decoded.length;
+        _putMem(index, decoded);
+        unawaited(() async {
+          try {
+            await diskFile.writeAsBytes(decoded, flush: false);
+            await _enforceDiskLimit();
+          } catch (_) {}
+        }());
+
         if (prefetchNeighbors) _prefetchAround(index);
         return decoded;
       } catch (_) {
@@ -216,17 +392,19 @@ class StreamingZipReader {
       final next = index + i;
       if (next >= 0 &&
           next < entries.length &&
-          !_pageCache.containsKey(next) &&
+          !_memCache.containsKey(next) &&
           !_inFlight.containsKey(next)) {
         getPage(next, prefetchNeighbors: false);
       }
     }
+    final prev = index - 1;
+    if (prev >= 0 && !_memCache.containsKey(prev) && !_inFlight.containsKey(prev)) {
+      getPage(prev, prefetchNeighbors: false);
+    }
   }
 
   Future<void> close() async {
-    totalGlobalCacheBytes = (totalGlobalCacheBytes - _currentCacheBytes).clamp(0, 1 << 62);
-    _currentCacheBytes = 0;
-    _pageCache.clear();
+    _memCache.clear();
     _inFlight.clear();
     await _raf?.close();
     _raf = null;
