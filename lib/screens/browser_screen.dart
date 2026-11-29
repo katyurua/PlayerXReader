@@ -38,6 +38,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
   bool _isGrid = false;
   _SortMode _sortMode = _SortMode.name;
   int _refreshNonce = 0;
+  String? _latestPlayedKey;
+  final ScrollController _scrollController = ScrollController();
+  static final Map<String, double> _savedScrollOffsets = {};
+
+  String get _dirScrollKey =>
+      '${widget.sourceType.name}:${widget.smbServer?.id ?? ''}:$_currentPath';
+
+  void _saveCurrentScroll() {
+    if (_scrollController.hasClients) {
+      _savedScrollOffsets[_dirScrollKey] = _scrollController.offset;
+    }
+  }
 
   @override
   void initState() {
@@ -48,6 +60,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   @override
   void dispose() {
+    _saveCurrentScroll();
+    _scrollController.dispose();
     ThumbnailService.instance.cancelPending();
     super.dispose();
   }
@@ -93,11 +107,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (isRefresh) {
         await ThumbnailService.instance.clearBrokenForItems(loaded);
       }
+      final latestKey = await MediaHistoryService.instance.getLatestPlayedKey(
+        loaded.where((e) => e.isPlayableMedia).map((e) => e.cacheKey),
+      );
       if (mounted) {
         setState(() {
           _items = loaded;
+          _latestPlayedKey = latestKey;
           _loading = false;
           _refreshNonce++;
+        });
+        final savedOffset = _savedScrollOffsets[_dirScrollKey] ?? 0.0;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _scrollController.hasClients) {
+            final maxOff = _scrollController.position.maxScrollExtent;
+            _scrollController.jumpTo(savedOffset.clamp(0.0, maxOff));
+          }
         });
       }
     } catch (e) {
@@ -130,6 +155,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _openItem(BrowserItem item) async {
     if (item.isDirectory) {
+      _saveCurrentScroll();
       _history.add(_currentPath);
       _currentPath = item.path;
       await _loadDirectory();
@@ -163,12 +189,21 @@ class _BrowserScreenState extends State<BrowserScreen> {
       ),
     );
     if (mounted) {
-      setState(() => _refreshNonce++);
+      final latestKey = await MediaHistoryService.instance.getLatestPlayedKey(
+        _items.where((e) => e.isPlayableMedia).map((e) => e.cacheKey),
+      );
+      if (mounted) {
+        setState(() {
+          _latestPlayedKey = latestKey;
+          _refreshNonce++;
+        });
+      }
     }
   }
 
   Future<bool> _handleBack() async {
     if (_history.isNotEmpty) {
+      _saveCurrentScroll();
       _currentPath = _history.removeLast();
       _loadDirectory();
       return false;
@@ -265,6 +300,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       onRefresh: () => _loadDirectory(isRefresh: true),
       child: _isGrid
           ? GridView.builder(
+              controller: _scrollController,
               padding: const EdgeInsets.all(12),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
@@ -276,15 +312,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
               itemBuilder: (_, i) => _GridItemCard(
                 item: _items[i],
                 refreshNonce: _refreshNonce,
+                isHighlighted: _items[i].cacheKey == _latestPlayedKey,
                 onTap: () => _openItem(_items[i]),
               ),
             )
           : ListView.separated(
+              controller: _scrollController,
               itemCount: _items.length,
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (_, i) => _ListItemTile(
                 item: _items[i],
                 refreshNonce: _refreshNonce,
+                isHighlighted: _items[i].cacheKey == _latestPlayedKey,
                 onTap: () => _openItem(_items[i]),
               ),
             ),
@@ -382,20 +421,7 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
           builder: (context, snap) {
             final data = snap.data;
             if (data != null) {
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.memory(data, fit: BoxFit.cover),
-                  if (widget.item.isVideo)
-                    const Center(
-                      child: Icon(
-                        Icons.play_circle_outline_rounded,
-                        color: Colors.white70,
-                        size: 28,
-                      ),
-                    ),
-                ],
-              );
+              return Image.memory(data, fit: BoxFit.cover);
             }
             return Center(
               child: Icon(
@@ -489,11 +515,13 @@ class _MediaMetaSubtitleState extends State<_MediaMetaSubtitle> {
 class _ListItemTile extends StatefulWidget {
   final BrowserItem item;
   final int refreshNonce;
+  final bool isHighlighted;
   final VoidCallback onTap;
 
   const _ListItemTile({
     required this.item,
     required this.refreshNonce,
+    required this.isHighlighted,
     required this.onTap,
   });
 
@@ -521,7 +549,13 @@ class _ListItemTileState extends State<_ListItemTile> {
         widget.item.name,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 14),
+        style: TextStyle(
+          fontSize: 14,
+          color: widget.isHighlighted
+              ? Theme.of(context).colorScheme.primary
+              : null,
+          fontWeight: widget.isHighlighted ? FontWeight.bold : FontWeight.normal,
+        ),
       ),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 4),
@@ -538,11 +572,13 @@ class _ListItemTileState extends State<_ListItemTile> {
 class _GridItemCard extends StatefulWidget {
   final BrowserItem item;
   final int refreshNonce;
+  final bool isHighlighted;
   final VoidCallback onTap;
 
   const _GridItemCard({
     required this.item,
     required this.refreshNonce,
+    required this.isHighlighted,
     required this.onTap,
   });
 
@@ -581,7 +617,14 @@ class _GridItemCardState extends State<_GridItemCard> {
                 widget.item.name,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: widget.isHighlighted
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                  fontWeight:
+                      widget.isHighlighted ? FontWeight.bold : FontWeight.normal,
+                ),
               ),
               const SizedBox(height: 2),
               _MediaMetaSubtitle(

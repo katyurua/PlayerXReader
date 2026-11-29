@@ -35,6 +35,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   int _currentPage = 0;
   bool _showControls = true;
   ComicReadingMode _mode = ComicReadingMode.ltr;
+  final Map<int, GlobalKey> _verticalPageKeys = {};
+  bool _programmaticScroll = false;
   ComicSettings _settings = const ComicSettings();
 
   bool _slideshowActive = false;
@@ -64,7 +66,44 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   Future<void> _initAndLoad() async {
     _settings = await ComicSettings.load();
+    final prefs = await SharedPreferences.getInstance();
+    final savedModeName = prefs.getString('comic_reading_mode_v1');
+    if (savedModeName != null) {
+      for (final m in ComicReadingMode.values) {
+        if (m.name == savedModeName) {
+          _mode = m;
+          break;
+        }
+      }
+    }
+    _scrollController.addListener(_onVerticalScroll);
     await _loadComic();
+  }
+
+  void _onVerticalScroll() {
+    if (_programmaticScroll || _mode != ComicReadingMode.vertical || _totalPages == 0) {
+      return;
+    }
+    final viewportCenter = MediaQuery.of(context).size.height / 2;
+    int? bestPage;
+    double bestDist = double.infinity;
+    for (final entry in _verticalPageKeys.entries) {
+      final ctx = entry.value.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) continue;
+      final pos = box.localToGlobal(Offset.zero);
+      final centerY = pos.dy + box.size.height / 2;
+      final dist = (centerY - viewportCenter).abs();
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestPage = entry.key;
+      }
+    }
+    if (bestPage != null && bestPage != _currentPage) {
+      setState(() => _currentPage = bestPage!);
+      _savePage(bestPage);
+    }
   }
 
   Future<void> _loadComic() async {
@@ -108,6 +147,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         _currentPage = savedPage;
         _loading = false;
       });
+      if (_mode == ComicReadingMode.vertical && savedPage > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _jumpToPage(savedPage);
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -135,9 +179,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _pageController!.jumpToPage(target);
     } else if (_mode == ComicReadingMode.vertical &&
         _scrollController.hasClients) {
-      final maxScroll = _scrollController.position.maxScrollExtent;
-      final ratio = _totalPages > 1 ? target / (_totalPages - 1) : 0.0;
-      _scrollController.jumpTo(maxScroll * ratio);
+      final keyCtx = _verticalPageKeys[target]?.currentContext;
+      if (keyCtx != null) {
+        _programmaticScroll = true;
+        Scrollable.ensureVisible(
+          keyCtx,
+          duration: Duration.zero,
+          alignment: 0.0,
+        ).whenComplete(() => _programmaticScroll = false);
+      } else {
+        final maxScroll = _scrollController.position.maxScrollExtent;
+        final ratio = _totalPages > 1 ? target / (_totalPages - 1) : 0.0;
+        _programmaticScroll = true;
+        _scrollController.jumpTo((maxScroll * ratio).clamp(0.0, maxScroll));
+        _programmaticScroll = false;
+      }
     }
   }
 
@@ -391,12 +447,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                           height: _settings.verticalDividerPx.toDouble(),
                           color: Colors.black,
                         ),
-                        itemBuilder: (_, i) => _StreamingComicPage(
+                        itemBuilder: (_, i) => KeyedSubtree(
+                          key: _verticalPageKeys.putIfAbsent(i, () => GlobalKey()),
+                          child: _StreamingComicPage(
                           reader: _reader!,
                           pageIndex: i,
                           fit: BoxFit.fitWidth,
                           filterQuality: _settings.scaleAlgorithm.filterQuality,
                           settings: _settings,
+                        ),
                         ),
                       )
                     : PageView.builder(
@@ -463,7 +522,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         PopupMenuButton<ComicReadingMode>(
                           icon: const Icon(Icons.menu_book_rounded, color: Colors.white),
                           tooltip: '阅读模式',
-                          onSelected: (m) {
+                          onSelected: (m) async {
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setString('comic_reading_mode_v1', m.name);
+                            if (!mounted) return;
                             setState(() {
                               _mode = m;
                               if (m != ComicReadingMode.vertical) {
@@ -472,6 +534,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                                     PageController(initialPage: _currentPage);
                               }
                             });
+                            if (m == ComicReadingMode.vertical) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                _jumpToPage(_currentPage);
+                              });
+                            }
                           },
                           itemBuilder: (_) => const [
                             PopupMenuItem(

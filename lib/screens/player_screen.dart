@@ -43,6 +43,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   PlaybackSettings _playbackSettings = const PlaybackSettings();
   bool _isSliderDragging = false;
   double _sliderValueMs = 0;
+  bool _showStats = false;
+  String _statsText = '';
+  Timer? _statsTimer;
 
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
@@ -190,6 +193,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       _saveProgress();
+    });
+    _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_showStats) _refreshStats();
     });
   }
 
@@ -364,6 +370,69 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  Future<void> _refreshStats() async {
+    if (!mounted) return;
+    final st = _player.state;
+    String vCodec = '-';
+    String aCodec = '-';
+    String hwdec = '-';
+    String fps = '-';
+    String vBitrate = '-';
+    String aBitrate = '-';
+    String cacheDur = '-';
+    String drops = '-';
+
+    if (_player.platform is NativePlayer) {
+      final np = _player.platform as NativePlayer;
+      Future<String> prop(String k) async {
+        try {
+          final v = await np.getProperty(k);
+          return v.isEmpty ? '-' : v;
+        } catch (_) {
+          return '-';
+        }
+      }
+      vCodec = await prop('video-codec');
+      aCodec = await prop('audio-codec-name');
+      hwdec = await prop('hwdec-current');
+      fps = await prop('estimated-vf-fps');
+      vBitrate = await prop('video-bitrate');
+      aBitrate = await prop('audio-bitrate');
+      cacheDur = await prop('demuxer-cache-duration');
+      drops = await prop('frame-drop-count');
+    }
+
+    final res = (st.width != null && st.height != null)
+        ? '${st.width}x${st.height}'
+        : '-';
+    final vKbps = (double.tryParse(vBitrate) ?? 0) > 0
+        ? '${((double.parse(vBitrate)) / 1000).round()} kbps'
+        : '-';
+    final aKbps = (double.tryParse(aBitrate) ?? 0) > 0
+        ? '${((double.parse(aBitrate)) / 1000).round()} kbps'
+        : '-';
+    final fpsFmt = (double.tryParse(fps) ?? 0) > 0
+        ? double.parse(fps).toStringAsFixed(2)
+        : '-';
+    final cacheFmt = (double.tryParse(cacheDur) ?? 0) > 0
+        ? '${double.parse(cacheDur).toStringAsFixed(1)}s'
+        : '-';
+
+    if (mounted) {
+      setState(() {
+        _statsText = [
+          '分辨率: $res   FPS: $fpsFmt',
+          '视频编码: $vCodec ($vKbps)',
+          '硬解状态: $hwdec   丢帧: $drops',
+          '音频编码: $aCodec ($aKbps)',
+          '缓冲时长: $cacheFmt   倍速: ${_speed}x',
+          '缓存进度: ${_fmt(st.buffer)}',
+        ].join('
+');
+      });
+    }
+  }
+
   String _fmt(Duration d) {
     final h = d.inHours;
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -375,6 +444,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _hideTimer?.cancel();
     _saveTimer?.cancel();
+    _statsTimer?.cancel();
     ThumbnailService.instance.setPlaybackPaused(false);
     _saveProgress(updateThumb: true);
     for (final s in _subs) {
@@ -537,6 +607,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
               onTap: _toggleControls,
             ),
 
+          if (_showStats && _statsText.isNotEmpty)
+            Positioned(
+              left: 16,
+              top: 64,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: size.width * 0.65,
+                  maxHeight: size.height * 0.58,
+                ),
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      _statsText,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
           if (_isBuffering)
             const IgnorePointer(
               child: Center(
@@ -604,6 +705,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         else
                           const Spacer(),
                         if (!_locked) ...[
+                          IconButton(
+                            icon: Icon(
+                              Icons.analytics_outlined,
+                              color: _showStats
+                                  ? const Color(0xFF4F8EF7)
+                                  : Colors.white,
+                            ),
+                            tooltip: '播放统计信息',
+                            onPressed: () {
+                              setState(() => _showStats = !_showStats);
+                              if (_showStats) _refreshStats();
+                              _resetHideTimer();
+                            },
+                          ),
                           IconButton(
                             icon: const Icon(Icons.subtitles_outlined,
                                 color: Colors.white),

@@ -40,6 +40,21 @@ class MediaHistoryService {
   Future<void> savePosition(String cacheKey, int positionMs) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('pos_$cacheKey', positionMs);
+    await prefs.setInt('last_at_$cacheKey', DateTime.now().millisecondsSinceEpoch);
+  }
+
+  Future<String?> getLatestPlayedKey(Iterable<String> cacheKeys) async {
+    final prefs = await SharedPreferences.getInstance();
+    String? latestKey;
+    int latestTs = 0;
+    for (final k in cacheKeys) {
+      final ts = prefs.getInt('last_at_$k') ?? 0;
+      if (ts > latestTs) {
+        latestTs = ts;
+        latestKey = k;
+      }
+    }
+    return latestKey;
   }
 
   Future<void> saveDuration(String cacheKey, int durationMs) async {

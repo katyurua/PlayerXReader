@@ -213,12 +213,11 @@ class SettingsScreen extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.description_outlined),
                   title: const Text('开源许可'),
-                  subtitle: const Text('查看第三方开源组件许可协议'),
+                  subtitle: const Text('查看核心组件与全部三方库许可协议'),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => showLicensePage(
-                    context: context,
-                    applicationName: 'SMB Video Player',
-                    applicationVersion: '1.0.0',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const LicensesScreen()),
                   ),
                 ),
               ],
@@ -996,6 +995,81 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                 ),
               ],
             ),
+    );
+  }
+}
+
+
+class LicensesScreen extends StatelessWidget {
+  const LicensesScreen({super.key});
+
+  static const _coreLibs = [
+    (
+      'media_kit / libmpv',
+      '视频与音频播放核心内核（FFmpeg + mpv）',
+      'MIT / LGPL-2.1+',
+    ),
+    (
+      'dart_smb2 / libsmb2',
+      'SMB 2.0 / 3.0 / 3.1.1 网络共享协议与 AES-GCM 加密传输',
+      'BSD-3-Clause / LGPL-2.1',
+    ),
+    (
+      'fc_native_video_thumbnail',
+      '本地视频原生缩略图快速提取',
+      'BSD-3-Clause',
+    ),
+    (
+      'archive & image',
+      'CBZ / ZIP 流式漫画解析与图像锐化卷积滤镜',
+      'MIT / Apache-2.0',
+    ),
+    (
+      'flutter_secure_storage',
+      'Android Keystore 硬件级 SMB 凭据密文存储',
+      'BSD-3-Clause',
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('开源许可')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text('核心功能开源库（置顶）', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Card(
+            child: Column(
+              children: [
+                for (int i = 0; i < _coreLibs.length; i++) ...[
+                  if (i > 0) const Divider(height: 1),
+                  ListTile(
+                    title: Text(
+                      _coreLibs[i].$1,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text('${_coreLibs[i].$2}
+协议：${_coreLibs[i].$3}'),
+                    isThreeLine: true,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.tonalIcon(
+            onPressed: () => showLicensePage(
+              context: context,
+              applicationName: 'SMB Video Player',
+              applicationVersion: '1.0.0',
+            ),
+            icon: const Icon(Icons.list_alt_rounded),
+            label: const Text('查看全部依赖完整开源许可'),
+          ),
+        ],
+      ),
     );
   }
 }
