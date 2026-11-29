@@ -1,6 +1,7 @@
 import 'package:dart_smb2/dart_smb2.dart';
 import '../models/browser_item.dart';
 import '../models/gesture_settings.dart';
+import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
 
 class SmbService {
@@ -23,6 +24,7 @@ class SmbService {
       password: config.password,
       domain: config.domain.isEmpty ? null : config.domain,
       seal: config.requireEncryption,
+      workers: 4,
     );
     _pools[config.id] = pool;
     _configs[config.id] = config;

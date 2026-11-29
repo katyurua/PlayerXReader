@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
 import '../models/gesture_settings.dart';
+import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
 import '../services/smb_service.dart';
 import 'browser_screen.dart';

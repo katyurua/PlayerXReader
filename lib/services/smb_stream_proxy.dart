@@ -17,8 +17,8 @@ class SmbStreamProxy {
   HttpServer? _server;
   int get port => _server?.port ?? 0;
 
-  static const int _blockSize = 256 * 1024; // 256 KB aligned cache block
-  static const int _maxCachedBlocks = 48; // 12 MB total LRU cache
+  static const int _blockSize = 128 * 1024; // 128 KB aligned block for <0.5s seek
+  static const int _maxCachedBlocks = 96; // 12 MB total LRU cache
   final _blockCache = LinkedHashMap<String, Uint8List>();
   final _inFlightBlocks = <String, Future<Uint8List>>{};
 
@@ -52,6 +52,7 @@ class SmbStreamProxy {
       _blockCache[key] = cached; // refresh LRU
       if (readAhead) {
         _triggerReadAhead(pool, serverId, smbPath, blockIndex + 1, totalSize);
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex + 2, totalSize);
       }
       return cached;
     }
@@ -80,6 +81,7 @@ class SmbStreamProxy {
       final data = await future;
       if (readAhead && data.isNotEmpty) {
         _triggerReadAhead(pool, serverId, smbPath, blockIndex + 1, totalSize);
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex + 2, totalSize);
       }
       return data;
     } finally {

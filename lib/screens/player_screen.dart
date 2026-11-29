@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
 import '../models/gesture_settings.dart';
+import '../models/playback_settings.dart';
 import '../services/smb_stream_proxy.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -36,6 +37,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _speed = 1.0;
   bool _isLongPress2x = false;
   GestureSettings _gestures = const GestureSettings();
+  PlaybackSettings _playbackSettings = const PlaybackSettings();
+  bool _isSliderDragging = false;
+  double _sliderValueMs = 0;
 
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
@@ -69,9 +73,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _enterFullscreenLandscape();
     _initBrightness();
-    _loadGestureSettings();
     _bindStreams();
-    _openCurrent();
+    _initAndOpen();
     _resetHideTimer();
   }
 
@@ -93,9 +96,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ]);
   }
 
-  Future<void> _loadGestureSettings() async {
-    final loaded = await GestureSettings.load();
-    if (mounted) setState(() => _gestures = loaded);
+  Future<void> _initAndOpen() async {
+    final gs = await GestureSettings.load();
+    final ps = await PlaybackSettings.load();
+    if (mounted) {
+      setState(() {
+        _gestures = gs;
+        _playbackSettings = ps;
+      });
+    }
+    if (_player.platform is NativePlayer) {
+      final native = _player.platform as NativePlayer;
+      // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
+      await native.setProperty('hr-seek', 'no');
+      await native.setProperty('cache-secs', '${ps.cacheSeconds}');
+      await native.setProperty(
+        'demuxer-max-bytes',
+        '${ps.bufferSizeMb * 1024 * 1024}',
+      );
+    }
+    await _openCurrent();
   }
 
   void _runTapAction(GestureAction action) {
@@ -334,7 +354,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in _subs) {
       s.cancel();
     }
-    _player.dispose();
+    if (_playbackSettings.stopBufferOnExit) {
+      _player.stop().whenComplete(() => _player.dispose());
+    } else {
+      _player.dispose();
+    }
     _restoreOrientation();
     super.dispose();
   }
@@ -593,17 +617,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               Expanded(
                                 child: Slider(
                                   value: _duration.inMilliseconds > 0
-                                      ? _position.inMilliseconds
-                                          .clamp(0, _duration.inMilliseconds)
-                                          .toDouble()
+                                      ? (_isSliderDragging
+                                              ? _sliderValueMs
+                                              : _position.inMilliseconds.toDouble())
+                                          .clamp(0, _duration.inMilliseconds.toDouble())
                                       : 0,
                                   max: _duration.inMilliseconds > 0
                                       ? _duration.inMilliseconds.toDouble()
                                       : 1,
+                                  onChangeStart: (v) {
+                                    setState(() {
+                                      _isSliderDragging = true;
+                                      _sliderValueMs = v;
+                                    });
+                                    _resetHideTimer();
+                                  },
                                   onChanged: (v) {
-                                    _player.seek(
-                                      Duration(milliseconds: v.round()),
-                                    );
+                                    setState(() => _sliderValueMs = v);
+                                    _resetHideTimer();
+                                  },
+                                  onChangeEnd: (v) {
+                                    setState(() {
+                                      _isSliderDragging = false;
+                                      _position = Duration(milliseconds: v.round());
+                                    });
+                                    _player.seek(Duration(milliseconds: v.round()));
                                     _resetHideTimer();
                                   },
                                 ),

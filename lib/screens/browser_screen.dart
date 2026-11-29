@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../models/browser_item.dart';
 import '../models/gesture_settings.dart';
+import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
 import '../services/smb_service.dart';
 import '../services/thumbnail_service.dart';
@@ -44,7 +45,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _loadDirectory();
   }
 
+  @override
+  void dispose() {
+    ThumbnailService.instance.cancelPending();
+    super.dispose();
+  }
+
   Future<void> _loadDirectory() async {
+    ThumbnailService.instance.cancelPending();
     setState(() {
       _loading = true;
       _error = null;
@@ -276,7 +284,7 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
   void initState() {
     super.initState();
     if (widget.item.isVideo) {
-      _future = ThumbnailService.instance.getThumbnail(widget.item);
+      _future = ThumbnailService.instance.getThumbnail(widget.item, generation: ThumbnailService.instance.currentGeneration);
     }
   }
 

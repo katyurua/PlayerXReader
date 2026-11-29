@@ -24,9 +24,18 @@ extensions.configure<ApplicationExtension>("android") {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("release.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "smbplayer123"
+            keyAlias = System.getenv("KEY_ALIAS") ?: "smb_player"
+            keyPassword = System.getenv("KEY_PASSWORD") ?: "smbplayer123"
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             isShrinkResources = false
         }
