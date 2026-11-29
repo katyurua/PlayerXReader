@@ -11,8 +11,11 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
+import 'app_logger.dart';
 import 'media_history_service.dart';
+import 'app_logger.dart';
 import 'smb_service.dart';
+import 'thumbnail_service.dart';
 import 'smb_stream_proxy.dart';
 
 class _MpvThumbWorker {
@@ -42,8 +45,11 @@ class ThumbnailService {
 
   int get currentGeneration => _generation;
 
+  bool get isPausedForPlayback => _pausedForPlayback;
+
   void setPlaybackPaused(bool paused) {
     _pausedForPlayback = paused;
+    AppLogger.instance.log('THUMB', paused ? '播放开始，完全停止后台缩略图任务' : '播放结束，恢复缩略图许可');
     if (paused) {
       cancelPending();
     }
@@ -52,11 +58,18 @@ class ThumbnailService {
   void cancelPending() {
     _generation++;
     _inFlight.clear();
+    while (_workerWaiters.isNotEmpty) {
+      final waiter = _workerWaiters.removeFirst();
+      if (!waiter.isCompleted) {
+        waiter.completeError(StateError('Thumbnail generation cancelled'));
+      }
+    }
     for (final w in _workers) {
       if (w.busy) {
         unawaited(w.player.stop().catchError((_) {}));
       }
     }
+    AppLogger.instance.log('THUMB', '已取消当前目录未完成的缩略图任务 (gen=$_generation)');
   }
 
   Future<int> getThumbnailCacheBytes() async {
@@ -141,6 +154,9 @@ class ThumbnailService {
         if (forceAtMs == null) {
           final diskBytes = await _readFromDisk(key);
           if (diskBytes != null && diskBytes.length > 500) {
+            AppLogger.instance.log('THUMB', '命中磁盘缓存: ${item.name}');
+          }
+          if (diskBytes != null && diskBytes.length > 500) {
             _putMemory(key, diskBytes);
             return diskBytes;
           }
@@ -183,6 +199,7 @@ class ThumbnailService {
             }
           } else {
             if (targetGen != _generation || _pausedForPlayback) return null;
+            AppLogger.instance.log('THUMB', '开始预热容器索引: ${item.name} (${item.size} B)');
             await SmbStreamProxy.instance.prewarmContainerIndex(
               serverId: item.smbServerId!,
               smbPath: item.path,
@@ -204,15 +221,18 @@ class ThumbnailService {
         }
 
         if (bytes != null && bytes.length > 500) {
+          AppLogger.instance.log('THUMB', '生成成功: ${item.name} (${bytes.length} B)');
           _failedKeys.remove(key);
           _putMemory(key, bytes);
           unawaited(_writeToDisk(key, bytes));
           return bytes;
         } else {
+          AppLogger.instance.log('THUMB', '生成失败(空数据): ${item.name}');
           _failedKeys.add(key);
           return null;
         }
-      } catch (_) {
+      } catch (e) {
+        AppLogger.instance.log('THUMB', '生成异常: ${item.name} -> $e');
         _failedKeys.add(key);
         return null;
       } finally {

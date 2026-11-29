@@ -5,7 +5,9 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:dart_smb2/dart_smb2.dart';
 import '../models/smb_settings.dart';
+import 'app_logger.dart';
 import 'smb_service.dart';
+import 'thumbnail_service.dart';
 
 class SmbStreamProxy {
   SmbStreamProxy._();
@@ -171,7 +173,7 @@ class SmbStreamProxy {
     required String smbPath,
     required int totalSize,
   }) async {
-    if (totalSize <= 0) return;
+    if (totalSize <= 0 || ThumbnailService.instance.isPausedForPlayback) return;
     final pool = SmbService.instance.getCachedPool(serverId);
     if (pool == null) return;
 

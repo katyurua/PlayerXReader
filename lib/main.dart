@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'screens/home_screen.dart';
+import 'services/app_logger.dart';
 import 'services/smb_stream_proxy.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  await AppLogger.instance.init();
   await SmbStreamProxy.instance.start();
   runApp(const SmbVideoPlayerApp());
 }

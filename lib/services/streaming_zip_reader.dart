@@ -5,7 +5,9 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'streaming_zip_reader.dart';
 import '../models/browser_item.dart';
+import 'app_logger.dart';
 import 'smb_service.dart';
+import 'thumbnail_service.dart';
 
 class ZipImageEntry {
   final String name;

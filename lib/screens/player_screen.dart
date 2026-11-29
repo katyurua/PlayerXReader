@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:screen_brightness/screen_brightness.dart';
+import 'package:volume_controller/volume_controller.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
@@ -11,6 +12,9 @@ import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/media_history_service.dart';
+import '../services/app_logger.dart';
+import 'package:flutter/services.dart';
+import '../services/app_logger.dart';
 import '../services/thumbnail_service.dart';
 import '../services/smb_stream_proxy.dart';
 
@@ -51,7 +55,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Duration _duration = Duration.zero;
   bool _isPlaying = false;
   bool _isBuffering = true;
-  double _volume = 100.0;
+  double _systemVolume = 0.5;
   double _brightness = 0.5;
   String? _gestureHint;
 
@@ -69,6 +73,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    ThumbnailService.instance.setPlaybackPaused(true);
     _currentIndex = widget.initialIndex;
     _player = Player(
       configuration: const PlayerConfiguration(
@@ -167,6 +172,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       _brightness = await ScreenBrightness().application;
     } catch (_) {}
+    try {
+      VolumeController.instance.showSystemUI = false;
+      _systemVolume = await VolumeController.instance.getVolume();
+    } catch (_) {}
   }
 
   void _bindStreams() {
@@ -182,9 +191,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subs.add(_player.stream.buffering.listen((b) {
       if (mounted) setState(() => _isBuffering = b);
     }));
-    _subs.add(_player.stream.volume.listen((v) {
-      _volume = v;
-    }));
+
     _subs.add(_player.stream.completed.listen((done) {
       if (done && _currentIndex < widget.playlist.length - 1) {
         _playIndex(_currentIndex + 1);
@@ -209,6 +216,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             size: item.size,
           );
 
+    AppLogger.instance.log('PLAYER', '开始播放: ${item.name}');
     await _player.open(Media(uri));
     await _player.setRate(_speed);
 
@@ -588,11 +596,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             '亮度 ${(_brightness * 100).round()}%');
                       }
                     } else if (action == GestureAction.volume) {
-                      _volume = (_volume + delta * 100).clamp(0.0, 100.0);
-                      await _player.setVolume(_volume);
+                      _systemVolume = (_systemVolume + delta).clamp(0.0, 1.0);
+                      try {
+                        await VolumeController.instance.setVolume(_systemVolume);
+                      } catch (_) {}
                       if (mounted) {
-                        setState(
-                            () => _gestureHint = '音量 ${_volume.round()}%');
+                        setState(() => _gestureHint =
+                            '系统音量 ${(_systemVolume * 100).round()}%');
                       }
                     }
                   },
