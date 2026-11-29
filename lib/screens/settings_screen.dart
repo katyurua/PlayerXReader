@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/media_history_service.dart';
@@ -99,6 +100,7 @@ class SettingsScreen extends StatelessWidget {
     await const GestureSettings().save();
     await const PlaybackSettings().save();
     await const SmbSettings().save();
+    await const ComicSettings().save();
     await SmbStreamProxy.instance.reloadSettings();
     await SmbService.instance.disconnectAll();
     if (context.mounted) {
@@ -140,6 +142,19 @@ class SettingsScreen extends StatelessWidget {
                     context,
                     MaterialPageRoute(
                       builder: (_) => const PlaybackSettingsScreen(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.menu_book_rounded),
+                  title: const Text('漫画设置'),
+                  subtitle: const Text('缩放算法、条漫分隔线与幻灯片间隔'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ComicSettingsScreen(),
                     ),
                   ),
                 ),
@@ -732,6 +747,134 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                           unit: '块',
                           onSelected: (v) =>
                               _update(_settings.copyWith(readAheadBlocks: v)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+
+class ComicSettingsScreen extends StatefulWidget {
+  const ComicSettingsScreen({super.key});
+
+  @override
+  State<ComicSettingsScreen> createState() => _ComicSettingsScreenState();
+}
+
+class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
+  ComicSettings _settings = const ComicSettings();
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final loaded = await ComicSettings.load();
+    if (mounted) {
+      setState(() {
+        _settings = loaded;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _update(ComicSettings next) async {
+    setState(() => _settings = next);
+    await next.save();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('漫画设置')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Card(
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.high_quality_outlined),
+                        title: const Text('图片缩放算法'),
+                        subtitle: Text(_settings.scaleAlgorithm.label),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          final chosen =
+                              await showModalBottomSheet<ComicScaleAlgorithm>(
+                            context: context,
+                            builder: (ctx) => SafeArea(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: ComicScaleAlgorithm.values
+                                    .map(
+                                      (alg) => ListTile(
+                                        title: Text(alg.label),
+                                        trailing: _settings.scaleAlgorithm == alg
+                                            ? const Icon(Icons.check)
+                                            : null,
+                                        onTap: () => Navigator.pop(ctx, alg),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            ),
+                          );
+                          if (chosen != null) {
+                            await _update(
+                                _settings.copyWith(scaleAlgorithm: chosen));
+                          }
+                        },
+                      ),
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                                '条漫黑线宽度：${_settings.verticalDividerPx} px'),
+                            Slider(
+                              value: _settings.verticalDividerPx.toDouble(),
+                              min: 1,
+                              max: 10,
+                              divisions: 9,
+                              label: '${_settings.verticalDividerPx} px',
+                              onChanged: (v) => _update(_settings.copyWith(
+                                  verticalDividerPx: v.round())),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                                '幻灯片自动翻页间隔：${_settings.slideshowSeconds} 秒'),
+                            Slider(
+                              value: _settings.slideshowSeconds.toDouble(),
+                              min: 1,
+                              max: 60,
+                              divisions: 59,
+                              label: '${_settings.slideshowSeconds} 秒',
+                              onChanged: (v) => _update(_settings.copyWith(
+                                  slideshowSeconds: v.round())),
+                            ),
+                          ],
                         ),
                       ),
                     ],

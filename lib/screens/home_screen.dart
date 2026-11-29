@@ -4,6 +4,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
+import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/media_history_service.dart';

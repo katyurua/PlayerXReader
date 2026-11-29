@@ -3,7 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:archive/archive.dart';
+import 'streaming_zip_reader.dart';
 import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
 import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail_platform_interface.dart';
 import 'package:media_kit/media_kit.dart';
@@ -222,37 +222,15 @@ class ThumbnailService {
   }
 
   Future<Uint8List?> _extractComicCover(BrowserItem item, int targetGen) async {
+    StreamingZipReader? reader;
     try {
-      String localPath = item.path;
-      if (item.sourceType == MediaSourceType.smb) {
-        final dir = await getTemporaryDirectory();
-        final tmp = File(p.join(dir.path, 'comic_cache_${item.cacheKey.hashCode}.cbz'));
-        if (!await tmp.exists()) {
-          await SmbService.instance.downloadToFile(
-            item.smbServerId!,
-            item.path,
-            tmp.path,
-          );
-        }
-        localPath = tmp.path;
-      }
-      if (targetGen != _generation) return null;
-      final fileBytes = await File(localPath).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(fileBytes);
-      final images = archive.files.where((f) {
-        if (!f.isFile) return false;
-        final n = f.name.toLowerCase();
-        return n.endsWith('.jpg') ||
-            n.endsWith('.jpeg') ||
-            n.endsWith('.png') ||
-            n.endsWith('.webp');
-      }).toList()
-        ..sort((a, b) => a.name.compareTo(b.name));
-      if (images.isEmpty) return null;
-      final content = images.first.content;
-      return content is Uint8List ? content : Uint8List.fromList(content);
+      reader = await StreamingZipReader.open(item);
+      if (targetGen != _generation || reader.entries.isEmpty) return null;
+      return await reader.getPage(0, prefetchNeighbors: false);
     } catch (_) {
       return null;
+    } finally {
+      await reader?.close();
     }
   }
 

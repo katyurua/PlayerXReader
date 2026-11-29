@@ -1,13 +1,11 @@
-import 'dart:io';
+import 'dart:async';
 import 'dart:typed_data';
-import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
-import '../services/smb_service.dart';
+import '../models/comic_settings.dart';
+import '../services/streaming_zip_reader.dart';
 
 enum ComicReadingMode { ltr, rtl, vertical }
 
@@ -27,15 +25,22 @@ class ComicReaderScreen extends StatefulWidget {
 
 class _ComicReaderScreenState extends State<ComicReaderScreen> {
   late int _comicIndex;
-  List<Uint8List> _pages = [];
+  StreamingZipReader? _reader;
   bool _loading = true;
   String? _error;
-  double _downloadProgress = 0;
 
+  int _totalPages = 0;
   int _currentPage = 0;
   bool _showControls = true;
   ComicReadingMode _mode = ComicReadingMode.ltr;
-  late PageController _pageController;
+  ComicSettings _settings = const ComicSettings();
+
+  bool _slideshowActive = false;
+  Timer? _slideshowTimer;
+
+  bool _isZoomed = false;
+  final TransformationController _transformCtrl = TransformationController();
+  PageController? _pageController;
   final ScrollController _scrollController = ScrollController();
 
   BrowserItem get _currentComic => widget.comics[_comicIndex];
@@ -44,67 +49,58 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   void initState() {
     super.initState();
     _comicIndex = widget.initialIndex;
-    _pageController = PageController();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _loadComic();
+    _transformCtrl.addListener(() {
+      final scale = _transformCtrl.value.getMaxScaleOnAxis();
+      final zoomed = scale > 1.02;
+      if (zoomed != _isZoomed && mounted) {
+        setState(() => _isZoomed = zoomed);
+      }
+    });
+    _initAndLoad();
+  }
+
+  Future<void> _initAndLoad() async {
+    _settings = await ComicSettings.load();
+    await _loadComic();
   }
 
   Future<void> _loadComic() async {
+    _stopSlideshow();
     setState(() {
       _loading = true;
       _error = null;
-      _downloadProgress = 0;
-      _pages = [];
+      _totalPages = 0;
     });
+    await _reader?.close();
+    _reader = null;
+
     try {
-      String localPath = _currentComic.path;
-      if (_currentComic.sourceType == MediaSourceType.smb) {
-        final dir = await getTemporaryDirectory();
-        final tmp = File(
-          p.join(dir.path, 'comic_cache_${_currentComic.cacheKey.hashCode}.cbz'),
-        );
-        if (!await tmp.exists()) {
-          await SmbService.instance.downloadToFile(
-            _currentComic.smbServerId!,
-            _currentComic.path,
-            tmp.path,
-            onProgress: (rec, tot) {
-              if (mounted && tot > 0) {
-                setState(() => _downloadProgress = rec / tot);
-              }
-            },
-          );
-        }
-        localPath = tmp.path;
+      final reader = await StreamingZipReader.open(_currentComic);
+      final prefs = await SharedPreferences.getInstance();
+      final savedPage = (prefs.getInt('comic_page_${_currentComic.cacheKey}') ?? 0)
+          .clamp(0, reader.entries.isEmpty ? 0 : reader.entries.length - 1);
+
+      if (!mounted) {
+        await reader.close();
+        return;
       }
 
-      final bytes = await File(localPath).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
-      final imageFiles = archive.files.where((f) {
-        if (!f.isFile) return false;
-        final n = f.name.toLowerCase();
-        return n.endsWith('.jpg') ||
-            n.endsWith('.jpeg') ||
-            n.endsWith('.png') ||
-            n.endsWith('.webp');
-      }).toList()
-        ..sort((a, b) => a.name.compareTo(b.name));
-
-      final extracted = imageFiles.map((f) {
-        final c = f.content;
-        return c is Uint8List ? c : Uint8List.fromList(c);
-      }).toList();
-
-      final prefs = await SharedPreferences.getInstance();
-      final savedPage =
-          (prefs.getInt('comic_page_${_currentComic.cacheKey}') ?? 0)
-              .clamp(0, extracted.isEmpty ? 0 : extracted.length - 1);
-
-      if (!mounted) return;
-      _pageController.dispose();
+      _pageController?.dispose();
       _pageController = PageController(initialPage: savedPage);
+
+      // Pre-warm initial page before rendering
+      if (reader.entries.isNotEmpty) {
+        await reader.getPage(savedPage);
+      }
+
+      if (!mounted) {
+        await reader.close();
+        return;
+      }
       setState(() {
-        _pages = extracted;
+        _reader = reader;
+        _totalPages = reader.entries.length;
         _currentPage = savedPage;
         _loading = false;
       });
@@ -124,47 +120,191 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   void _jumpToPage(int page) {
-    if (_pages.isEmpty) return;
-    final pIdx = page.clamp(0, _pages.length - 1);
-    setState(() => _currentPage = pIdx);
-    _savePage(pIdx);
-    if (_mode != ComicReadingMode.vertical && _pageController.hasClients) {
-      _pageController.jumpToPage(pIdx);
+    if (_totalPages == 0) return;
+    final target = page.clamp(0, _totalPages - 1);
+    if (target == _currentPage && _mode != ComicReadingMode.vertical) return;
+    setState(() => _currentPage = target);
+    _savePage(target);
+    if (_mode != ComicReadingMode.vertical &&
+        _pageController != null &&
+        _pageController!.hasClients) {
+      _pageController!.jumpToPage(target);
+    } else if (_mode == ComicReadingMode.vertical &&
+        _scrollController.hasClients) {
+      final maxScroll = _scrollController.position.maxScrollExtent;
+      final ratio = _totalPages > 1 ? target / (_totalPages - 1) : 0.0;
+      _scrollController.jumpTo(maxScroll * ratio);
     }
+  }
+
+  void _nextPage() {
+    if (_currentPage < _totalPages - 1) {
+      _jumpToPage(_currentPage + 1);
+    }
+  }
+
+  void _prevPage() {
+    if (_currentPage > 0) {
+      _jumpToPage(_currentPage - 1);
+    }
+  }
+
+  void _toggleSlideshow() {
+    if (_slideshowActive) {
+      _stopSlideshow();
+    } else {
+      _startSlideshow();
+    }
+  }
+
+  void _startSlideshow() {
+    _slideshowTimer?.cancel();
+    setState(() => _slideshowActive = true);
+    _slideshowTimer = Timer.periodic(
+      Duration(seconds: _settings.slideshowSeconds),
+      (_) {
+        if (!mounted) return;
+        if (_currentPage < _totalPages - 1) {
+          _jumpToPage(_currentPage + 1);
+        } else {
+          _stopSlideshow();
+        }
+      },
+    );
+  }
+
+  void _stopSlideshow() {
+    _slideshowTimer?.cancel();
+    _slideshowTimer = null;
+    if (mounted && _slideshowActive) {
+      setState(() => _slideshowActive = false);
+    }
+  }
+
+  void _handleTapUp(TapUpDetails details, Size size) {
+    if (_isZoomed) return;
+    final nx = details.localPosition.dx / size.width;
+    final ny = details.localPosition.dy / size.height;
+
+    // Center 30% zone (0.35..0.65 x 0.35..0.65) toggles menu
+    if (nx >= 0.35 && nx <= 0.65 && ny >= 0.35 && ny <= 0.65) {
+      setState(() => _showControls = !_showControls);
+      return;
+    }
+
+    // Right 30% or Bottom 30% -> Next page
+    if (nx > 0.70 || ny > 0.70) {
+      _nextPage();
+      return;
+    }
+
+    // Left 30% or Top 30% -> Previous page
+    if (nx < 0.30 || ny < 0.30) {
+      _prevPage();
+      return;
+    }
+
+    setState(() => _showControls = !_showControls);
+  }
+
+  Future<void> _updateSettings(ComicSettings next) async {
+    final restartSlide =
+        _slideshowActive && next.slideshowSeconds != _settings.slideshowSeconds;
+    setState(() => _settings = next);
+    await next.save();
+    if (restartSlide) _startSlideshow();
+  }
+
+  void _showReaderSettingsSheet() {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text('阅读器设置', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              Text('缩放算法：${_settings.scaleAlgorithm.label}'),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: ComicScaleAlgorithm.values.map((alg) {
+                  return ChoiceChip(
+                    label: Text(alg.label),
+                    selected: _settings.scaleAlgorithm == alg,
+                    onSelected: (_) async {
+                      await _updateSettings(_settings.copyWith(scaleAlgorithm: alg));
+                      setSheetState(() {});
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 16),
+              Text('条漫黑线宽度：${_settings.verticalDividerPx} px'),
+              Slider(
+                value: _settings.verticalDividerPx.toDouble(),
+                min: 1,
+                max: 10,
+                divisions: 9,
+                label: '${_settings.verticalDividerPx} px',
+                onChanged: (v) async {
+                  await _updateSettings(
+                    _settings.copyWith(verticalDividerPx: v.round()),
+                  );
+                  setSheetState(() {});
+                },
+              ),
+              const SizedBox(height: 8),
+              Text('幻灯片自动翻页间隔：${_settings.slideshowSeconds} 秒'),
+              Slider(
+                value: _settings.slideshowSeconds.toDouble(),
+                min: 1,
+                max: 60,
+                divisions: 59,
+                label: '${_settings.slideshowSeconds} 秒',
+                onChanged: (v) async {
+                  await _updateSettings(
+                    _settings.copyWith(slideshowSeconds: v.round()),
+                  );
+                  setSheetState(() {});
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
-    _pageController.dispose();
+    _slideshowTimer?.cancel();
+    _transformCtrl.dispose();
+    _pageController?.dispose();
     _scrollController.dispose();
+    _reader?.close();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final screenSize = MediaQuery.of(context).size;
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         fit: StackFit.expand,
         children: [
           if (_loading)
-            Center(
+            const Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CircularProgressIndicator(
-                    value: _downloadProgress > 0 && _downloadProgress < 1
-                        ? _downloadProgress
-                        : null,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _downloadProgress > 0 && _downloadProgress < 1
-                        ? '正在加载漫画 ${(_downloadProgress * 100).round()}%'
-                        : '正在解析漫画...',
-                    style: const TextStyle(color: Colors.white70),
-                  ),
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text('正在读取漫画目录...', style: TextStyle(color: Colors.white70)),
                 ],
               ),
             )
@@ -179,40 +319,58 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 ],
               ),
             )
-          else if (_pages.isEmpty)
+          else if (_totalPages == 0)
             const Center(
               child: Text('压缩包内未找到图片', style: TextStyle(color: Colors.white)),
             )
           else
             GestureDetector(
               behavior: HitTestBehavior.translucent,
-              onTap: () => setState(() => _showControls = !_showControls),
-              child: _mode == ComicReadingMode.vertical
-                  ? ListView.builder(
-                      controller: _scrollController,
-                      itemCount: _pages.length,
-                      itemBuilder: (_, i) => InteractiveViewer(
-                        minScale: 1.0,
-                        maxScale: 4.0,
-                        child: Image.memory(_pages[i], fit: BoxFit.fitWidth),
-                      ),
-                    )
-                  : PageView.builder(
-                      controller: _pageController,
-                      reverse: _mode == ComicReadingMode.rtl,
-                      itemCount: _pages.length,
-                      onPageChanged: (i) {
-                        setState(() => _currentPage = i);
-                        _savePage(i);
-                      },
-                      itemBuilder: (_, i) => InteractiveViewer(
-                        minScale: 1.0,
-                        maxScale: 4.0,
-                        child: Center(
-                          child: Image.memory(_pages[i], fit: BoxFit.contain),
+              onTapUp: (d) => _handleTapUp(d, screenSize),
+              child: InteractiveViewer(
+                transformationController: _transformCtrl,
+                minScale: 1.0,
+                maxScale: 4.0,
+                panEnabled: _isZoomed,
+                child: _mode == ComicReadingMode.vertical
+                    ? ListView.separated(
+                        controller: _scrollController,
+                        physics: _isZoomed
+                            ? const NeverScrollableScrollPhysics()
+                            : const AlwaysScrollableScrollPhysics(),
+                        itemCount: _totalPages,
+                        separatorBuilder: (_, __) => Container(
+                          height: _settings.verticalDividerPx.toDouble(),
+                          color: Colors.black,
+                        ),
+                        itemBuilder: (_, i) => _StreamingComicPage(
+                          reader: _reader!,
+                          pageIndex: i,
+                          fit: BoxFit.fitWidth,
+                          filterQuality: _settings.scaleAlgorithm.filterQuality,
+                        ),
+                      )
+                    : PageView.builder(
+                        controller: _pageController,
+                        physics: _isZoomed
+                            ? const NeverScrollableScrollPhysics()
+                            : const PageScrollPhysics(),
+                        reverse: _mode == ComicReadingMode.rtl,
+                        itemCount: _totalPages,
+                        onPageChanged: (i) {
+                          setState(() => _currentPage = i);
+                          _savePage(i);
+                        },
+                        itemBuilder: (_, i) => Center(
+                          child: _StreamingComicPage(
+                            reader: _reader!,
+                            pageIndex: i,
+                            fit: BoxFit.contain,
+                            filterQuality: _settings.scaleAlgorithm.filterQuality,
+                          ),
                         ),
                       ),
-                    ),
+              ),
             ),
 
           if (_showControls)
@@ -235,10 +393,36 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        IconButton(
+                          icon: Icon(
+                            _slideshowActive
+                                ? Icons.pause_circle_outline
+                                : Icons.play_circle_outline,
+                            color: _slideshowActive
+                                ? const Color(0xFF4F8EF7)
+                                : Colors.white,
+                          ),
+                          tooltip: '幻灯片自动翻页',
+                          onPressed: _toggleSlideshow,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.tune_rounded, color: Colors.white),
+                          tooltip: '阅读器设置',
+                          onPressed: _showReaderSettingsSheet,
+                        ),
                         PopupMenuButton<ComicReadingMode>(
                           icon: const Icon(Icons.menu_book_rounded, color: Colors.white),
                           tooltip: '阅读模式',
-                          onSelected: (m) => setState(() => _mode = m),
+                          onSelected: (m) {
+                            setState(() {
+                              _mode = m;
+                              if (m != ComicReadingMode.vertical) {
+                                _pageController?.dispose();
+                                _pageController =
+                                    PageController(initialPage: _currentPage);
+                              }
+                            });
+                          },
                           itemBuilder: (_) => const [
                             PopupMenuItem(
                               value: ComicReadingMode.ltr,
@@ -257,7 +441,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       ],
                     ),
                   ),
-                  if (_pages.isNotEmpty)
+                  if (_totalPages > 0)
                     Container(
                       color: Colors.black54,
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
@@ -267,14 +451,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                           Row(
                             children: [
                               Text(
-                                '${_currentPage + 1} / ${_pages.length}',
+                                '${_currentPage + 1} / $_totalPages',
                                 style: const TextStyle(color: Colors.white),
                               ),
                               Expanded(
                                 child: Slider(
                                   value: _currentPage.toDouble(),
                                   min: 0,
-                                  max: (_pages.length - 1)
+                                  max: (_totalPages - 1)
                                       .clamp(1, 999999)
                                       .toDouble(),
                                   onChanged: (v) => _jumpToPage(v.round()),
@@ -286,24 +470,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               TextButton.icon(
-                                onPressed: _comicIndex > 0
-                                    ? () {
-                                        _comicIndex--;
-                                        _loadComic();
-                                      }
-                                    : null,
-                                icon: const Icon(Icons.skip_previous, color: Colors.white),
-                                label: const Text('上一话', style: TextStyle(color: Colors.white)),
+                                onPressed: _currentPage > 0 ? _prevPage : null,
+                                icon: const Icon(Icons.chevron_left, color: Colors.white),
+                                label: const Text('上一页', style: TextStyle(color: Colors.white)),
                               ),
                               TextButton.icon(
-                                onPressed: _comicIndex < widget.comics.length - 1
-                                    ? () {
-                                        _comicIndex++;
-                                        _loadComic();
-                                      }
-                                    : null,
-                                icon: const Icon(Icons.skip_next, color: Colors.white),
-                                label: const Text('下一话', style: TextStyle(color: Colors.white)),
+                                onPressed: _currentPage < _totalPages - 1 ? _nextPage : null,
+                                icon: const Icon(Icons.chevron_right, color: Colors.white),
+                                label: const Text('下一页', style: TextStyle(color: Colors.white)),
                               ),
                             ],
                           ),
@@ -315,6 +489,66 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _StreamingComicPage extends StatefulWidget {
+  final StreamingZipReader reader;
+  final int pageIndex;
+  final BoxFit fit;
+  final FilterQuality filterQuality;
+
+  const _StreamingComicPage({
+    required this.reader,
+    required this.pageIndex,
+    required this.fit,
+    required this.filterQuality,
+  });
+
+  @override
+  State<_StreamingComicPage> createState() => _StreamingComicPageState();
+}
+
+class _StreamingComicPageState extends State<_StreamingComicPage> {
+  late Future<Uint8List?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.reader.getPage(widget.pageIndex);
+  }
+
+  @override
+  void didUpdateWidget(covariant _StreamingComicPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reader != widget.reader ||
+        oldWidget.pageIndex != widget.pageIndex) {
+      _future = widget.reader.getPage(widget.pageIndex);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: _future,
+      builder: (context, snap) {
+        final data = snap.data;
+        if (data != null) {
+          return Image.memory(
+            data,
+            fit: widget.fit,
+            filterQuality: widget.filterQuality,
+            gaplessPlayback: true,
+          );
+        }
+        return const SizedBox(
+          height: 320,
+          child: Center(
+            child: CircularProgressIndicator(color: Colors.white54),
+          ),
+        );
+      },
     );
   }
 }
