@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../models/browser_item.dart';
+import '../models/browser_settings.dart';
 import '../models/smb_server.dart';
 import '../services/media_history_service.dart';
 import '../services/smb_service.dart';
@@ -42,6 +43,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   bool _loading = true;
   String? _error;
   _ViewMode _viewMode = _ViewMode.list;
+  BrowserSettings _browserSettings = const BrowserSettings();
   _SortMode _sortMode = _SortMode.name;
   int _refreshNonce = 0;
   String? _latestPlayedKey;
@@ -61,6 +63,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void initState() {
     super.initState();
     _currentPath = widget.initialPath;
+    _loadBrowserSettings();
     _loadDirectory();
   }
 
@@ -70,6 +73,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _scrollController.dispose();
     ThumbnailService.instance.cancelPending();
     super.dispose();
+  }
+
+  Future<void> _loadBrowserSettings() async {
+    final s = await BrowserSettings.load();
+    if (mounted) setState(() => _browserSettings = s);
   }
 
   Future<void> _loadDirectory({bool isRefresh = false}) async {
@@ -215,7 +223,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (_history.isNotEmpty) {
       _saveCurrentScroll();
       _currentPath = _history.removeLast();
-      _loadDirectory();
+      _loadBrowserSettings();
+    _loadDirectory();
       return false;
     }
     return true;
@@ -371,6 +380,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     item: _items[i],
                     refreshNonce: _refreshNonce,
                     isHighlighted: _items[i].cacheKey == _latestPlayedKey,
+                    browserSettings: _browserSettings,
                     onTap: () => _openItem(_items[i]),
                   ),
                 ),
@@ -574,12 +584,14 @@ class _ListItemTile extends StatefulWidget {
   final BrowserItem item;
   final int refreshNonce;
   final bool isHighlighted;
+  final BrowserSettings browserSettings;
   final VoidCallback onTap;
 
   const _ListItemTile({
     required this.item,
     required this.refreshNonce,
     required this.isHighlighted,
+    required this.browserSettings,
     required this.onTap,
   });
 
@@ -592,39 +604,57 @@ class _ListItemTileState extends State<_ListItemTile> {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-      dense: true,
-      visualDensity: const VisualDensity(vertical: -2),
-      leading: _VideoThumbnailBox(
-        item: widget.item,
-        refreshNonce: widget.refreshNonce,
-        width: 84,
-        height: 48,
-        onLoaded: () {
-          if (mounted) setState(() => _localNonce++);
-        },
-      ),
-      title: Text(
-        widget.item.name,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: 14,
-          color: widget.isHighlighted
-              ? Theme.of(context).colorScheme.primary
-              : null,
-          fontWeight: widget.isHighlighted ? FontWeight.bold : FontWeight.normal,
-        ),
-      ),
-      subtitle: Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: _MediaMetaSubtitle(
-          item: widget.item,
-          refreshNonce: widget.refreshNonce + _localNonce,
-        ),
-      ),
+    return InkWell(
       onTap: widget.onTap,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: widget.browserSettings.listVerticalPadding,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            _VideoThumbnailBox(
+              item: widget.item,
+              refreshNonce: widget.refreshNonce,
+              width: widget.browserSettings.listThumbWidth,
+              height: widget.browserSettings.listThumbHeight,
+              onLoaded: () {
+                if (mounted) setState(() => _localNonce++);
+              },
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    widget.item.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.2,
+                      color: widget.isHighlighted
+                          ? Theme.of(context).colorScheme.primary
+                          : null,
+                      fontWeight: widget.isHighlighted
+                          ? FontWeight.bold
+                          : FontWeight.normal,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  _MediaMetaSubtitle(
+                    item: widget.item,
+                    refreshNonce: widget.refreshNonce + _localNonce,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
