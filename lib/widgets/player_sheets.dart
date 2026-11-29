@@ -45,6 +45,11 @@ Future<void> showPlayerSpeedSheet({
                     color: Colors.white,
                   ),
                 ),
+                const SizedBox(width: 8),
+                const Text(
+                  '≥2.5x 自动跳帧优化',
+                  style: TextStyle(fontSize: 11, color: Colors.white54),
+                ),
                 const Spacer(),
                 IconButton(
                   onPressed: () => Navigator.pop(ctx),

@@ -11,6 +11,7 @@ import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/media_history_service.dart';
+import '../services/app_database.dart';
 import '../services/app_logger.dart';
 import 'package:flutter/services.dart';
 import '../services/app_logger.dart';
@@ -54,6 +55,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _isSliderDragging = false;
   double _sliderValueMs = 0;
   bool _showStats = false;
+  bool _useHardwareDecode = true;
   String _statsText = '';
   Timer? _statsTimer;
 
@@ -124,16 +126,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ThumbnailService.instance.setPlaybackPaused(true);
     final gs = await GestureSettings.load();
     final ps = await PlaybackSettings.load();
+    final savedHwdec = await AppDatabase.instance.getKv('player_hwdec_v1');
+    final useHw = savedHwdec != 'false';
     if (mounted) {
       setState(() {
         _gestures = gs;
         _playbackSettings = ps;
+        _useHardwareDecode = useHw;
       });
     }
     if (_player.platform is NativePlayer) {
       final native = _player.platform as NativePlayer;
       // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
       await native.setProperty('hr-seek', 'no');
+      await native.setProperty('hwdec', useHw ? 'auto-safe' : 'no');
       if (ps.bufferSizeMb == 0) {
         await native.setProperty('cache', 'no');
         await native.setProperty('demuxer-max-bytes', '0');
@@ -244,7 +250,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         start: savedMs > 3000 ? Duration(milliseconds: savedMs) : null,
       );
       await _player.open(media);
-      await _player.setRate(_speed);
+      await _applyPlaybackRate(_speed);
 
       final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
       final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);
@@ -426,6 +432,62 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _resetHideTimer();
   }
 
+  /// 根据目标倍速分级设置播放速率与 mpv 解码跳帧策略：
+  /// - `< 2.5x`：全帧解码（`vd-lavc-skipframe = default`, `framedrop = vo`）
+  /// - `2.5x ~ 3.x`：跳过非参考帧（`nonref`），降低约 30%~50% 解码负载
+  /// - `4.x`：跳过全部 B 帧（`bidir`），进一步减轻解码压力
+  /// - `>= 6.0x`：仅解码关键帧（`nonkey`），保障超高倍速流畅度
+  Future<void> _applyPlaybackRate(double rate) async {
+    await _applyPlaybackRate(rate);
+    if (_player.platform is NativePlayer) {
+      final native = _player.platform as NativePlayer;
+      final String skipFrame;
+      final String frameDrop;
+      if (rate >= 6.0) {
+        skipFrame = 'nonkey';
+        frameDrop = 'decoder+vo';
+      } else if (rate >= 4.0) {
+        skipFrame = 'bidir';
+        frameDrop = 'decoder+vo';
+      } else if (rate >= 2.5) {
+        skipFrame = 'nonref';
+        frameDrop = 'decoder+vo';
+      } else {
+        skipFrame = 'default';
+        frameDrop = 'vo';
+      }
+      try {
+        await native.setProperty('vd-lavc-skipframe', skipFrame);
+        await native.setProperty('framedrop', frameDrop);
+      } catch (_) {}
+      AppLogger.instance.log(
+        'PLAYER',
+        '设置倍速 ${formatPlaybackSpeed(rate)} -> 跳帧策略: $skipFrame ($frameDrop)',
+      );
+    }
+  }
+
+  Future<void> _toggleHardwareDecode() async {
+    _resetHideTimer();
+    final next = !_useHardwareDecode;
+    setState(() => _useHardwareDecode = next);
+    await AppDatabase.instance.setKv('player_hwdec_v1', next.toString());
+    if (_player.platform is NativePlayer) {
+      final native = _player.platform as NativePlayer;
+      try {
+        await native.setProperty('hwdec', next ? 'auto-safe' : 'no');
+      } catch (_) {}
+    }
+    AppLogger.instance.log(
+      'PLAYER',
+      '切换解码模式: ${next ? "硬件解码 (auto-safe)" : "软件解码 (no)"}',
+    );
+    _showHintTemporarily(next ? '已切换至硬件解码' : '已切换至软件解码');
+    if (_showStats) {
+      Future.delayed(const Duration(milliseconds: 300), _refreshStats);
+    }
+  }
+
   void _showSpeedSheet() {
     _resetHideTimer();
     showPlayerSpeedSheet(
@@ -436,7 +498,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           _speed = s;
           _isSpeedLocked = (s - 1.0).abs() >= 0.01;
         });
-        _player.setRate(s);
+        _applyPlaybackRate(s);
       },
     );
   }
@@ -505,7 +567,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           '视频编码: $vCodec ($vKbps)',
           '硬解状态: $hwdec   丢帧: $drops',
           '音频编码: $aCodec ($aKbps)',
-          '缓冲时长: $cacheFmt   倍速: ${_speed}x',
+          '缓冲时长: $cacheFmt   倍速: ${formatPlaybackSpeed(_speed)}${_speed >= 2.5 ? " (跳帧)" : ""}',
           '缓存进度: ${_fmt(st.buffer)}',
         ].join('\n');
       });
@@ -641,7 +703,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       if (_isSpeedLocked || (_speed - 1.0).abs() >= 0.01) {
                         setState(() => _gestureHint = '${formatPlaybackSpeed(_speed)} 倍速中 (下滑解除)');
                       } else {
-                        _player.setRate(rate);
+                        _applyPlaybackRate(rate);
                         setState(() => _gestureHint = '${formatPlaybackSpeed(rate)} 倍速播放 >> (下滑锁定)');
                       }
                     }
@@ -656,12 +718,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       if (_isSpeedLocked || (_speed - 1.0).abs() >= 0.01) {
                         _isSpeedLocked = false;
                         _speed = 1.0;
-                        _player.setRate(1.0);
+                        _applyPlaybackRate(1.0);
                         setState(() => _gestureHint = '已解除倍速，恢复 1x');
                       } else {
                         _isSpeedLocked = true;
                         _speed = rate;
-                        _player.setRate(rate);
+                        _applyPlaybackRate(rate);
                         setState(() => _gestureHint = '已锁定 ${formatPlaybackSpeed(rate)} 倍速');
                       }
                     }
@@ -669,7 +731,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   onLongPressEnd: (_) {
                     if (_isLongPress2x) {
                       _isLongPress2x = false;
-                      _player.setRate(_speed);
+                      _applyPlaybackRate(_speed);
                       if (_longPressHandledToggle) {
                         _hintClearTimer?.cancel();
                         _hintClearTimer = Timer(const Duration(milliseconds: 900), () {
@@ -687,7 +749,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     if (_isLongPress2x) {
                       _isLongPress2x = false;
                       _longPressHandledToggle = false;
-                      _player.setRate(_speed);
+                      _applyPlaybackRate(_speed);
                       setState(() => _gestureHint = null);
                     }
                   },
@@ -959,9 +1021,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             onPressed: _cycleBoxFit,
                           ),
                           TextButton(
-                            onPressed: _showSpeedSheet,
+                            onPressed: _toggleHardwareDecode,
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              minimumSize: const Size(0, 36),
+                            ),
                             child: Text(
-                              '${_speed}x',
+                              _useHardwareDecode ? '硬解' : '软解',
+                              style: TextStyle(
+                                color: _useHardwareDecode
+                                    ? const Color(0xFF8AB4FF)
+                                    : const Color(0xFFFFC857),
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _showSpeedSheet,
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              minimumSize: const Size(0, 36),
+                            ),
+                            child: Text(
+                              formatPlaybackSpeed(_speed),
                               style: const TextStyle(color: Colors.white),
                             ),
                           ),
