@@ -576,6 +576,104 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     if (chosen != null) onSelected(chosen);
   }
 
+  Future<void> _editLanguagePreference({
+    required String title,
+    required String current,
+    required String exampleHint,
+    required Future<void> Function(String) onSaved,
+  }) async {
+    final ctrl = TextEditingController(text: current);
+    const presets = [
+      ('chi', '中文'),
+      ('jpn', '日语'),
+      ('eng', '英语'),
+      ('kor', '韩语'),
+      ('fre', '法语'),
+      ('ger', '德语'),
+      ('rus', '俄语'),
+      ('spa', '西语'),
+    ];
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final activeCodes = PlaybackSettings.parseLanguageCodes(ctrl.text);
+          return AlertDialog(
+            title: Text(title),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '支持 MKVToolNix / ISO 639-2 标准语言代码（如 eng、chi、jpn），多个语言用逗号分隔，按优先级从左到右匹配：',
+                    style: TextStyle(fontSize: 12.5, color: Colors.white70),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: ctrl,
+                    decoration: InputDecoration(
+                      hintText: exampleHint,
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: presets.map((p) {
+                      final code = p.$1;
+                      final label = p.$2;
+                      final selected = activeCodes.contains(code);
+                      return FilterChip(
+                        label: Text('$code ($label)'),
+                        selected: selected,
+                        onSelected: (on) {
+                          final list = PlaybackSettings.parseLanguageCodes(ctrl.text);
+                          if (on) {
+                            if (!list.contains(code)) list.add(code);
+                          } else {
+                            list.remove(code);
+                          }
+                          ctrl.text = list.join(',');
+                          setDialogState(() {});
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, ''),
+                child: const Text('清空'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final normalized =
+                      PlaybackSettings.parseLanguageCodes(ctrl.text).join(',');
+                  Navigator.pop(ctx, normalized);
+                },
+                child: const Text('保存'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    ctrl.dispose();
+    if (result != null) {
+      await onSaved(result);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -645,6 +743,44 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                               _settings.copyWith(thumbnailConcurrency: v),
                             );
                           },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.audiotrack_outlined),
+                        title: const Text('偏好音频语言'),
+                        subtitle: Text(
+                          _settings.preferredAudioLangs.isEmpty
+                              ? '未指定（使用默认音轨）'
+                              : _settings.preferredAudioLangs,
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _editLanguagePreference(
+                          title: '偏好音频语言',
+                          current: _settings.preferredAudioLangs,
+                          exampleHint: '例如: jpn,chi,eng',
+                          onSaved: (v) => _update(
+                            _settings.copyWith(preferredAudioLangs: v),
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.subtitles_outlined),
+                        title: const Text('偏好字幕语言'),
+                        subtitle: Text(
+                          _settings.preferredSubtitleLangs.isEmpty
+                              ? '未指定（使用默认字幕）'
+                              : _settings.preferredSubtitleLangs,
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _editLanguagePreference(
+                          title: '偏好字幕语言',
+                          current: _settings.preferredSubtitleLangs,
+                          exampleHint: '例如: chi,zho,eng',
+                          onSaved: (v) => _update(
+                            _settings.copyWith(preferredSubtitleLangs: v),
+                          ),
                         ),
                       ),
                     ],

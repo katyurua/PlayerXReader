@@ -264,7 +264,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
       final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);
 
-      if (savedMs > 3000 || savedAudio != null || savedSub != null) {
+      if (savedMs > 3000 ||
+          savedAudio != null ||
+          savedSub != null ||
+          _playbackSettings.preferredAudioLangs.isNotEmpty ||
+          _playbackSettings.preferredSubtitleLangs.isNotEmpty) {
         try {
           await _player.stream.duration
               .firstWhere((d) => d > Duration.zero)
@@ -331,6 +335,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
           '自动恢复记忆音轨: ${item.name} -> id=${match.id}, title=${match.title ?? match.language ?? ""}',
         );
       }
+    } else if (_playbackSettings.preferredAudioLangs.isNotEmpty) {
+      final prefs =
+          PlaybackSettings.parseLanguageCodes(_playbackSettings.preferredAudioLangs);
+      AudioTrack? matchedAudio;
+      String matchedCode = '';
+      for (final code in prefs) {
+        for (final a in tracks.audio) {
+          if (a.id == 'auto' || a.id == 'no') continue;
+          if (PlaybackSettings.matchesLanguage(a.language, a.title, code)) {
+            matchedAudio = a;
+            matchedCode = code;
+            break;
+          }
+        }
+        if (matchedAudio != null) break;
+      }
+      if (matchedAudio != null && _player.state.track.audio != matchedAudio) {
+        await _player.setAudioTrack(matchedAudio);
+        AppLogger.instance.log(
+          'PLAYER',
+          '按偏好语言($matchedCode)自动选择音轨: ${item.name} -> id=${matchedAudio.id}, lang=${matchedAudio.language}, title=${matchedAudio.title ?? ""}',
+        );
+      }
     }
 
     if (savedSub != null) {
@@ -356,6 +383,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
         AppLogger.instance.log(
           'PLAYER',
           '自动恢复记忆字幕: ${item.name} -> id=${match.id}, title=${match.title ?? match.language ?? ""}',
+        );
+      }
+    } else if (_playbackSettings.preferredSubtitleLangs.isNotEmpty) {
+      final prefs =
+          PlaybackSettings.parseLanguageCodes(_playbackSettings.preferredSubtitleLangs);
+      SubtitleTrack? matchedSub;
+      String matchedCode = '';
+      for (final code in prefs) {
+        for (final s in tracks.subtitle) {
+          if (s.id == 'auto' || s.id == 'no') continue;
+          if (PlaybackSettings.matchesLanguage(s.language, s.title, code)) {
+            matchedSub = s;
+            matchedCode = code;
+            break;
+          }
+        }
+        if (matchedSub != null) break;
+      }
+      if (matchedSub != null && _player.state.track.subtitle != matchedSub) {
+        await _player.setSubtitleTrack(matchedSub);
+        AppLogger.instance.log(
+          'PLAYER',
+          '按偏好语言($matchedCode)自动选择字幕: ${item.name} -> id=${matchedSub.id}, lang=${matchedSub.language}, title=${matchedSub.title ?? ""}',
         );
       }
     }

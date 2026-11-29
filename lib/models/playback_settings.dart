@@ -12,11 +12,19 @@ class PlaybackSettings {
   final bool stopBufferOnExit;
   final int thumbnailConcurrency;
 
+  /// 偏好音频语言（MKVToolNix / ISO 639-2 标准代码，逗号分隔按优先级排列，如 `jpn,chi,eng`）。
+  final String preferredAudioLangs;
+
+  /// 偏好字幕语言（MKVToolNix / ISO 639-2 标准代码，逗号分隔按优先级排列，如 `chi,zho,eng`）。
+  final String preferredSubtitleLangs;
+
   const PlaybackSettings({
     this.cacheSeconds = 15,
     this.bufferSizeMb = 1024,
     this.stopBufferOnExit = true,
     this.thumbnailConcurrency = 1,
+    this.preferredAudioLangs = '',
+    this.preferredSubtitleLangs = '',
   });
 
   PlaybackSettings copyWith({
@@ -24,12 +32,18 @@ class PlaybackSettings {
     int? bufferSizeMb,
     bool? stopBufferOnExit,
     int? thumbnailConcurrency,
+    String? preferredAudioLangs,
+    String? preferredSubtitleLangs,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
       bufferSizeMb: bufferSizeMb ?? this.bufferSizeMb,
       stopBufferOnExit: stopBufferOnExit ?? this.stopBufferOnExit,
-      thumbnailConcurrency: (thumbnailConcurrency ?? this.thumbnailConcurrency).clamp(1, 3),
+      thumbnailConcurrency:
+          (thumbnailConcurrency ?? this.thumbnailConcurrency).clamp(1, 3),
+      preferredAudioLangs: preferredAudioLangs ?? this.preferredAudioLangs,
+      preferredSubtitleLangs:
+          preferredSubtitleLangs ?? this.preferredSubtitleLangs,
     );
   }
 
@@ -38,6 +52,8 @@ class PlaybackSettings {
         'bufferSizeMb': bufferSizeMb,
         'stopBufferOnExit': stopBufferOnExit,
         'thumbnailConcurrency': thumbnailConcurrency,
+        'preferredAudioLangs': preferredAudioLangs,
+        'preferredSubtitleLangs': preferredSubtitleLangs,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -45,8 +61,78 @@ class PlaybackSettings {
       cacheSeconds: (json['cacheSeconds'] as num?)?.toInt() ?? 15,
       bufferSizeMb: (json['bufferSizeMb'] as num?)?.toInt() ?? 1024,
       stopBufferOnExit: json['stopBufferOnExit'] as bool? ?? true,
-      thumbnailConcurrency: ((json['thumbnailConcurrency'] as num?)?.toInt() ?? 1).clamp(1, 3),
+      thumbnailConcurrency:
+          ((json['thumbnailConcurrency'] as num?)?.toInt() ?? 1).clamp(1, 3),
+      preferredAudioLangs: json['preferredAudioLangs'] as String? ?? '',
+      preferredSubtitleLangs: json['preferredSubtitleLangs'] as String? ?? '',
     );
+  }
+
+  /// 解析逗号/空格分隔的语言优先级列表，标准化为小写。
+  static List<String> parseLanguageCodes(String raw) {
+    return raw
+        .split(RegExp(r'[,，\s]+'))
+        .map((e) => e.trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+
+  /// MKVToolNix / ISO 639-2B / 639-2T / 639-1 常见同义语言代码组。
+  static const List<Set<String>> _langSynonymGroups = [
+    {'chi', 'zho', 'zh', 'chs', 'cht', 'cmn', 'yue', 'zh-cn', 'zh-tw', 'zh-hk', 'zh-hans', 'zh-hant'},
+    {'eng', 'en', 'en-us', 'en-gb'},
+    {'jpn', 'ja', 'jp'},
+    {'kor', 'ko'},
+    {'fre', 'fra', 'fr'},
+    {'ger', 'deu', 'de'},
+    {'spa', 'es'},
+    {'rus', 'ru'},
+    {'ita', 'it'},
+    {'por', 'pt'},
+  ];
+
+  /// 判断轨道语言/标题是否匹配指定的标准语言代码（兼容 MKVToolNix 的 `eng`/`chi`/`jpn` 及 `zh-Hans`/`zho`/`ja` 等变体）。
+  static bool matchesLanguage(
+    String? trackLang,
+    String? trackTitle,
+    String prefCode,
+  ) {
+    final pref = prefCode.trim().toLowerCase();
+    if (pref.isEmpty) return false;
+    final lang = (trackLang ?? '').trim().toLowerCase();
+
+    Set<String> group = {pref};
+    for (final g in _langSynonymGroups) {
+      if (g.contains(pref)) {
+        group = g;
+        break;
+      }
+    }
+
+    if (lang.isNotEmpty && lang != 'und') {
+      if (group.contains(lang)) return true;
+      for (final code in group) {
+        if (lang.startsWith('$code-') || lang.startsWith('${code}_')) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // 当封装未填写语言标签（或为 und）时，对中文做常见标题兜底匹配
+    if (group.contains('chi') && trackTitle != null) {
+      final t = trackTitle.toLowerCase();
+      if (t.contains('chs') ||
+          t.contains('cht') ||
+          t.contains('中文') ||
+          t.contains('简体') ||
+          t.contains('繁体') ||
+          t.contains('国语') ||
+          t.contains('粤语')) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static Future<PlaybackSettings> load() async {
