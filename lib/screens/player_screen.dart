@@ -44,6 +44,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   BoxFit _boxFit = BoxFit.contain;
   double _speed = 1.0;
   bool _isLongPress2x = false;
+  bool _isSpeedLocked = false;
+  bool _longPressHandledToggle = false;
+  Timer? _hintClearTimer;
   GestureSettings _gestures = const GestureSettings();
   PlaybackSettings _playbackSettings = const PlaybackSettings();
   bool _isSliderDragging = false;
@@ -61,7 +64,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _gestureHint;
 
   // Horizontal drag seek state
+  static const double _seekDragThresholdPx = 28.0;
+  static const double _longPressLockSlidePx = 56.0;
   bool _isDraggingSeek = false;
+  bool _seekDragActive = false;
+  bool _wasPlayingBeforeSeekDrag = false;
+  double _dragAccumulatedDx = 0.0;
   Duration _dragStartPosition = Duration.zero;
   Duration _dragTargetPosition = Duration.zero;
   DateTime _lastDragTime = DateTime.now();
@@ -310,27 +318,94 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _resetHideTimer();
   }
 
+  String _fmtSpeed(double s) {
+    if (s == s.roundToDouble()) return '${s.toInt()}x';
+    return '${s}x';
+  }
+
   void _showSpeedSheet() {
     _resetHideTimer();
-    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0];
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF141923),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      constraints: const BoxConstraints(maxWidth: 520),
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: speeds
-              .map(
-                (s) => ListTile(
-                  title: Text('${s}x'),
-                  trailing: _speed == s ? const Icon(Icons.check) : null,
-                  onTap: () {
-                    setState(() => _speed = s);
-                    _player.setRate(s);
-                    Navigator.pop(ctx);
-                  },
-                ),
-              )
-              .toList(),
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    '播放速度',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close_rounded, size: 18, color: Colors.white70),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: speeds.map((s) {
+                  final selected = (_speed - s).abs() < 0.01;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () {
+                      setState(() {
+                        _speed = s;
+                        _isSpeedLocked = (s - 1.0).abs() >= 0.01;
+                      });
+                      _player.setRate(s);
+                      Navigator.pop(ctx);
+                    },
+                    child: Container(
+                      width: 72,
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? const Color(0xFF4F8EF7).withValues(alpha: 0.22)
+                            : Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: selected
+                              ? const Color(0xFF4F8EF7)
+                              : Colors.white12,
+                        ),
+                      ),
+                      child: Text(
+                        _fmtSpeed(s),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected ? const Color(0xFF8AB4FF) : Colors.white,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -625,6 +700,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _saveTimer?.cancel();
     _statsTimer?.cancel();
     _seekDebounceTimer?.cancel();
+    _hintClearTimer?.cancel();
     ThumbnailService.instance.setPlaybackPaused(false);
     _saveProgress(updateThumb: true);
     for (final s in _subs) {
@@ -693,22 +769,59 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     final action = _gestures.longPress;
                     if (action == GestureAction.speed2x ||
                         action == GestureAction.speed1_5x) {
+                      _hintClearTimer?.cancel();
                       final rate = action == GestureAction.speed2x ? 2.0 : 1.5;
                       _isLongPress2x = true;
-                      _player.setRate(rate);
-                      setState(() => _gestureHint = '${rate}x 倍速播放 >>');
+                      _longPressHandledToggle = false;
+                      if (_isSpeedLocked || (_speed - 1.0).abs() >= 0.01) {
+                        setState(() => _gestureHint = '${_fmtSpeed(_speed)} 倍速中 (下滑解除)');
+                      } else {
+                        _player.setRate(rate);
+                        setState(() => _gestureHint = '${_fmtSpeed(rate)} 倍速播放 >> (下滑锁定)');
+                      }
+                    }
+                  },
+                  onLongPressMoveUpdate: (details) {
+                    if (!_isLongPress2x || _longPressHandledToggle) return;
+                    if (details.offsetFromOrigin.dy >= _longPressLockSlidePx) {
+                      _longPressHandledToggle = true;
+                      HapticFeedback.mediumImpact();
+                      final action = _gestures.longPress;
+                      final rate = action == GestureAction.speed2x ? 2.0 : 1.5;
+                      if (_isSpeedLocked || (_speed - 1.0).abs() >= 0.01) {
+                        _isSpeedLocked = false;
+                        _speed = 1.0;
+                        _player.setRate(1.0);
+                        setState(() => _gestureHint = '已解除倍速，恢复 1x');
+                      } else {
+                        _isSpeedLocked = true;
+                        _speed = rate;
+                        _player.setRate(rate);
+                        setState(() => _gestureHint = '已锁定 ${_fmtSpeed(rate)} 倍速');
+                      }
                     }
                   },
                   onLongPressEnd: (_) {
                     if (_isLongPress2x) {
                       _isLongPress2x = false;
                       _player.setRate(_speed);
-                      setState(() => _gestureHint = null);
+                      if (_longPressHandledToggle) {
+                        _hintClearTimer?.cancel();
+                        _hintClearTimer = Timer(const Duration(milliseconds: 900), () {
+                          if (mounted && !_isLongPress2x) {
+                            setState(() => _gestureHint = null);
+                          }
+                        });
+                      } else {
+                        setState(() => _gestureHint = null);
+                      }
+                      _longPressHandledToggle = false;
                     }
                   },
                   onLongPressCancel: () {
                     if (_isLongPress2x) {
                       _isLongPress2x = false;
+                      _longPressHandledToggle = false;
                       _player.setRate(_speed);
                       setState(() => _gestureHint = null);
                     }
@@ -720,6 +833,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     }
                     _seekDebounceTimer?.cancel();
                     _isDraggingSeek = true;
+                    _seekDragActive = false;
+                    _dragAccumulatedDx = 0.0;
+                    _wasPlayingBeforeSeekDrag = false;
                     _dragStartPosition = _position;
                     _dragTargetPosition = _position;
                     _lastDragTime = DateTime.now();
@@ -728,6 +844,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     if (!_isDraggingSeek || _duration.inMilliseconds <= 0) {
                       return;
                     }
+                    if (!_seekDragActive) {
+                      _dragAccumulatedDx += details.delta.dx;
+                      if (_dragAccumulatedDx.abs() < _seekDragThresholdPx) {
+                        return;
+                      }
+                      _seekDragActive = true;
+                      _wasPlayingBeforeSeekDrag = _isPlaying;
+                      if (_wasPlayingBeforeSeekDrag) {
+                        _player.pause();
+                      }
+                      _dragStartPosition = _position;
+                      _dragTargetPosition = _position;
+                      _lastDragTime = DateTime.now();
+                    }
+
                     final now = DateTime.now();
                     final dtMs = now.difference(_lastDragTime).inMilliseconds.clamp(1, 500);
                     _lastDragTime = now;
@@ -766,20 +897,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   },
                   onHorizontalDragEnd: (_) {
                     if (_isDraggingSeek) {
-                      _isDraggingSeek = false;
+                      final wasActive = _seekDragActive;
+                      final shouldResume = _wasPlayingBeforeSeekDrag;
                       final target = _dragTargetPosition;
-                      _seekDebounceTimer?.cancel();
-                      _seekDebounceTimer = Timer(
-                        const Duration(milliseconds: 50),
-                        () {
-                          if (mounted) _player.seek(target);
-                        },
-                      );
+                      _isDraggingSeek = false;
+                      _seekDragActive = false;
+                      _dragAccumulatedDx = 0.0;
+                      _wasPlayingBeforeSeekDrag = false;
+                      if (wasActive) {
+                        _seekDebounceTimer?.cancel();
+                        _seekDebounceTimer = Timer(
+                          const Duration(milliseconds: 50),
+                          () async {
+                            if (!mounted) return;
+                            await _player.seek(target);
+                            if (mounted && shouldResume) {
+                              await _player.play();
+                            }
+                          },
+                        );
+                      }
                     }
                     setState(() => _gestureHint = null);
                   },
                   onHorizontalDragCancel: () {
+                    final shouldResume = _seekDragActive && _wasPlayingBeforeSeekDrag;
                     _isDraggingSeek = false;
+                    _seekDragActive = false;
+                    _dragAccumulatedDx = 0.0;
+                    _wasPlayingBeforeSeekDrag = false;
+                    if (shouldResume) {
+                      _player.play();
+                    }
                     setState(() => _gestureHint = null);
                   },
                   onVerticalDragUpdate: (details) async {
