@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
+import 'app_database.dart';
 import 'smb_service.dart';
 
 class ZipImageEntry {
