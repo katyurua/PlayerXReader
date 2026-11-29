@@ -55,10 +55,12 @@ class SmbStreamProxy {
     required String serverId,
     required String smbPath,
     required int size,
+    bool isThumbnail = false,
   }) {
     final encodedPath = Uri.encodeComponent(smbPath);
     final encodedId = Uri.encodeComponent(serverId);
-    return 'http://127.0.0.1:$port/stream?serverId=$encodedId&path=$encodedPath&size=$size';
+    final thumbParam = isThumbnail ? '&thumb=1' : '';
+    return 'http://127.0.0.1:$port/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam';
   }
 
   Future<Uint8List> _readBlock(
@@ -393,6 +395,7 @@ class SmbStreamProxy {
       final serverId = req.uri.queryParameters['serverId'];
       final smbPath = req.uri.queryParameters['path'];
       final sizeParam = int.tryParse(req.uri.queryParameters['size'] ?? '');
+      final isThumb = req.uri.queryParameters['thumb'] == '1';
 
       if (serverId == null || smbPath == null) {
         req.response.statusCode = HttpStatus.badRequest;
@@ -468,20 +471,40 @@ class SmbStreamProxy {
       }
 
       int offset = start;
-      while (offset <= end) {
-        final bIdx = offset ~/ _blockSize;
-        final bOff = offset % _blockSize;
-        final block = await _readBlock(
-          pool,
-          serverId,
-          smbPath,
-          bIdx,
-          totalSize,
-        );
-        if (block.isEmpty || bOff >= block.length) break;
-        final take = min(end - offset + 1, block.length - bOff);
-        req.response.add(Uint8List.sublistView(block, bOff, bOff + take));
-        offset += take;
+      if (isThumb) {
+        // nPlayer-style exact-range read for thumbnails: zero read-ahead waste.
+        while (offset <= end) {
+          if (ThumbnailService.instance.isPausedForPlayback) break;
+          final toRead = min(32 * 1024, end - offset + 1);
+          final chunk = await _readSlice(
+            pool,
+            serverId,
+            smbPath,
+            offset,
+            toRead,
+            totalSize,
+          );
+          if (chunk.isEmpty) break;
+          req.response.add(chunk);
+          offset += chunk.length;
+        }
+      } else {
+        while (offset <= end) {
+          final bIdx = offset ~/ _blockSize;
+          final bOff = offset % _blockSize;
+          final block = await _readBlock(
+            pool,
+            serverId,
+            smbPath,
+            bIdx,
+            totalSize,
+            readAhead: true,
+          );
+          if (block.isEmpty || bOff >= block.length) break;
+          final take = min(end - offset + 1, block.length - bOff);
+          req.response.add(Uint8List.sublistView(block, bOff, bOff + take));
+          offset += take;
+        }
       }
       await req.response.flush();
       await req.response.close();

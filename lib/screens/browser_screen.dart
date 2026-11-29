@@ -364,6 +364,7 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
 
   void _trigger() {
     if (widget.item.isVideo || widget.item.isComic) {
+      ThumbnailService.instance.markVisible(widget.item.cacheKey);
       _future = ThumbnailService.instance
           .getThumbnail(
             widget.item,
@@ -376,6 +377,14 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
     } else {
       _future = null;
     }
+  }
+
+  @override
+  void dispose() {
+    if (widget.item.isVideo || widget.item.isComic) {
+      ThumbnailService.instance.cancelItem(widget.item.cacheKey);
+    }
+    super.dispose();
   }
 
   @override

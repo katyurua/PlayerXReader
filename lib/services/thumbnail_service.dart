@@ -39,7 +39,8 @@ class ThumbnailService {
   int _generation = 0;
   bool _pausedForPlayback = false;
 
-  static const int _poolSize = 2;
+  static const int _poolSize = 3;
+  final Set<String> _visibleKeys = {};
   final List<_MpvThumbWorker> _workers = [];
   final Queue<Completer<_MpvThumbWorker>> _workerWaiters = Queue();
 
@@ -55,7 +56,16 @@ class ThumbnailService {
     }
   }
 
+  void markVisible(String key) {
+    _visibleKeys.add(key);
+  }
+
+  void cancelItem(String key) {
+    _visibleKeys.remove(key);
+  }
+
   void cancelPending() {
+    _visibleKeys.clear();
     _generation++;
     _inFlight.clear();
     while (_workerWaiters.isNotEmpty) {
@@ -210,6 +220,7 @@ class ThumbnailService {
               serverId: item.smbServerId!,
               smbPath: item.path,
               size: item.size,
+              isThumbnail: true,
             );
             bytes = await _extractWithPool(
               url,
@@ -270,13 +281,18 @@ class ThumbnailService {
       if (player.platform is NativePlayer) {
         final native = player.platform as NativePlayer;
         await native.setProperty('cache', 'no');
-        await native.setProperty('demuxer-max-bytes', '1048576');
+        await native.setProperty('demuxer-max-bytes', '524288');
         await native.setProperty('demuxer-max-back-bytes', '0');
+        await native.setProperty('demuxer-lavf-probesize', '65536');
+        await native.setProperty('demuxer-lavf-analyzeduration', '0.1');
+        await native.setProperty('demuxer-lavf-o', 'fflags=+nobuffer+fastseek');
         await native.setProperty('aid', 'no');
         await native.setProperty('sid', 'no');
-        await native.setProperty('hwdec', 'auto-copy');
+        await native.setProperty('hwdec', 'no');
         await native.setProperty('vd-lavc-fast', 'yes');
+        await native.setProperty('vd-lavc-skipframe', 'nonkey');
         await native.setProperty('vd-lavc-skiploopfilter', 'all');
+        await native.setProperty('vd-lavc-threads', '2');
         await native.setProperty('hr-seek', 'no');
       }
       final controller = VideoController(player);
@@ -307,9 +323,17 @@ class ThumbnailService {
     int atMs = 0,
   }) async {
     if (targetGen != _generation || _pausedForPlayback) return null;
+    if (!_visibleKeys.contains(cacheKey)) {
+      AppLogger.instance.log('THUMB', '已滑出屏幕跳过: $cacheKey');
+      return null;
+    }
     final worker = await _acquireWorker();
     try {
-      if (targetGen != _generation || _pausedForPlayback) return null;
+      if (targetGen != _generation ||
+          _pausedForPlayback ||
+          !_visibleKeys.contains(cacheKey)) {
+        return null;
+      }
 
       if (worker.player.platform is NativePlayer) {
         final native = worker.player.platform as NativePlayer;
@@ -335,7 +359,7 @@ class ThumbnailService {
       }
 
       // Give libmpv a brief moment to push the frame to screenshot buffer.
-      await Future.delayed(const Duration(milliseconds: 140));
+      await Future.delayed(const Duration(milliseconds: 50));
       await worker.player.pause();
 
       final dur = worker.player.state.duration;
