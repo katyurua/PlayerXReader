@@ -13,9 +13,10 @@ class SmbService {
     final existing = _pools[config.id];
     if (existing != null) return existing;
 
+    final hostWithPort =
+        config.port == 445 ? config.host : '${config.host}:${config.port}';
     final pool = await Smb2Pool.connect(
-      host: config.host,
-      port: config.port,
+      host: hostWithPort,
       share: config.share,
       user: config.username.isEmpty ? 'guest' : config.username,
       password: config.password,
@@ -30,9 +31,10 @@ class SmbService {
   Smb2Pool? getCachedPool(String serverId) => _pools[serverId];
 
   Future<List<String>> listShares(SmbServerConfig config) async {
+    final hostWithPort =
+        config.port == 445 ? config.host : '${config.host}:${config.port}';
     final shares = await Smb2Pool.listSharesOn(
-      host: config.host,
-      port: config.port,
+      host: hostWithPort,
       user: config.username.isEmpty ? 'guest' : config.username,
       password: config.password,
       domain: config.domain.isEmpty ? null : config.domain,
@@ -59,7 +61,7 @@ class SmbService {
         path: childPath,
         isDirectory: entry.isDirectory,
         size: entry.size,
-        modified: entry.modified,
+        modified: null,
         sourceType: MediaSourceType.smb,
         smbServerId: config.id,
       );
