@@ -15,6 +15,33 @@ import 'media_history_service.dart';
 import 'smb_stream_proxy.dart';
 import 'streaming_zip_reader.dart';
 
+class _ThumbTask {
+  final BrowserItem item;
+  final int generation;
+  final int? forceAtMs;
+  final bool isFallback;
+  final Completer<Uint8List?> completer;
+  final Stopwatch stopwatch;
+
+  _ThumbTask({
+    required this.item,
+    required this.generation,
+    this.forceAtMs,
+    this.isFallback = false,
+    required this.completer,
+    required this.stopwatch,
+  });
+
+  _ThumbTask asFallback() => _ThumbTask(
+        item: item,
+        generation: generation,
+        forceAtMs: forceAtMs,
+        isFallback: true,
+        completer: completer,
+        stopwatch: stopwatch,
+      );
+}
+
 class ThumbnailService {
   ThumbnailService._();
   static final ThumbnailService instance = ThumbnailService._();
@@ -29,7 +56,7 @@ class ThumbnailService {
 
   int _maxWorkers = 1;
   int _activeWorkers = 0;
-  final Queue<Completer<void>> _waitQueue = Queue();
+  final Queue<_ThumbTask> _taskQueue = Queue();
   final Set<String> _visibleKeys = {};
 
   int get currentGeneration => _generation;
@@ -64,13 +91,13 @@ class ThumbnailService {
   void cancelPending() {
     _visibleKeys.clear();
     _generation++;
-    _inFlight.clear();
-    while (_waitQueue.isNotEmpty) {
-      final w = _waitQueue.removeFirst();
-      if (!w.isCompleted) {
-        w.completeError(StateError('Thumbnail generation cancelled'));
+    while (_taskQueue.isNotEmpty) {
+      final task = _taskQueue.removeFirst();
+      if (!task.completer.isCompleted) {
+        task.completer.complete(null);
       }
     }
+    _inFlight.clear();
     unawaited(FFmpegKit.cancel().catchError((_) {}));
     AppLogger.instance.log('THUMB', '已取消当前目录未完成的缩略图任务 (gen=$_generation)');
   }
@@ -147,64 +174,196 @@ class ThumbnailService {
       if (_failedKeys.contains(key)) return Future.value(null);
     }
 
-    return _inFlight.putIfAbsent(key, () async {
-      final sw = Stopwatch()..start();
-      try {
-        if (targetGen != _generation || _pausedForPlayback) return null;
+    return _inFlight.putIfAbsent(key, () {
+      if (item.isComic) {
+        return _runComicTask(item, targetGen);
+      }
+      final completer = Completer<Uint8List?>();
+      _prepareAndEnqueueVideoTask(
+        item: item,
+        targetGen: targetGen,
+        forceAtMs: forceAtMs,
+        completer: completer,
+      );
+      return completer.future;
+    });
+  }
 
-        if (forceAtMs == null) {
-          final diskBytes = await _readFromDisk(key);
-          if (diskBytes != null && diskBytes.length > 500) {
-            _putMemory(key, diskBytes);
-            AppLogger.instance.log('THUMB', '命中磁盘缓存: ${item.name} (${diskBytes.length} B)');
-            return diskBytes;
-          }
-        }
-        if (targetGen != _generation || _pausedForPlayback) return null;
-
-        Uint8List? bytes;
-        if (item.isComic) {
-          AppLogger.instance.log('THUMB', '提取漫画封面: ${item.name}');
-          bytes = await _extractComicCover(item, targetGen);
-        } else {
-          final progress = await MediaHistoryService.instance.getProgress(key);
-          final posMs = forceAtMs ?? progress.positionMs;
-          bytes = await _extractWithFfmpeg(
-            item,
-            targetGen,
-            atMs: posMs,
-            knownDurationMs: progress.durationMs,
-          );
-        }
-
-        if (bytes != null && bytes.length > 500) {
-          _failedKeys.remove(key);
-          _putMemory(key, bytes);
-          unawaited(_writeToDisk(key, bytes));
-          AppLogger.instance.log(
-            'THUMB',
-            'FFmpeg 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${sw.elapsedMilliseconds}ms)',
-          );
-          return bytes;
-        } else {
-          AppLogger.instance.log(
-            'THUMB',
-            'FFmpeg 生成失败(空数据): ${item.name} (耗时 ${sw.elapsedMilliseconds}ms)',
-          );
-          _failedKeys.add(key);
-          return null;
-        }
-      } catch (e) {
+  Future<Uint8List?> _runComicTask(BrowserItem item, int targetGen) async {
+    final key = item.cacheKey;
+    final sw = Stopwatch()..start();
+    try {
+      if (targetGen != _generation || _pausedForPlayback) return null;
+      final diskBytes = await _readFromDisk(key);
+      if (diskBytes != null && diskBytes.length > 500) {
+        _putMemory(key, diskBytes);
+        AppLogger.instance.log('THUMB', '命中磁盘缓存: ${item.name} (${diskBytes.length} B)');
+        return diskBytes;
+      }
+      if (targetGen != _generation || _pausedForPlayback) return null;
+      AppLogger.instance.log('THUMB', '提取漫画封面: ${item.name}');
+      final bytes = await _extractComicCover(item, targetGen);
+      if (bytes != null && bytes.length > 500) {
+        _failedKeys.remove(key);
+        _putMemory(key, bytes);
+        unawaited(_writeToDisk(key, bytes));
         AppLogger.instance.log(
           'THUMB',
-          'FFmpeg 生成异常: ${item.name} -> $e (耗时 ${sw.elapsedMilliseconds}ms)',
+          '漫画封面成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${sw.elapsedMilliseconds}ms)',
         );
-        _failedKeys.add(key);
-        return null;
-      } finally {
+        return bytes;
+      }
+      _failedKeys.add(key);
+      return null;
+    } catch (e) {
+      AppLogger.instance.log('THUMB', '漫画封面提取异常(${item.name}): $e');
+      _failedKeys.add(key);
+      return null;
+    } finally {
+      _inFlight.remove(key);
+    }
+  }
+
+  Future<void> _prepareAndEnqueueVideoTask({
+    required BrowserItem item,
+    required int targetGen,
+    required int? forceAtMs,
+    required Completer<Uint8List?> completer,
+  }) async {
+    final key = item.cacheKey;
+    final sw = Stopwatch()..start();
+    try {
+      if (targetGen != _generation || _pausedForPlayback) {
+        if (!completer.isCompleted) completer.complete(null);
+        _inFlight.remove(key);
+        return;
+      }
+
+      if (forceAtMs == null) {
+        final diskBytes = await _readFromDisk(key);
+        if (diskBytes != null && diskBytes.length > 500) {
+          _putMemory(key, diskBytes);
+          AppLogger.instance.log('THUMB', '命中磁盘缓存: ${item.name} (${diskBytes.length} B)');
+          if (!completer.isCompleted) completer.complete(diskBytes);
+          _inFlight.remove(key);
+          return;
+        }
+      }
+
+      if (targetGen != _generation || _pausedForPlayback) {
+        if (!completer.isCompleted) completer.complete(null);
+        _inFlight.remove(key);
+        return;
+      }
+
+      _taskQueue.addLast(_ThumbTask(
+        item: item,
+        generation: targetGen,
+        forceAtMs: forceAtMs,
+        isFallback: false,
+        completer: completer,
+        stopwatch: sw,
+      ));
+      unawaited(_pumpQueue());
+    } catch (e) {
+      AppLogger.instance.log('THUMB', '入队异常(${item.name}): $e');
+      if (!completer.isCompleted) completer.complete(null);
+      _inFlight.remove(key);
+    }
+  }
+
+  Future<void> _pumpQueue() async {
+    _maxWorkers = (await PlaybackSettings.load()).thumbnailConcurrency;
+    while (_activeWorkers < _maxWorkers && _taskQueue.isNotEmpty) {
+      final task = _taskQueue.removeFirst();
+      _activeWorkers++;
+      unawaited(_executeQueuedTask(task));
+    }
+  }
+
+  Future<void> _executeQueuedTask(_ThumbTask task) async {
+    final item = task.item;
+    final key = item.cacheKey;
+    final targetGen = task.generation;
+    bool requeued = false;
+
+    try {
+      if (targetGen != _generation ||
+          _pausedForPlayback ||
+          (!task.isFallback && !_visibleKeys.contains(key)) ||
+          task.completer.isCompleted) {
+        if (!task.completer.isCompleted) task.completer.complete(null);
+        return;
+      }
+
+      final progress = await MediaHistoryService.instance.getProgress(key);
+      final posMs = task.forceAtMs ?? progress.positionMs;
+
+      final bytes = await _extractWithFfmpeg(
+        item,
+        targetGen,
+        atMs: posMs,
+        knownDurationMs: progress.durationMs,
+        isFallback: task.isFallback,
+      );
+
+      if (bytes != null && bytes.length > 500) {
+        _failedKeys.remove(key);
+        _putMemory(key, bytes);
+        unawaited(_writeToDisk(key, bytes));
+        AppLogger.instance.log(
+          'THUMB',
+          'FFmpeg${task.isFallback ? "(Fallback)" : ""} 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${task.stopwatch.elapsedMilliseconds}ms)',
+        );
+        if (!task.completer.isCompleted) task.completer.complete(bytes);
+      } else if (!task.isFallback &&
+          targetGen == _generation &&
+          !_pausedForPlayback &&
+          !task.completer.isCompleted) {
+        requeued = true;
+        _taskQueue.addLast(task.asFallback());
+        AppLogger.instance.log(
+          'THUMB',
+          'FFmpeg 主方案失败，已加入 Fallback 队列末尾: ${item.name} (当前队列剩余 ${_taskQueue.length})',
+        );
+      } else {
+        if (targetGen == _generation && !_pausedForPlayback) {
+          _failedKeys.add(key);
+        }
+        AppLogger.instance.log(
+          'THUMB',
+          'FFmpeg${task.isFallback ? "(Fallback)" : ""} 生成失败: ${item.name} (耗时 ${task.stopwatch.elapsedMilliseconds}ms)',
+        );
+        if (!task.completer.isCompleted) task.completer.complete(null);
+      }
+    } catch (e) {
+      if (!task.isFallback &&
+          targetGen == _generation &&
+          !_pausedForPlayback &&
+          !task.completer.isCompleted) {
+        requeued = true;
+        _taskQueue.addLast(task.asFallback());
+        AppLogger.instance.log(
+          'THUMB',
+          'FFmpeg 主方案异常(${item.name}) -> $e，已加入 Fallback 队列末尾',
+        );
+      } else {
+        if (targetGen == _generation && !_pausedForPlayback) {
+          _failedKeys.add(key);
+        }
+        AppLogger.instance.log(
+          'THUMB',
+          'FFmpeg${task.isFallback ? "(Fallback)" : ""} 生成异常: ${item.name} -> $e (耗时 ${task.stopwatch.elapsedMilliseconds}ms)',
+        );
+        if (!task.completer.isCompleted) task.completer.complete(null);
+      }
+    } finally {
+      if (!requeued && targetGen == _generation) {
         _inFlight.remove(key);
       }
-    });
+      _activeWorkers = (_activeWorkers - 1).clamp(0, _maxWorkers);
+      unawaited(_pumpQueue());
+    }
   }
 
   Future<Uint8List?> _extractComicCover(BrowserItem item, int targetGen) async {
@@ -225,137 +384,169 @@ class ThumbnailService {
     }
   }
 
-  Future<void> _acquireSlot() async {
-    _maxWorkers = (await PlaybackSettings.load()).thumbnailConcurrency;
-    if (_activeWorkers < _maxWorkers) {
-      _activeWorkers++;
-      return;
-    }
-    final c = Completer<void>();
-    _waitQueue.add(c);
-    await c.future;
-  }
-
-  void _releaseSlot() {
-    if (_waitQueue.isNotEmpty) {
-      final next = _waitQueue.removeFirst();
-      if (!next.isCompleted) next.complete();
-    } else {
-      _activeWorkers = (_activeWorkers - 1).clamp(0, _maxWorkers);
-    }
-  }
-
   Future<Uint8List?> _extractWithFfmpeg(
     BrowserItem item,
     int targetGen, {
     int atMs = 0,
     int knownDurationMs = 0,
+    bool isFallback = false,
   }) async {
     final cacheKey = item.cacheKey;
-    if (targetGen != _generation ||
-        _pausedForPlayback ||
-        !_visibleKeys.contains(cacheKey)) {
-      return null;
+    if (targetGen != _generation || _pausedForPlayback) return null;
+
+    final String src;
+    if (item.sourceType == MediaSourceType.local) {
+      src = item.path;
+    } else {
+      final preSw = Stopwatch()..start();
+      await SmbStreamProxy.instance.prewarmContainerIndex(
+        serverId: item.smbServerId!,
+        smbPath: item.path,
+        totalSize: item.size,
+      );
+      AppLogger.instance.log(
+        'THUMB',
+        '容器索引预热完成: ${item.name} (${preSw.elapsedMilliseconds}ms)',
+      );
+      src = SmbStreamProxy.instance.buildUrl(
+        serverId: item.smbServerId!,
+        smbPath: item.path,
+        size: item.size,
+        isThumbnail: true,
+      );
     }
 
-    await _acquireSlot();
-    try {
-      if (targetGen != _generation ||
-          _pausedForPlayback ||
-          !_visibleKeys.contains(cacheKey)) {
-        return null;
-      }
+    if (targetGen != _generation || _pausedForPlayback) return null;
 
-      final String src;
-      if (item.sourceType == MediaSourceType.local) {
-        src = item.path;
-      } else {
-        final preSw = Stopwatch()..start();
-        await SmbStreamProxy.instance.prewarmContainerIndex(
-          serverId: item.smbServerId!,
-          smbPath: item.path,
-          totalSize: item.size,
-        );
-        AppLogger.instance.log(
-          'THUMB',
-          '容器索引预热完成: ${item.name} (${preSw.elapsedMilliseconds}ms)',
-        );
-        src = SmbStreamProxy.instance.buildUrl(
-          serverId: item.smbServerId!,
-          smbPath: item.path,
-          size: item.size,
-          isThumbnail: true,
-        );
-      }
+    int durMs = knownDurationMs;
+    if (durMs <= 0) {
+      try {
+        final infoSession = await FFprobeKit.getMediaInformationFromCommandArguments([
+          '-v', 'quiet',
+          '-probesize', isFallback ? '524288' : '65536',
+          '-analyzeduration', isFallback ? '500000' : '0',
+          '-print_format', 'json',
+          '-show_format',
+          src,
+        ]);
+        final info = infoSession.getMediaInformation();
+        final durStr = info?.getDuration();
+        final durSec = double.tryParse(durStr ?? '');
+        if (durSec != null && durSec > 0) {
+          durMs = (durSec * 1000).round();
+          unawaited(MediaHistoryService.instance.saveDuration(cacheKey, durMs));
+        }
+      } catch (_) {}
+    }
 
-      if (targetGen != _generation || _pausedForPlayback) return null;
+    if (targetGen != _generation || _pausedForPlayback) return null;
 
-      int durMs = knownDurationMs;
-      if (durMs <= 0) {
-        try {
-          final infoSession = await FFprobeKit.getMediaInformationFromCommandArguments([
-            '-v', 'quiet',
-            '-probesize', '65536',
-            '-analyzeduration', '0',
-            '-print_format', 'json',
-            '-show_format',
-            src,
-          ]);
-          final info = infoSession.getMediaInformation();
-          final durStr = info?.getDuration();
-          final durSec = double.tryParse(durStr ?? '');
-          if (durSec != null && durSec > 0) {
-            durMs = (durSec * 1000).round();
-            unawaited(MediaHistoryService.instance.saveDuration(cacheKey, durMs));
-          }
-        } catch (_) {}
-      }
+    double seekSec = 0;
+    if (atMs > 3000) {
+      seekSec = atMs / 1000.0;
+    } else if (durMs > 6000) {
+      seekSec = (durMs * 0.5) / 1000.0;
+    }
 
-      if (targetGen != _generation || _pausedForPlayback) return null;
+    final outFile = await _cacheFile(cacheKey);
+    if (await outFile.exists()) await outFile.delete();
 
-      double seekSec = 0;
-      if (atMs > 3000) {
-        seekSec = atMs / 1000.0;
-      } else if (durMs > 6000) {
-        seekSec = (durMs * 0.5) / 1000.0;
-      }
-
-      final outFile = await _cacheFile(cacheKey);
-      if (await outFile.exists()) await outFile.delete();
-
-      final args = <String>[
+    if (!isFallback) {
+      final mainArgs = <String>[
         '-hide_banner',
         '-loglevel', 'warning',
         '-probesize', '131072',
         '-analyzeduration', '200000',
+        '-reinit_filter', '0',
         '-skip_frame', 'nokey',
         if (seekSec > 0) ...['-ss', seekSec.toStringAsFixed(2)],
         '-i', src,
         '-an', '-sn', '-dn',
         '-frames:v', '1',
-        '-vf', 'scale=320:-2,format=yuvj420p',
+        '-vf', 'scale=320:-2,format=yuv420p',
         '-strict', 'unofficial',
         '-q:v', '4',
         '-y',
         outFile.path,
       ];
-
-      final session = await FFmpegKit.executeWithArguments(args);
+      final session = await FFmpegKit.executeWithArguments(mainArgs);
       final rc = await session.getReturnCode();
-      if (!ReturnCode.isSuccess(rc)) {
-        final logs = await session.getAllLogsAsString();
-        AppLogger.instance.log('THUMB', 'FFmpeg 返回失败(${item.name}) rc=${rc?.getValue()}: ${logs ?? ""}');
-        return null;
-      }
-
-      if (await outFile.exists()) {
+      if (ReturnCode.isSuccess(rc) && await outFile.exists()) {
         final bytes = await outFile.readAsBytes();
         if (bytes.length > 500) return bytes;
+      } else {
+        final logs = await session.getAllLogsAsString();
+        AppLogger.instance.log(
+            'THUMB', 'FFmpeg 主方案返回失败(${item.name}) rc=${rc?.getValue()}: ${logs ?? ""}');
       }
       return null;
-    } finally {
-      _releaseSlot();
     }
+
+    // Fallback 阶段 1：高兼容性解码（增大探测窗口、容错标志、允许非关键帧、禁止滤镜重初始化）
+    final compatArgs = <String>[
+      '-hide_banner',
+      '-loglevel', 'warning',
+      '-fflags', '+genpts+igndts+discardcorrupt',
+      '-err_detect', 'ignore_err',
+      '-probesize', '2097152',
+      '-analyzeduration', '2000000',
+      '-reinit_filter', '0',
+      if (seekSec > 0) ...['-ss', seekSec.toStringAsFixed(2)],
+      '-i', src,
+      '-an', '-sn', '-dn',
+      '-frames:v', '1',
+      '-vf', 'scale=320:-2:flags=bilinear,format=yuv420p',
+      '-strict', 'unofficial',
+      '-q:v', '4',
+      '-y',
+      outFile.path,
+    ];
+    var session = await FFmpegKit.executeWithArguments(compatArgs);
+    var rc = await session.getReturnCode();
+    if (ReturnCode.isSuccess(rc) && await outFile.exists()) {
+      final bytes = await outFile.readAsBytes();
+      if (bytes.length > 500) return bytes;
+    }
+
+    if (targetGen != _generation || _pausedForPlayback) return null;
+
+    // Fallback 阶段 2：极限兜底（跳过 seek 与 libavfilter 滤镜链，直接从文件头解码首帧并转 yuv420p）
+    final firstCompatLogs = await session.getAllLogsAsString();
+    AppLogger.instance.log(
+      'THUMB',
+      'FFmpeg Fallback 阶段1失败(${item.name}) rc=${rc?.getValue()}，尝试无滤镜/无Seek极限兜底: ${firstCompatLogs ?? ""}',
+    );
+    if (await outFile.exists()) await outFile.delete();
+
+    final lastResortArgs = <String>[
+      '-hide_banner',
+      '-loglevel', 'warning',
+      '-fflags', '+genpts+igndts+discardcorrupt',
+      '-err_detect', 'ignore_err',
+      '-probesize', '4194304',
+      '-analyzeduration', '5000000',
+      '-i', src,
+      '-an', '-sn', '-dn',
+      '-frames:v', '1',
+      '-pix_fmt', 'yuv420p',
+      '-strict', 'unofficial',
+      '-q:v', '4',
+      '-y',
+      outFile.path,
+    ];
+    session = await FFmpegKit.executeWithArguments(lastResortArgs);
+    rc = await session.getReturnCode();
+    if (ReturnCode.isSuccess(rc) && await outFile.exists()) {
+      final bytes = await outFile.readAsBytes();
+      if (bytes.length > 500) return bytes;
+    }
+
+    final finalLogs = await session.getAllLogsAsString();
+    AppLogger.instance.log(
+      'THUMB',
+      'FFmpeg Fallback 全部失败(${item.name}) rc=${rc?.getValue()}: ${finalLogs ?? ""}',
+    );
+    return null;
   }
 
   void _putMemory(String key, Uint8List bytes) {
