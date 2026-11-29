@@ -47,6 +47,7 @@ class StreamingZipReader {
   final int totalSize;
   RandomAccessFile? _raf;
   List<ZipImageEntry> entries = [];
+  bool isValidComic = true;
 
   final _memCache = LinkedHashMap<int, Uint8List>();
   final _inFlight = <int, Future<Uint8List?>>{};
@@ -158,16 +159,25 @@ class StreamingZipReader {
     final cdFile = File(p.join(dir.path, '${_safeArchiveId}_cd.json'));
 
     bool cacheValid = false;
+    bool cachedIsComic = true;
     try {
-      if (await metaFile.exists() && await cdFile.exists()) {
+      if (await metaFile.exists()) {
         final meta = jsonDecode(await metaFile.readAsString()) as Map<String, dynamic>;
         final cachedAtMs = (meta['cachedAtMs'] as num?)?.toInt() ?? 0;
         final cachedSrcModMs = (meta['sourceModifiedMs'] as num?)?.toInt() ?? -1;
-        // Valid only if source was not modified after cache creation and matches recorded mtime.
+        cachedIsComic = meta['isComic'] as bool? ?? true;
         if (srcModMs > 0 &&
             srcModMs <= cachedAtMs &&
             srcModMs == cachedSrcModMs) {
-          cacheValid = true;
+          if (!cachedIsComic) {
+            // Known non-comic ZIP and unmodified: skip immediately with zero network I/O.
+            isValidComic = false;
+            entries = [];
+            return;
+          }
+          if (await cdFile.exists()) {
+            cacheValid = true;
+          }
         }
       }
     } catch (_) {}
@@ -179,6 +189,7 @@ class StreamingZipReader {
         entries = list
             .map((e) => ZipImageEntry.fromJson(e as Map<String, dynamic>))
             .toList();
+        isValidComic = entries.isNotEmpty;
         return;
       } catch (_) {}
     }
@@ -189,12 +200,18 @@ class StreamingZipReader {
 
     try {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      await cdFile.writeAsString(
-        jsonEncode(entries.map((e) => e.toJson()).toList()),
-        flush: false,
-      );
+      if (isValidComic && entries.isNotEmpty) {
+        await cdFile.writeAsString(
+          jsonEncode(entries.map((e) => e.toJson()).toList()),
+          flush: false,
+        );
+      }
       await metaFile.writeAsString(
-        jsonEncode({'sourceModifiedMs': srcModMs, 'cachedAtMs': nowMs}),
+        jsonEncode({
+          'sourceModifiedMs': srcModMs,
+          'cachedAtMs': nowMs,
+          'isComic': isValidComic && entries.isNotEmpty,
+        }),
         flush: false,
       );
     } catch (_) {}
@@ -225,6 +242,7 @@ class StreamingZipReader {
 
     final cdBytes = await _readRange(cdOffset, cdSize);
     final parsed = <ZipImageEntry>[];
+    int nonImageCount = 0;
     int pos = 0;
     while (pos + 46 <= cdBytes.length) {
       final sig = ByteData.sublistView(cdBytes, pos, pos + 46);
@@ -246,27 +264,52 @@ class StreamingZipReader {
       );
 
       final lower = name.toLowerCase();
-      final isImg = !name.endsWith('/') &&
-          !lower.contains('__macosx') &&
-          (lower.endsWith('.jpg') ||
-              lower.endsWith('.jpeg') ||
-              lower.endsWith('.png') ||
-              lower.endsWith('.webp') ||
-              lower.endsWith('.gif') ||
-              lower.endsWith('.bmp'));
+      final isDirOrMeta = name.endsWith('/') ||
+          lower.contains('__macosx') ||
+          lower.endsWith('/.ds_store') ||
+          lower == '.ds_store' ||
+          lower.endsWith('/thumbs.db') ||
+          lower == 'thumbs.db';
 
-      if (isImg) {
-        parsed.add(ZipImageEntry(
-          name: name,
-          compressionMethod: method,
-          compressedSize: compSize,
-          uncompressedSize: uncompSize,
-          localHeaderOffset: localOff,
-        ));
+      if (!isDirOrMeta) {
+        final isImg = lower.endsWith('.jpg') ||
+            lower.endsWith('.jpeg') ||
+            lower.endsWith('.png') ||
+            lower.endsWith('.webp') ||
+            lower.endsWith('.avif') ||
+            lower.endsWith('.heic') ||
+            lower.endsWith('.heif') ||
+            lower.endsWith('.jxl') ||
+            lower.endsWith('.gif') ||
+            lower.endsWith('.bmp') ||
+            lower.endsWith('.tif') ||
+            lower.endsWith('.tiff');
+
+        if (isImg) {
+          parsed.add(ZipImageEntry(
+            name: name,
+            compressionMethod: method,
+            compressedSize: compSize,
+            uncompressedSize: uncompSize,
+            localHeaderOffset: localOff,
+          ));
+        } else {
+          nonImageCount++;
+          if (nonImageCount >= 2) {
+            isValidComic = false;
+            entries = [];
+            return;
+          }
+        }
       }
       pos += 46 + nameLen + extraLen + commentLen;
     }
 
+    if (parsed.isEmpty) {
+      isValidComic = false;
+      entries = [];
+      return;
+    }
     parsed.sort((a, b) => _naturalCompare(a.name, b.name));
     entries = parsed;
   }

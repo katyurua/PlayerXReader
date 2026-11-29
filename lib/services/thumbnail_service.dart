@@ -211,7 +211,11 @@ class ThumbnailService {
     StreamingZipReader? reader;
     try {
       reader = await StreamingZipReader.open(item);
-      if (targetGen != _generation || reader.entries.isEmpty) return null;
+      if (!reader.isValidComic || reader.entries.isEmpty) {
+        AppLogger.instance.log('THUMB', '跳过非漫画 ZIP: ${item.name}');
+        return null;
+      }
+      if (targetGen != _generation) return null;
       return await reader.getPage(0, prefetchNeighbors: false);
     } catch (e) {
       AppLogger.instance.log('THUMB', '漫画封面提取异常(${item.name}): $e');
