@@ -1,5 +1,6 @@
 import 'package:dart_smb2/dart_smb2.dart';
 import '../models/browser_item.dart';
+import '../models/gesture_settings.dart';
 import '../models/smb_server.dart';
 
 class SmbService {

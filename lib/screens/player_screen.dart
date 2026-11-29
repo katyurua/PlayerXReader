@@ -6,6 +6,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
+import '../models/gesture_settings.dart';
 import '../services/smb_stream_proxy.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -32,6 +33,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _isLandscape = true;
   BoxFit _boxFit = BoxFit.contain;
   double _speed = 1.0;
+  bool _isLongPress2x = false;
+  GestureSettings _gestures = const GestureSettings();
 
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
@@ -40,6 +43,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _volume = 100.0;
   double _brightness = 0.5;
   String? _gestureHint;
+
+  // Horizontal drag seek state
+  bool _isDraggingSeek = false;
+  Duration _dragStartPosition = Duration.zero;
+  Duration _dragTargetPosition = Duration.zero;
 
   Timer? _hideTimer;
   Timer? _saveTimer;
@@ -60,6 +68,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _enterFullscreenLandscape();
     _initBrightness();
+    _loadGestureSettings();
     _bindStreams();
     _openCurrent();
     _resetHideTimer();
@@ -83,6 +92,44 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ]);
   }
 
+  Future<void> _loadGestureSettings() async {
+    final loaded = await GestureSettings.load();
+    if (mounted) setState(() => _gestures = loaded);
+  }
+
+  void _runTapAction(GestureAction action) {
+    switch (action) {
+      case GestureAction.toggleControls:
+        _toggleControls();
+        break;
+      case GestureAction.playPause:
+        final willPlay = !_isPlaying;
+        _player.playOrPause();
+        _showHintTemporarily(willPlay ? '继续播放' : '已暂停');
+        break;
+      case GestureAction.seekBackward10:
+      case GestureAction.seekForward10:
+        final sec = action == GestureAction.seekForward10 ? 10 : -10;
+        final target = _position + Duration(seconds: sec);
+        final maxMs =
+            _duration.inMilliseconds > 0 ? _duration.inMilliseconds : 0;
+        _player.seek(Duration(milliseconds: target.inMilliseconds.clamp(0, maxMs)));
+        _showHintTemporarily(sec > 0 ? '快进 10 秒' : '快退 10 秒');
+        break;
+      default:
+        break;
+    }
+  }
+
+  void _showHintTemporarily(String msg) {
+    setState(() => _gestureHint = msg);
+    Future.delayed(const Duration(milliseconds: 700), () {
+      if (mounted && !_isDraggingSeek && !_isLongPress2x) {
+        setState(() => _gestureHint = null);
+      }
+    });
+  }
+
   Future<void> _initBrightness() async {
     try {
       _brightness = await ScreenBrightness().application;
@@ -91,7 +138,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _bindStreams() {
     _subs.add(_player.stream.position.listen((p) {
-      if (mounted) setState(() => _position = p);
+      if (mounted && !_isDraggingSeek) setState(() => _position = p);
     }));
     _subs.add(_player.stream.duration.listen((d) {
       if (mounted) setState(() => _duration = d);
@@ -162,8 +209,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _toggleControls() {
-    setState(() => _showControls = !_showControls);
-    if (_showControls) _resetHideTimer();
+    setState(() {
+      _showControls = !_showControls;
+    });
+    if (_showControls) {
+      _resetHideTimer();
+    } else {
+      _hideTimer?.cancel();
+    }
   }
 
   Future<void> _toggleOrientation() async {
@@ -178,6 +231,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         DeviceOrientation.portraitUp,
       ]);
     }
+    _resetHideTimer();
   }
 
   void _cycleBoxFit() {
@@ -190,9 +244,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _boxFit = BoxFit.contain;
       }
     });
+    _resetHideTimer();
   }
 
   void _showSpeedSheet() {
+    _resetHideTimer();
     const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
     showModalBottomSheet(
       context: context,
@@ -218,6 +274,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _showTracksSheet() {
+    _resetHideTimer();
     final tracks = _player.state.tracks;
     showModalBottomSheet(
       context: context,
@@ -297,89 +354,169 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // Gesture layer
+          // Full-screen gesture detector (always receives taps on empty video area)
           if (!_locked)
-            GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: _toggleControls,
-              onDoubleTapDown: (details) {
-                final isLeft = details.localPosition.dx < size.width / 2;
-                final target = _position +
-                    Duration(seconds: isLeft ? -10 : 10);
-                final clamped = Duration(
-                  milliseconds: target.inMilliseconds.clamp(
-                    0,
-                    _duration.inMilliseconds > 0
-                        ? _duration.inMilliseconds
-                        : 0,
-                  ),
+            Builder(
+              builder: (_) {
+                Offset? doubleTapPos;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _runTapAction(_gestures.singleTap),
+                  onDoubleTapDown: (d) => doubleTapPos = d.localPosition,
+                  onDoubleTap: () {
+                    final isLeft = (doubleTapPos?.dx ?? 0) < size.width / 2;
+                    _runTapAction(isLeft
+                        ? _gestures.doubleTapLeft
+                        : _gestures.doubleTapRight);
+                  },
+                  onLongPressStart: (_) {
+                    final action = _gestures.longPress;
+                    if (action == GestureAction.speed2x ||
+                        action == GestureAction.speed1_5x) {
+                      final rate = action == GestureAction.speed2x ? 2.0 : 1.5;
+                      _isLongPress2x = true;
+                      _player.setRate(rate);
+                      setState(() => _gestureHint = '${rate}x 倍速播放 >>');
+                    }
+                  },
+                  onLongPressEnd: (_) {
+                    if (_isLongPress2x) {
+                      _isLongPress2x = false;
+                      _player.setRate(_speed);
+                      setState(() => _gestureHint = null);
+                    }
+                  },
+                  onLongPressCancel: () {
+                    if (_isLongPress2x) {
+                      _isLongPress2x = false;
+                      _player.setRate(_speed);
+                      setState(() => _gestureHint = null);
+                    }
+                  },
+                  onHorizontalDragStart: (_) {
+                    if (_gestures.horizontalDrag != GestureAction.seekTimeline ||
+                        _duration.inMilliseconds <= 0) {
+                      return;
+                    }
+                    _isDraggingSeek = true;
+                    _dragStartPosition = _position;
+                    _dragTargetPosition = _position;
+                  },
+                  onHorizontalDragUpdate: (details) {
+                    if (!_isDraggingSeek || _duration.inMilliseconds <= 0) {
+                      return;
+                    }
+                    final deltaSec = (details.delta.dx / size.width) * 90.0;
+                    final nextMs = (_dragTargetPosition.inMilliseconds +
+                            (deltaSec * 1000).round())
+                        .clamp(0, _duration.inMilliseconds);
+                    _dragTargetPosition = Duration(milliseconds: nextMs);
+                    final diffSec =
+                        (_dragTargetPosition - _dragStartPosition).inSeconds;
+                    final sign = diffSec >= 0 ? '+' : '';
+                    setState(() {
+                      _position = _dragTargetPosition;
+                      _gestureHint =
+                          '${_fmt(_dragTargetPosition)} / ${_fmt(_duration)} ($sign${diffSec}s)';
+                    });
+                  },
+                  onHorizontalDragEnd: (_) {
+                    if (_isDraggingSeek) {
+                      _isDraggingSeek = false;
+                      _player.seek(_dragTargetPosition);
+                    }
+                    setState(() => _gestureHint = null);
+                  },
+                  onHorizontalDragCancel: () {
+                    _isDraggingSeek = false;
+                    setState(() => _gestureHint = null);
+                  },
+                  onVerticalDragUpdate: (details) async {
+                    final delta = -details.delta.dy / size.height;
+                    final isLeft = details.localPosition.dx < size.width / 2;
+                    final action = isLeft
+                        ? _gestures.leftVerticalDrag
+                        : _gestures.rightVerticalDrag;
+                    if (action == GestureAction.brightness) {
+                      _brightness = (_brightness + delta).clamp(0.0, 1.0);
+                      try {
+                        await ScreenBrightness()
+                            .setApplicationScreenBrightness(_brightness);
+                      } catch (_) {}
+                      if (mounted) {
+                        setState(() => _gestureHint =
+                            '亮度 ${(_brightness * 100).round()}%');
+                      }
+                    } else if (action == GestureAction.volume) {
+                      _volume = (_volume + delta * 100).clamp(0.0, 100.0);
+                      await _player.setVolume(_volume);
+                      if (mounted) {
+                        setState(
+                            () => _gestureHint = '音量 ${_volume.round()}%');
+                      }
+                    }
+                  },
+                  onVerticalDragEnd: (_) =>
+                      setState(() => _gestureHint = null),
                 );
-                _player.seek(clamped);
-                setState(() => _gestureHint = isLeft ? '快退 10 秒' : '快进 10 秒');
-                Future.delayed(const Duration(milliseconds: 700), () {
-                  if (mounted) setState(() => _gestureHint = null);
-                });
               },
-              onVerticalDragUpdate: (details) async {
-                final delta = -details.delta.dy / size.height;
-                if (details.localPosition.dx < size.width / 2) {
-                  _brightness = (_brightness + delta).clamp(0.0, 1.0);
-                  try {
-                    await ScreenBrightness().setApplicationScreenBrightness(_brightness);
-                  } catch (_) {}
-                  if (mounted) {
-                    setState(() =>
-                        _gestureHint = '亮度 ${(_brightness * 100).round()}%');
-                  }
-                } else {
-                  _volume = (_volume + delta * 100).clamp(0.0, 100.0);
-                  await _player.setVolume(_volume);
-                  if (mounted) {
-                    setState(() => _gestureHint = '音量 ${_volume.round()}%');
-                  }
-                }
-              },
-              onVerticalDragEnd: (_) => setState(() => _gestureHint = null),
             )
           else
             GestureDetector(
-              behavior: HitTestBehavior.translucent,
+              behavior: HitTestBehavior.opaque,
               onTap: _toggleControls,
             ),
 
           if (_isBuffering)
-            const Center(child: CircularProgressIndicator(color: Colors.white)),
+            const IgnorePointer(
+              child: Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
+            ),
 
           if (_gestureHint != null)
-            Center(
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  _gestureHint!,
-                  style: const TextStyle(color: Colors.white, fontSize: 16),
+            IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    _gestureHint!,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
                 ),
               ),
             ),
 
-          // Controls overlay
+          // Top & Bottom bars only (middle remains transparent to GestureDetector!)
           if (_showControls)
-            Container(
-              color: Colors.black38,
-              child: SafeArea(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    // Top bar
-                    Row(
+            SafeArea(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  // Top bar
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black54, Colors.transparent],
+                      ),
+                    ),
+                    child: Row(
                       children: [
                         if (!_locked)
                           IconButton(
-                            icon: const Icon(Icons.arrow_back, color: Colors.white),
+                            icon: const Icon(Icons.arrow_back,
+                                color: Colors.white),
                             onPressed: () => Navigator.pop(context),
                           ),
                         if (!_locked)
@@ -429,92 +566,100 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ),
                       ],
                     ),
+                  ),
 
-                    // Bottom bar
-                    if (!_locked)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  _fmt(_position),
-                                  style: const TextStyle(
-                                      color: Colors.white, fontSize: 12),
+                  // Bottom bar
+                  if (!_locked)
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [Colors.black54, Colors.transparent],
+                        ),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                _fmt(_position),
+                                style: const TextStyle(
+                                    color: Colors.white, fontSize: 12),
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  value: _duration.inMilliseconds > 0
+                                      ? _position.inMilliseconds
+                                          .clamp(0, _duration.inMilliseconds)
+                                          .toDouble()
+                                      : 0,
+                                  max: _duration.inMilliseconds > 0
+                                      ? _duration.inMilliseconds.toDouble()
+                                      : 1,
+                                  onChanged: (v) {
+                                    _player.seek(
+                                      Duration(milliseconds: v.round()),
+                                    );
+                                    _resetHideTimer();
+                                  },
                                 ),
-                                Expanded(
-                                  child: Slider(
-                                    value: _duration.inMilliseconds > 0
-                                        ? _position.inMilliseconds
-                                            .clamp(0, _duration.inMilliseconds)
-                                            .toDouble()
-                                        : 0,
-                                    max: _duration.inMilliseconds > 0
-                                        ? _duration.inMilliseconds.toDouble()
-                                        : 1,
-                                    onChanged: (v) {
-                                      _player.seek(
-                                        Duration(milliseconds: v.round()),
-                                      );
+                              ),
+                              Text(
+                                _fmt(_duration),
+                                style: const TextStyle(
+                                    color: Colors.white, fontSize: 12),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Row(
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.skip_previous,
+                                        color: Colors.white),
+                                    onPressed: _currentIndex > 0
+                                        ? () => _playIndex(_currentIndex - 1)
+                                        : null,
+                                  ),
+                                  IconButton(
+                                    icon: Icon(
+                                      _isPlaying
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                      color: Colors.white,
+                                      size: 32,
+                                    ),
+                                    onPressed: () {
+                                      _player.playOrPause();
                                       _resetHideTimer();
                                     },
                                   ),
-                                ),
-                                Text(
-                                  _fmt(_duration),
-                                  style: const TextStyle(
-                                      color: Colors.white, fontSize: 12),
-                                ),
-                              ],
-                            ),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(Icons.skip_previous,
-                                          color: Colors.white),
-                                      onPressed: _currentIndex > 0
-                                          ? () => _playIndex(_currentIndex - 1)
-                                          : null,
-                                    ),
-                                    IconButton(
-                                      icon: Icon(
-                                        _isPlaying
-                                            ? Icons.pause_rounded
-                                            : Icons.play_arrow_rounded,
-                                        color: Colors.white,
-                                        size: 32,
-                                      ),
-                                      onPressed: () {
-                                        _player.playOrPause();
-                                        _resetHideTimer();
-                                      },
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.skip_next,
-                                          color: Colors.white),
-                                      onPressed: _currentIndex <
-                                              widget.playlist.length - 1
-                                          ? () => _playIndex(_currentIndex + 1)
-                                          : null,
-                                    ),
-                                  ],
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.screen_rotation,
-                                      color: Colors.white),
-                                  onPressed: _toggleOrientation,
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
+                                  IconButton(
+                                    icon: const Icon(Icons.skip_next,
+                                        color: Colors.white),
+                                    onPressed: _currentIndex <
+                                            widget.playlist.length - 1
+                                        ? () => _playIndex(_currentIndex + 1)
+                                        : null,
+                                  ),
+                                ],
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.screen_rotation,
+                                    color: Colors.white),
+                                onPressed: _toggleOrientation,
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
         ],

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../models/browser_item.dart';
+import '../models/gesture_settings.dart';
 import '../models/smb_server.dart';
 import '../services/smb_service.dart';
 import '../services/thumbnail_service.dart';

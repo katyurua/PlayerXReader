@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/browser_item.dart';
+import '../models/gesture_settings.dart';
 import '../models/smb_server.dart';
 import '../services/smb_service.dart';
 import 'browser_screen.dart';
+import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -300,6 +302,16 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: const Icon(Icons.add_rounded),
             tooltip: '添加 SMB 服务器',
             onPressed: () => _showServerDialog(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_rounded),
+            tooltip: '手势设置',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const SettingsScreen()),
+              );
+            },
           ),
         ],
       ),
