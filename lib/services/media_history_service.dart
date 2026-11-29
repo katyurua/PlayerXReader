@@ -1,4 +1,5 @@
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
+import 'app_database.dart';
 
 class MediaProgress {
   final int positionMs;
@@ -26,7 +27,6 @@ class MediaProgress {
   }
 }
 
-
 class SavedTrackSelection {
   final String id;
   final String? language;
@@ -44,27 +44,66 @@ class MediaHistoryService {
   static final MediaHistoryService instance = MediaHistoryService._();
 
   Future<MediaProgress> getProgress(String cacheKey) async {
-    final prefs = await SharedPreferences.getInstance();
-    final pos = prefs.getInt('pos_$cacheKey') ?? 0;
-    final dur = prefs.getInt('dur_$cacheKey') ?? 0;
-    return MediaProgress(positionMs: pos, durationMs: dur);
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'media_history',
+      columns: ['position_ms', 'duration_ms'],
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      return const MediaProgress(positionMs: 0, durationMs: 0);
+    }
+    final r = rows.first;
+    return MediaProgress(
+      positionMs: (r['position_ms'] as num?)?.toInt() ?? 0,
+      durationMs: (r['duration_ms'] as num?)?.toInt() ?? 0,
+    );
   }
 
   Future<void> savePosition(String cacheKey, int positionMs) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('pos_$cacheKey', positionMs);
-    await prefs.setInt('last_at_$cacheKey', DateTime.now().millisecondsSinceEpoch);
+    final db = await AppDatabase.instance.database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = await db.rawUpdate(
+      'UPDATE media_history SET position_ms = ?, last_played_at = ?, updated_at = ? WHERE cache_key = ?',
+      [positionMs, now, now, cacheKey],
+    );
+    if (updated == 0) {
+      await db.insert(
+        'media_history',
+        {
+          'cache_key': cacheKey,
+          'position_ms': positionMs,
+          'last_played_at': now,
+          'updated_at': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
   }
 
   Future<String?> getLatestPlayedKey(Iterable<String> cacheKeys) async {
-    final prefs = await SharedPreferences.getInstance();
+    final keys = cacheKeys.toList();
+    if (keys.isEmpty) return null;
+    final db = await AppDatabase.instance.database;
     String? latestKey;
     int latestTs = 0;
-    for (final k in cacheKeys) {
-      final ts = prefs.getInt('last_at_$k') ?? 0;
-      if (ts > latestTs) {
-        latestTs = ts;
-        latestKey = k;
+    for (int i = 0; i < keys.length; i += 200) {
+      final chunk = keys.sublist(i, (i + 200).clamp(0, keys.length));
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await db.rawQuery(
+        'SELECT cache_key, last_played_at FROM media_history '
+        'WHERE cache_key IN ($placeholders) AND last_played_at > 0 '
+        'ORDER BY last_played_at DESC LIMIT 1',
+        chunk,
+      );
+      if (rows.isNotEmpty) {
+        final ts = (rows.first['last_played_at'] as num?)?.toInt() ?? 0;
+        if (ts > latestTs) {
+          latestTs = ts;
+          latestKey = rows.first['cache_key'] as String?;
+        }
       }
     }
     return latestKey;
@@ -72,8 +111,23 @@ class MediaHistoryService {
 
   Future<void> saveDuration(String cacheKey, int durationMs) async {
     if (durationMs <= 0) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('dur_$cacheKey', durationMs);
+    final db = await AppDatabase.instance.database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = await db.rawUpdate(
+      'UPDATE media_history SET duration_ms = ?, updated_at = ? WHERE cache_key = ?',
+      [durationMs, now, cacheKey],
+    );
+    if (updated == 0) {
+      await db.insert(
+        'media_history',
+        {
+          'cache_key': cacheKey,
+          'duration_ms': durationMs,
+          'updated_at': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
   }
 
   Future<void> saveAudioTrack(
@@ -82,17 +136,24 @@ class MediaHistoryService {
     String? language,
     String? title,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('audio_id_$cacheKey', id);
-    if (language != null) {
-      await prefs.setString('audio_lang_$cacheKey', language);
-    } else {
-      await prefs.remove('audio_lang_$cacheKey');
-    }
-    if (title != null) {
-      await prefs.setString('audio_title_$cacheKey', title);
-    } else {
-      await prefs.remove('audio_title_$cacheKey');
+    final db = await AppDatabase.instance.database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = await db.rawUpdate(
+      'UPDATE media_history SET audio_id = ?, audio_lang = ?, audio_title = ?, updated_at = ? WHERE cache_key = ?',
+      [id, language, title, now, cacheKey],
+    );
+    if (updated == 0) {
+      await db.insert(
+        'media_history',
+        {
+          'cache_key': cacheKey,
+          'audio_id': id,
+          'audio_lang': language,
+          'audio_title': title,
+          'updated_at': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     }
   }
 
@@ -102,39 +163,62 @@ class MediaHistoryService {
     String? language,
     String? title,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('sub_id_$cacheKey', id);
-    if (language != null) {
-      await prefs.setString('sub_lang_$cacheKey', language);
-    } else {
-      await prefs.remove('sub_lang_$cacheKey');
-    }
-    if (title != null) {
-      await prefs.setString('sub_title_$cacheKey', title);
-    } else {
-      await prefs.remove('sub_title_$cacheKey');
+    final db = await AppDatabase.instance.database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = await db.rawUpdate(
+      'UPDATE media_history SET sub_id = ?, sub_lang = ?, sub_title = ?, updated_at = ? WHERE cache_key = ?',
+      [id, language, title, now, cacheKey],
+    );
+    if (updated == 0) {
+      await db.insert(
+        'media_history',
+        {
+          'cache_key': cacheKey,
+          'sub_id': id,
+          'sub_lang': language,
+          'sub_title': title,
+          'updated_at': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     }
   }
 
   Future<SavedTrackSelection?> getAudioTrack(String cacheKey) async {
-    final prefs = await SharedPreferences.getInstance();
-    final id = prefs.getString('audio_id_$cacheKey');
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'media_history',
+      columns: ['audio_id', 'audio_lang', 'audio_title'],
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final id = rows.first['audio_id'] as String?;
     if (id == null || id.isEmpty) return null;
     return SavedTrackSelection(
       id: id,
-      language: prefs.getString('audio_lang_$cacheKey'),
-      title: prefs.getString('audio_title_$cacheKey'),
+      language: rows.first['audio_lang'] as String?,
+      title: rows.first['audio_title'] as String?,
     );
   }
 
   Future<SavedTrackSelection?> getSubtitleTrack(String cacheKey) async {
-    final prefs = await SharedPreferences.getInstance();
-    final id = prefs.getString('sub_id_$cacheKey');
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'media_history',
+      columns: ['sub_id', 'sub_lang', 'sub_title'],
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final id = rows.first['sub_id'] as String?;
     if (id == null || id.isEmpty) return null;
     return SavedTrackSelection(
       id: id,
-      language: prefs.getString('sub_lang_$cacheKey'),
-      title: prefs.getString('sub_title_$cacheKey'),
+      language: rows.first['sub_lang'] as String?,
+      title: rows.first['sub_title'] as String?,
     );
   }
 }

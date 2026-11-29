@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/app_database.dart';
 
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';

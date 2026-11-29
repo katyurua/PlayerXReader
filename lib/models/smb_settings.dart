@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/app_database.dart';
 
 class SmbSettings {
   static const _prefsKey = 'smb_settings_v1';

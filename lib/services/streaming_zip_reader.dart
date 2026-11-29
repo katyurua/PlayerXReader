@@ -173,33 +173,49 @@ class StreamingZipReader {
     } catch (_) {}
   }
 
+  static Future<void> preloadNonComicFlags(List<BrowserItem> items) async {
+    final comics = items.where((e) => e.isComic).toList();
+    if (comics.isEmpty) return;
+    try {
+      final metaMap = await AppDatabase.instance.getArchiveMetaBatch(
+        comics.map((e) => e.cacheKey).toList(),
+      );
+      for (final item in comics) {
+        final meta = metaMap[item.cacheKey];
+        if (meta == null) continue;
+        final itemModMs = item.modified?.millisecondsSinceEpoch ?? -1;
+        final matches = meta.sourceModifiedMs <= 0 ||
+            itemModMs <= 0 ||
+            meta.sourceModifiedMs == itemModMs;
+        if (!meta.isComic && matches) {
+          knownNonComicKeys.add(item.cacheKey);
+        } else if (meta.isComic && matches) {
+          knownNonComicKeys.remove(item.cacheKey);
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> _loadOrReadCentralDirectory() async {
     final dir = await _cacheDir();
     final srcModMs = await _getSourceModifiedMs();
-    final metaFile = File(p.join(dir.path, '${_safeArchiveId}_meta.json'));
     final cdFile = File(p.join(dir.path, '${_safeArchiveId}_cd.json'));
 
     bool cacheValid = false;
-    bool cachedIsComic = true;
     try {
-      if (await metaFile.exists()) {
-        final meta = jsonDecode(await metaFile.readAsString()) as Map<String, dynamic>;
-        final cachedAtMs = (meta['cachedAtMs'] as num?)?.toInt() ?? 0;
-        final cachedSrcModMs = (meta['sourceModifiedMs'] as num?)?.toInt() ?? -1;
-        cachedIsComic = meta['isComic'] as bool? ?? true;
-        if (srcModMs > 0 &&
-            srcModMs <= cachedAtMs &&
-            srcModMs == cachedSrcModMs) {
-          if (!cachedIsComic) {
-            // Known non-comic ZIP and unmodified: skip immediately with zero network I/O.
-            isValidComic = false;
-            knownNonComicKeys.add(item.cacheKey);
-            entries = [];
-            return;
-          }
-          if (await cdFile.exists()) {
-            cacheValid = true;
-          }
+      final meta = await AppDatabase.instance.getArchiveMeta(item.cacheKey);
+      if (meta != null &&
+          srcModMs > 0 &&
+          srcModMs <= meta.cachedAtMs &&
+          srcModMs == meta.sourceModifiedMs) {
+        if (!meta.isComic) {
+          isValidComic = false;
+          knownNonComicKeys.add(item.cacheKey);
+          entries = [];
+          return;
+        }
+        if (await cdFile.exists()) {
+          cacheValid = true;
         }
       }
     } catch (_) {}
@@ -222,19 +238,20 @@ class StreamingZipReader {
 
     try {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (isValidComic && entries.isNotEmpty) {
+      final validComic = isValidComic && entries.isNotEmpty;
+      if (validComic) {
         await cdFile.writeAsString(
           jsonEncode(entries.map((e) => e.toJson()).toList()),
           flush: false,
         );
       }
-      await metaFile.writeAsString(
-        jsonEncode({
-          'sourceModifiedMs': srcModMs,
-          'cachedAtMs': nowMs,
-          'isComic': isValidComic && entries.isNotEmpty,
-        }),
-        flush: false,
+      await AppDatabase.instance.upsertArchiveMeta(
+        ArchiveMetaRecord(
+          cacheKey: item.cacheKey,
+          isComic: validComic,
+          sourceModifiedMs: srcModMs,
+          cachedAtMs: nowMs,
+        ),
       );
     } catch (_) {}
   }

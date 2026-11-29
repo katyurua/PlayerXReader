@@ -123,6 +123,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         );
       }
       _sortItems(loaded);
+      await StreamingZipReader.preloadNonComicFlags(loaded);
       if (isRefresh) {
         await ThumbnailService.instance.clearBrokenForItems(loaded);
       }

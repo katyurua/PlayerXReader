@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/app_database.dart';
 
 class BrowserSettings {
   static const _prefsKey = 'browser_settings_v1';

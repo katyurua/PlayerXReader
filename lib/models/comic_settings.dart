@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/app_database.dart';
 
 enum ComicScaleAlgorithm {
   lanczos('Lanczos', FilterQuality.high),

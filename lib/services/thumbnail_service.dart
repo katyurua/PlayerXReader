@@ -202,7 +202,7 @@ class ThumbnailService {
       if (bytes != null && bytes.length > 500) {
         _failedKeys.remove(key);
         _putMemory(key, bytes);
-        unawaited(_writeToDisk(key, bytes, overwrite: task.forceAtMs != null));
+        unawaited(_writeToDisk(key, bytes));
         AppLogger.instance.log(
           'THUMB',
           '漫画封面成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${sw.elapsedMilliseconds}ms)',
@@ -306,7 +306,7 @@ class ThumbnailService {
       if (bytes != null && bytes.length > 500) {
         _failedKeys.remove(key);
         _putMemory(key, bytes);
-        unawaited(_writeToDisk(key, bytes));
+        unawaited(_writeToDisk(key, bytes, overwrite: task.forceAtMs != null));
         AppLogger.instance.log(
           'THUMB',
           'FFmpeg${task.isFallback ? "(Fallback)" : ""} 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${task.stopwatch.elapsedMilliseconds}ms)',

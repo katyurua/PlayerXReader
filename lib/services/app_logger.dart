@@ -2,7 +2,7 @@ import 'dart:collection';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'app_database.dart';
 
 class AppLogger {
   AppLogger._();

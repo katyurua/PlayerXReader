@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/app_database.dart';
 import '../models/browser_item.dart';
 import '../models/comic_settings.dart';
 import '../services/streaming_zip_reader.dart';
