@@ -48,6 +48,7 @@ class StreamingZipReader {
   RandomAccessFile? _raf;
   List<ZipImageEntry> entries = [];
   bool isValidComic = true;
+  static final Set<String> knownNonComicKeys = {};
 
   final _memCache = LinkedHashMap<int, Uint8List>();
   final _inFlight = <int, Future<Uint8List?>>{};
@@ -172,6 +173,7 @@ class StreamingZipReader {
           if (!cachedIsComic) {
             // Known non-comic ZIP and unmodified: skip immediately with zero network I/O.
             isValidComic = false;
+            knownNonComicKeys.add(item.cacheKey);
             entries = [];
             return;
           }
@@ -297,6 +299,7 @@ class StreamingZipReader {
           nonImageCount++;
           if (nonImageCount >= 2) {
             isValidComic = false;
+            knownNonComicKeys.add(item.cacheKey);
             entries = [];
             return;
           }
@@ -307,6 +310,7 @@ class StreamingZipReader {
 
     if (parsed.isEmpty) {
       isValidComic = false;
+      knownNonComicKeys.add(item.cacheKey);
       entries = [];
       return;
     }

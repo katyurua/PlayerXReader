@@ -10,6 +10,7 @@ import '../services/app_logger.dart';
 import 'package:flutter/services.dart';
 import '../services/app_logger.dart';
 import '../services/streaming_zip_reader.dart';
+import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import 'comic_reader_screen.dart';
 import 'player_screen.dart';
@@ -491,11 +492,17 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
             if (data != null) {
               return Image.memory(data, fit: widget.imageFit);
             }
+            final isNonComicZip = widget.item.isComic &&
+                (StreamingZipReader.knownNonComicKeys
+                        .contains(widget.item.cacheKey) ||
+                    widget.item.extension == '.zip');
             return Center(
               child: Icon(
-                widget.item.isComic
-                    ? Icons.menu_book_rounded
-                    : Icons.movie_outlined,
+                isNonComicZip
+                    ? Icons.folder_zip_rounded
+                    : widget.item.isComic
+                        ? Icons.menu_book_rounded
+                        : Icons.movie_outlined,
                 color: Colors.white54,
                 size: 28,
               ),
