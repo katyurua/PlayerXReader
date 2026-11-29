@@ -470,10 +470,16 @@ class SmbStreamProxy {
         return;
       }
 
+      bool clientClosed = false;
+      req.response.done.then(
+        (_) => clientClosed = true,
+        onError: (_) => clientClosed = true,
+      );
+
       int offset = start;
       if (isThumb) {
-        // nPlayer-style exact-range read for thumbnails: zero read-ahead waste.
-        while (offset <= end) {
+        // Exact-range read with strict backpressure & instant abort on close.
+        while (offset <= end && !clientClosed) {
           if (ThumbnailService.instance.isPausedForPlayback) break;
           final toRead = min(32 * 1024, end - offset + 1);
           final chunk = await _readSlice(
@@ -484,12 +490,13 @@ class SmbStreamProxy {
             toRead,
             totalSize,
           );
-          if (chunk.isEmpty) break;
+          if (chunk.isEmpty || clientClosed) break;
           req.response.add(chunk);
+          await req.response.flush();
           offset += chunk.length;
         }
       } else {
-        while (offset <= end) {
+        while (offset <= end && !clientClosed) {
           final bIdx = offset ~/ _blockSize;
           final bOff = offset % _blockSize;
           final block = await _readBlock(
@@ -500,14 +507,16 @@ class SmbStreamProxy {
             totalSize,
             readAhead: true,
           );
-          if (block.isEmpty || bOff >= block.length) break;
+          if (block.isEmpty || bOff >= block.length || clientClosed) break;
           final take = min(end - offset + 1, block.length - bOff);
           req.response.add(Uint8List.sublistView(block, bOff, bOff + take));
+          await req.response.flush();
           offset += take;
         }
       }
-      await req.response.flush();
-      await req.response.close();
+      if (!clientClosed) {
+        await req.response.close();
+      }
     } on Smb2Exception {
       try {
         req.response.statusCode = HttpStatus.badGateway;

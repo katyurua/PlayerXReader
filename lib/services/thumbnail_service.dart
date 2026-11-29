@@ -344,10 +344,9 @@ class ThumbnailService {
         }
       }
 
-      // Wait for first decoded video frame dimensions instead of UI Texture callback
-      // (avoids hanging when no Video widget is mounted off-screen).
-      final decodedFuture = worker.player.stream.width
-          .firstWhere((w) => w != null && w > 0)
+      // Wait for position > 0 (guaranteed per-open event, unlike width which may not re-emit).
+      final decodedFuture = worker.player.stream.position
+          .firstWhere((pos) => pos > Duration.zero)
           .timeout(const Duration(seconds: 5));
 
       await worker.player.open(Media(src), play: true);

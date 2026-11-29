@@ -292,6 +292,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       return RefreshIndicator(
         onRefresh: () => _loadDirectory(isRefresh: true),
         child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           children: const [
             SizedBox(height: 160),
             Center(child: Text('当前目录没有支持的媒体或漫画文件')),
@@ -305,6 +306,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       child: _isGrid
           ? GridView.builder(
               controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(12),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
@@ -322,6 +324,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             )
           : ListView.separated(
               controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
               itemCount: _items.length,
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (_, i) => _ListItemTile(

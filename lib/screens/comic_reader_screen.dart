@@ -691,10 +691,13 @@ class _StreamingComicPage extends StatefulWidget {
 
 class _StreamingComicPageState extends State<_StreamingComicPage> {
   static final Map<String, double> _aspectRatios = {};
+  static final Map<String, Uint8List> _sharpenCache = {};
   Uint8List? _syncBytes;
   Future<Uint8List?>? _future;
 
   String get _ratioKey => '${widget.reader.item.cacheKey}:${widget.pageIndex}';
+  String get _sharpenKey =>
+      '$_ratioKey:${widget.settings.sharpenFilter.name}:${widget.settings.sharpenStrength.toStringAsFixed(1)}';
 
   @override
   void initState() {
@@ -703,15 +706,24 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
   }
 
   void _initData() {
-    final cached = widget.reader.getCachedPageSync(widget.pageIndex);
-    if (cached != null && !widget.settings.sharpenEnabled) {
-      _syncBytes = cached;
-      _future = null;
-      _recordRatio(cached);
+    if (widget.settings.sharpenEnabled) {
+      final sharp = _sharpenCache[_sharpenKey];
+      if (sharp != null) {
+        _syncBytes = sharp;
+        _future = null;
+        return;
+      }
     } else {
-      _syncBytes = null;
-      _future = _loadProcessed();
+      final cached = widget.reader.getCachedPageSync(widget.pageIndex);
+      if (cached != null) {
+        _syncBytes = cached;
+        _future = null;
+        _recordRatio(cached);
+        return;
+      }
     }
+    _syncBytes = null;
+    _future = _loadProcessed();
   }
 
   @override
@@ -743,12 +755,17 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
     if (!widget.settings.sharpenEnabled) return raw;
     final kernel = widget.settings.sharpenFilter.kernel;
     final amount = widget.settings.sharpenStrength;
-    return await Isolate.run(() {
+    final result = await Isolate.run(() {
       final decoded = img.decodeImage(raw);
       if (decoded == null) return raw;
       final out = img.convolution(decoded, filter: kernel, amount: amount);
       return Uint8List.fromList(img.encodeJpg(out, quality: 92));
     });
+    if (_sharpenCache.length > 24) {
+      _sharpenCache.remove(_sharpenCache.keys.first);
+    }
+    _sharpenCache[_sharpenKey] = result;
+    return result;
   }
 
   Widget _buildPlaceholder() {
