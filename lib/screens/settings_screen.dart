@@ -1046,6 +1046,11 @@ class LicensesScreen extends StatelessWidget {
       'BSD-3-Clause / LGPL-2.1',
     ),
     (
+      'ffmpeg_kit_flutter_new (FFmpeg)',
+      '视频单关键帧极速缩略图抽取与流探测（libavformat + libavcodec + libswscale）',
+      'LGPL-3.0 / GPL-3.0',
+    ),
+    (
       'fc_native_video_thumbnail',
       '本地视频原生缩略图快速提取',
       'BSD-3-Clause',

@@ -2,13 +2,10 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
-import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
-import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail_platform_interface.dart';
-import 'package:image/image.dart' as img;
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
@@ -17,20 +14,10 @@ import 'media_history_service.dart';
 import 'smb_stream_proxy.dart';
 import 'streaming_zip_reader.dart';
 
-class _MpvThumbWorker {
-  final int id;
-  final Player player;
-  final VideoController controller;
-  bool busy = false;
-
-  _MpvThumbWorker(this.id, this.player, this.controller);
-}
-
 class ThumbnailService {
   ThumbnailService._();
   static final ThumbnailService instance = ThumbnailService._();
 
-  final _plugin = FcNativeVideoThumbnail();
   final _memoryCache = LinkedHashMap<String, Uint8List>();
   final _inFlight = <String, Future<Uint8List?>>{};
   final _failedKeys = <String>{};
@@ -39,10 +26,9 @@ class ThumbnailService {
   int _generation = 0;
   bool _pausedForPlayback = false;
 
-  static const int _poolSize = 2;
-  int _creatingWorkers = 0;
-  final List<_MpvThumbWorker> _workers = [];
-  final Queue<Completer<_MpvThumbWorker>> _workerWaiters = Queue();
+  static const int _maxWorkers = 3;
+  int _activeWorkers = 0;
+  final Queue<Completer<void>> _waitQueue = Queue();
   final Set<String> _visibleKeys = {};
 
   int get currentGeneration => _generation;
@@ -59,7 +45,7 @@ class ThumbnailService {
   void setPlaybackPaused(bool paused) {
     _pausedForPlayback = paused;
     AppLogger.instance.log(
-        'THUMB', paused ? '播放开始，完全停止后台缩略图任务' : '播放结束，恢复缩略图许可');
+        'THUMB', paused ? '播放开始，完全停止后台 FFmpeg 缩略图任务' : '播放结束，恢复缩略图许可');
     if (paused) {
       cancelPending();
     }
@@ -69,17 +55,13 @@ class ThumbnailService {
     _visibleKeys.clear();
     _generation++;
     _inFlight.clear();
-    while (_workerWaiters.isNotEmpty) {
-      final waiter = _workerWaiters.removeFirst();
-      if (!waiter.isCompleted) {
-        waiter.completeError(StateError('Thumbnail generation cancelled'));
+    while (_waitQueue.isNotEmpty) {
+      final w = _waitQueue.removeFirst();
+      if (!w.isCompleted) {
+        w.completeError(StateError('Thumbnail generation cancelled'));
       }
     }
-    for (final w in _workers) {
-      if (w.busy) {
-        unawaited(w.player.stop().catchError((_) {}));
-      }
-    }
+    unawaited(FFmpegKit.cancel().catchError((_) {}));
     AppLogger.instance.log('THUMB', '已取消当前目录未完成的缩略图任务 (gen=$_generation)');
   }
 
@@ -177,70 +159,27 @@ class ThumbnailService {
         } else {
           final progress = await MediaHistoryService.instance.getProgress(key);
           final posMs = forceAtMs ?? progress.positionMs;
-
-          if (item.sourceType == MediaSourceType.local) {
-            try {
-              bytes = await _plugin.saveThumbnailToBytes(
-                srcFile: item.path,
-                width: 320,
-                height: 180,
-                srcFileUri: false,
-                format: 'jpeg',
-                quality: 75,
-                at: posMs > 3000
-                    ? FcVideoThumbnailTime(
-                        posMs * 1000,
-                        FcVideoThumbnailTimeUnit.microseconds,
-                      )
-                    : null,
-              );
-            } catch (e) {
-              AppLogger.instance.log('THUMB', '本地原生提取失败(${item.name}): $e，回退 mpv');
-            }
-            if ((bytes == null || bytes.isEmpty) &&
-                targetGen == _generation &&
-                !_pausedForPlayback) {
-              bytes = await _extractWithPool(
-                item,
-                item.path,
-                targetGen,
-                atMs: posMs,
-              );
-            }
-          } else {
-            final url = SmbStreamProxy.instance.buildUrl(
-              serverId: item.smbServerId!,
-              smbPath: item.path,
-              size: item.size,
-              isThumbnail: true,
-            );
-            bytes = await _extractWithPool(
-              item,
-              url,
-              targetGen,
-              atMs: posMs,
-            );
-          }
+          bytes = await _extractWithFfmpeg(
+            item,
+            targetGen,
+            atMs: posMs,
+            knownDurationMs: progress.durationMs,
+          );
         }
 
         if (bytes != null && bytes.length > 500) {
-          // Resize large screenshots down to 320px width for fast memory & disk caching.
-          final origLen = bytes.length;
-          if (bytes.length > 45000) {
-            bytes = await _resizeJpeg(bytes);
-          }
           _failedKeys.remove(key);
           _putMemory(key, bytes);
           unawaited(_writeToDisk(key, bytes));
           AppLogger.instance.log(
             'THUMB',
-            '生成成功: ${item.name} (原${origLen ~/ 1024}KB -> ${bytes.length ~/ 1024}KB, 耗时 ${sw.elapsedMilliseconds}ms)',
+            'FFmpeg 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${sw.elapsedMilliseconds}ms)',
           );
           return bytes;
         } else {
           AppLogger.instance.log(
             'THUMB',
-            '生成失败(空数据): ${item.name} (耗时 ${sw.elapsedMilliseconds}ms)',
+            'FFmpeg 生成失败(空数据): ${item.name} (耗时 ${sw.elapsedMilliseconds}ms)',
           );
           _failedKeys.add(key);
           return null;
@@ -248,7 +187,7 @@ class ThumbnailService {
       } catch (e) {
         AppLogger.instance.log(
           'THUMB',
-          '生成异常: ${item.name} -> $e (耗时 ${sw.elapsedMilliseconds}ms)',
+          'FFmpeg 生成异常: ${item.name} -> $e (耗时 ${sw.elapsedMilliseconds}ms)',
         );
         _failedKeys.add(key);
         return null;
@@ -256,19 +195,6 @@ class ThumbnailService {
         _inFlight.remove(key);
       }
     });
-  }
-
-  Future<Uint8List> _resizeJpeg(Uint8List raw) async {
-    try {
-      return await Isolate.run(() {
-        final decoded = img.decodeImage(raw);
-        if (decoded == null || decoded.width <= 360) return raw;
-        final resized = img.copyResize(decoded, width: 320);
-        return Uint8List.fromList(img.encodeJpg(resized, quality: 78));
-      });
-    } catch (_) {
-      return raw;
-    }
   }
 
   Future<Uint8List?> _extractComicCover(BrowserItem item, int targetGen) async {
@@ -285,66 +211,30 @@ class ThumbnailService {
     }
   }
 
-  Future<_MpvThumbWorker> _acquireWorker() async {
-    for (final w in _workers) {
-      if (!w.busy) {
-        w.busy = true;
-        return w;
-      }
+  Future<void> _acquireSlot() async {
+    if (_activeWorkers < _maxWorkers) {
+      _activeWorkers++;
+      return;
     }
-    if (_workers.length + _creatingWorkers < _poolSize) {
-      _creatingWorkers++;
-      final id = _workers.length + _creatingWorkers;
-      try {
-      final player = Player(
-        configuration: const PlayerConfiguration(
-          bufferSize: 4 * 1024 * 1024,
-        ),
-      );
-      if (player.platform is NativePlayer) {
-        final native = player.platform as NativePlayer;
-        await native.setProperty('cache', 'no');
-        await native.setProperty('demuxer-max-bytes', '4194304');
-        await native.setProperty('demuxer-max-back-bytes', '0');
-        await native.setProperty('demuxer-lavf-probesize', '131072');
-        await native.setProperty('aid', 'no');
-        await native.setProperty('sid', 'no');
-        await native.setProperty('hwdec', 'no');
-        await native.setProperty('vd-lavc-fast', 'yes');
-        await native.setProperty('vd-lavc-skiploopfilter', 'all');
-        await native.setProperty('vd-lavc-threads', '2');
-        await native.setProperty('hr-seek', 'no');
-      }
-      final controller = VideoController(player);
-      await player.setVolume(0);
-      final worker = _MpvThumbWorker(id, player, controller);
-      worker.busy = true;
-      _workers.add(worker);
-      AppLogger.instance.log('THUMB', '创建缩略图 Worker #$id');
-      return worker;
-      } finally {
-        _creatingWorkers--;
-      }
-    }
-    final c = Completer<_MpvThumbWorker>();
-    _workerWaiters.add(c);
-    return c.future;
+    final c = Completer<void>();
+    _waitQueue.add(c);
+    await c.future;
   }
 
-  void _releaseWorker(_MpvThumbWorker worker) {
-    if (_workerWaiters.isNotEmpty) {
-      final waiter = _workerWaiters.removeFirst();
-      waiter.complete(worker);
+  void _releaseSlot() {
+    if (_waitQueue.isNotEmpty) {
+      final next = _waitQueue.removeFirst();
+      if (!next.isCompleted) next.complete();
     } else {
-      worker.busy = false;
+      _activeWorkers = (_activeWorkers - 1).clamp(0, _maxWorkers);
     }
   }
 
-  Future<Uint8List?> _extractWithPool(
+  Future<Uint8List?> _extractWithFfmpeg(
     BrowserItem item,
-    String src,
     int targetGen, {
     int atMs = 0,
+    int knownDurationMs = 0,
   }) async {
     final cacheKey = item.cacheKey;
     if (targetGen != _generation ||
@@ -353,17 +243,18 @@ class ThumbnailService {
       return null;
     }
 
-    final worker = await _acquireWorker();
-    final stepSw = Stopwatch()..start();
+    await _acquireSlot();
     try {
       if (targetGen != _generation ||
           _pausedForPlayback ||
           !_visibleKeys.contains(cacheKey)) {
-        AppLogger.instance.log('THUMB', 'Worker#${worker.id} 跳过已取消/滑出项: ${item.name}');
         return null;
       }
 
-      if (item.sourceType == MediaSourceType.smb) {
+      final String src;
+      if (item.sourceType == MediaSourceType.local) {
+        src = item.path;
+      } else {
         final preSw = Stopwatch()..start();
         await SmbStreamProxy.instance.prewarmContainerIndex(
           serverId: item.smbServerId!,
@@ -372,67 +263,82 @@ class ThumbnailService {
         );
         AppLogger.instance.log(
           'THUMB',
-          'Worker#${worker.id} 容器索引预热完成: ${item.name} (${preSw.elapsedMilliseconds}ms)',
+          '容器索引预热完成: ${item.name} (${preSw.elapsedMilliseconds}ms)',
+        );
+        src = SmbStreamProxy.instance.buildUrl(
+          serverId: item.smbServerId!,
+          smbPath: item.path,
+          size: item.size,
+          isThumbnail: true,
         );
       }
 
       if (targetGen != _generation || _pausedForPlayback) return null;
 
-      if (worker.player.platform is NativePlayer) {
-        final native = worker.player.platform as NativePlayer;
-        if (atMs > 3000) {
-          await native.setProperty('start', '${atMs ~/ 1000}');
-        } else {
-          await native.setProperty('start', '50%');
-        }
+      int durMs = knownDurationMs;
+      if (durMs <= 0) {
+        try {
+          final infoSession = await FFprobeKit.getMediaInformationFromCommandArguments([
+            '-v', 'quiet',
+            '-probesize', '65536',
+            '-analyzeduration', '0',
+            '-print_format', 'json',
+            '-show_format',
+            src,
+          ]);
+          final info = infoSession.getMediaInformation();
+          final durStr = info?.getDuration();
+          final durSec = double.tryParse(durStr ?? '');
+          if (durSec != null && durSec > 0) {
+            durMs = (durSec * 1000).round();
+            unawaited(MediaHistoryService.instance.saveDuration(cacheKey, durMs));
+          }
+        } catch (_) {}
       }
 
-      // Listen for both position > 0 and errors so failures surface immediately in logs.
-      final decodedFuture = worker.player.stream.position
-          .firstWhere((pos) => pos > Duration.zero)
-          .timeout(const Duration(seconds: 7));
+      if (targetGen != _generation || _pausedForPlayback) return null;
 
-      await worker.player.open(Media(src), play: true);
-      await decodedFuture;
+      double seekSec = 0;
+      if (atMs > 3000) {
+        seekSec = atMs / 1000.0;
+      } else if (durMs > 6000) {
+        seekSec = (durMs * 0.5) / 1000.0;
+      }
 
-      if (targetGen != _generation || _pausedForPlayback) {
-        await worker.player.stop();
+      final outFile = await _cacheFile(cacheKey);
+      if (await outFile.exists()) await outFile.delete();
+
+      final args = <String>[
+        '-hide_banner',
+        '-loglevel', 'error',
+        '-probesize', '65536',
+        '-analyzeduration', '0',
+        '-skip_frame', 'nokey',
+        if (seekSec > 0) ...['-ss', seekSec.toStringAsFixed(2)],
+        '-i', src,
+        '-an', '-sn', '-dn',
+        '-frames:v', '1',
+        '-vf', 'scale=320:-2',
+        '-q:v', '4',
+        '-y',
+        outFile.path,
+      ];
+
+      final session = await FFmpegKit.executeWithArguments(args);
+      final rc = await session.getReturnCode();
+      if (!ReturnCode.isSuccess(rc)) {
+        final logs = await session.getAllLogsAsString();
+        AppLogger.instance.log('THUMB', 'FFmpeg 返回失败(${item.name}) rc=${rc?.getValue()}: ${logs ?? ""}');
         return null;
       }
 
-      // Give libmpv VO a moment to commit the decoded frame before screenshot, retrying if null.
-      Uint8List? shot;
-      for (int attempt = 0; attempt < 4; attempt++) {
-        await Future.delayed(Duration(milliseconds: attempt == 0 ? 120 : 100));
-        if (targetGen != _generation || _pausedForPlayback) break;
-        shot = await worker.player.screenshot(format: 'image/jpeg');
-        if (shot != null && shot.isNotEmpty) break;
+      if (await outFile.exists()) {
+        final bytes = await outFile.readAsBytes();
+        if (bytes.length > 500) return bytes;
       }
-
-      await worker.player.pause();
-      final dur = worker.player.state.duration;
-      if (dur.inMilliseconds > 0) {
-        unawaited(MediaHistoryService.instance
-            .saveDuration(cacheKey, dur.inMilliseconds));
-      }
-
-      AppLogger.instance.log(
-        'THUMB',
-        'Worker#${worker.id} 截图结果: ${item.name} size=${shot?.length ?? 0}B dur=${dur.inSeconds}s (${stepSw.elapsedMilliseconds}ms)',
-      );
-      await worker.player.stop();
-      return shot;
-    } catch (e) {
-      AppLogger.instance.log(
-        'THUMB',
-        'Worker#${worker.id} 异常(${item.name}): $e (${stepSw.elapsedMilliseconds}ms)',
-      );
-      try {
-        await worker.player.stop();
-      } catch (_) {}
       return null;
     } finally {
-      _releaseWorker(worker);
+      _releaseSlot();
     }
   }
 
@@ -470,7 +376,9 @@ class ThumbnailService {
   Future<void> _writeToDisk(String key, Uint8List bytes) async {
     try {
       final f = await _cacheFile(key);
-      await f.writeAsBytes(bytes, flush: false);
+      if (!await f.exists()) {
+        await f.writeAsBytes(bytes, flush: false);
+      }
     } catch (_) {}
   }
 }
