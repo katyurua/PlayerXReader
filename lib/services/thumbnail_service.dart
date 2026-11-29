@@ -57,7 +57,13 @@ class ThumbnailService {
             bytes = await _extractWithMpvSerialized(item.path);
           }
         } else {
-          // SMB files: go straight to reused 1MB-capped libmpv (reads header + first keyframe only).
+          // SMB files: directed container prewarm (MP4 moov / MKV SeekHead->Cues)
+          // then reused 1MB-capped libmpv jumping straight to 50% keyframe.
+          await SmbStreamProxy.instance.prewarmContainerIndex(
+            serverId: item.smbServerId!,
+            smbPath: item.path,
+            totalSize: item.size,
+          );
           final url = SmbStreamProxy.instance.buildUrl(
             serverId: item.smbServerId!,
             smbPath: item.path,
@@ -103,6 +109,8 @@ class ThumbnailService {
       await native.setProperty('aid', 'no');
       await native.setProperty('sid', 'no');
       await native.setProperty('hwdec', 'mediacodec');
+      await native.setProperty('start', '50%');
+      await native.setProperty('hr-seek', 'no');
     }
     final controller = VideoController(player);
     await player.setVolume(0);

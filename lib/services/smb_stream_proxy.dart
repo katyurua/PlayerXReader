@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:dart_smb2/dart_smb2.dart';
 import 'smb_service.dart';
 
-/// Local loopback HTTP server supporting Range requests so mpv (media_kit) and
-/// native Android MediaMetadataRetriever (fc_native_video_thumbnail) can stream
-/// and seek SMB2/SMB3 files without downloading the full video first.
+/// Local loopback HTTP server with:
+/// 1. 256 KB aligned block LRU cache + 1-block async read-ahead
+/// 2. Container-aware directed jump prewarming for MP4 (skipping mdat to moov)
+///    and MKV (reading SeekHead to jump straight to Cues).
 class SmbStreamProxy {
   SmbStreamProxy._();
   static final SmbStreamProxy instance = SmbStreamProxy._();
@@ -14,7 +17,10 @@ class SmbStreamProxy {
   HttpServer? _server;
   int get port => _server?.port ?? 0;
 
-  static const int _chunkSize = 128 * 1024; // 128 KB per SMB read for fast seek & abort
+  static const int _blockSize = 256 * 1024; // 256 KB aligned cache block
+  static const int _maxCachedBlocks = 48; // 12 MB total LRU cache
+  final _blockCache = LinkedHashMap<String, Uint8List>();
+  final _inFlightBlocks = <String, Future<Uint8List>>{};
 
   Future<void> start() async {
     if (_server != null) return;
@@ -30,6 +36,338 @@ class SmbStreamProxy {
     final encodedPath = Uri.encodeComponent(smbPath);
     final encodedId = Uri.encodeComponent(serverId);
     return 'http://127.0.0.1:$port/stream?serverId=$encodedId&path=$encodedPath&size=$size';
+  }
+
+  Future<Uint8List> _readBlock(
+    Smb2Pool pool,
+    String serverId,
+    String smbPath,
+    int blockIndex,
+    int totalSize, {
+    bool readAhead = true,
+  }) async {
+    final key = '$serverId|$smbPath|$blockIndex';
+    final cached = _blockCache.remove(key);
+    if (cached != null) {
+      _blockCache[key] = cached; // refresh LRU
+      if (readAhead) {
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex + 1, totalSize);
+      }
+      return cached;
+    }
+
+    final existing = _inFlightBlocks[key];
+    if (existing != null) return existing;
+
+    final future = () async {
+      final offset = blockIndex * _blockSize;
+      if (offset >= totalSize) return Uint8List(0);
+      final toRead = min(_blockSize, totalSize - offset);
+      final bytes = await pool.readFileRange(
+        smbPath,
+        offset: offset,
+        length: toRead,
+      );
+      if (_blockCache.length >= _maxCachedBlocks) {
+        _blockCache.remove(_blockCache.keys.first);
+      }
+      _blockCache[key] = bytes;
+      return bytes;
+    }();
+
+    _inFlightBlocks[key] = future;
+    try {
+      final data = await future;
+      if (readAhead && data.isNotEmpty) {
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex + 1, totalSize);
+      }
+      return data;
+    } finally {
+      _inFlightBlocks.remove(key);
+    }
+  }
+
+  void _triggerReadAhead(
+    Smb2Pool pool,
+    String serverId,
+    String smbPath,
+    int nextBlock,
+    int totalSize,
+  ) {
+    if (nextBlock * _blockSize >= totalSize) return;
+    final key = '$serverId|$smbPath|$nextBlock';
+    if (_blockCache.containsKey(key) || _inFlightBlocks.containsKey(key)) return;
+    unawaited(
+      _readBlock(
+        pool,
+        serverId,
+        smbPath,
+        nextBlock,
+        totalSize,
+        readAhead: false,
+      ).catchError((_) => Uint8List(0)),
+    );
+  }
+
+  /// Reads an arbitrary byte slice through the block cache.
+  Future<Uint8List> _readSlice(
+    Smb2Pool pool,
+    String serverId,
+    String smbPath,
+    int offset,
+    int length,
+    int totalSize,
+  ) async {
+    if (offset >= totalSize || length <= 0) return Uint8List(0);
+    final end = min(totalSize, offset + length);
+    final out = BytesBuilder(copy: false);
+    int cur = offset;
+    while (cur < end) {
+      final bIdx = cur ~/ _blockSize;
+      final bOff = cur % _blockSize;
+      final block = await _readBlock(
+        pool,
+        serverId,
+        smbPath,
+        bIdx,
+        totalSize,
+        readAhead: false,
+      );
+      if (block.isEmpty || bOff >= block.length) break;
+      final take = min(end - cur, block.length - bOff);
+      out.add(Uint8List.sublistView(block, bOff, bOff + take));
+      cur += take;
+    }
+    return out.takeBytes();
+  }
+
+  /// Directed container-aware prewarming so mpv can jump straight to a
+  /// middle keyframe (40%-60%) without scanning mdat or earlier MKV clusters.
+  Future<void> prewarmContainerIndex({
+    required String serverId,
+    required String smbPath,
+    required int totalSize,
+  }) async {
+    if (totalSize <= 0) return;
+    final pool = SmbService.instance.getCachedPool(serverId);
+    if (pool == null) return;
+
+    try {
+      final lower = smbPath.toLowerCase();
+      // Warm block 0 first (256 KB).
+      final head = await _readBlock(
+        pool,
+        serverId,
+        smbPath,
+        0,
+        totalSize,
+        readAhead: false,
+      );
+      if (head.length < 16) return;
+
+      if (lower.endsWith('.mp4') ||
+          lower.endsWith('.m4v') ||
+          lower.endsWith('.mov')) {
+        await _prewarmMp4(pool, serverId, smbPath, head, totalSize);
+      } else if (lower.endsWith('.mkv') || lower.endsWith('.webm')) {
+        await _prewarmMkv(pool, serverId, smbPath, head, totalSize);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _prewarmMp4(
+    Smb2Pool pool,
+    String serverId,
+    String smbPath,
+    Uint8List head,
+    int totalSize,
+  ) async {
+    int offset = 0;
+    int steps = 0;
+    while (offset + 8 <= totalSize && steps < 12) {
+      steps++;
+      final header = offset + 16 <= head.length
+          ? Uint8List.sublistView(head, offset, offset + 16)
+          : await _readSlice(pool, serverId, smbPath, offset, 16, totalSize);
+      if (header.length < 8) break;
+
+      final bd = ByteData.sublistView(header);
+      int boxSize = bd.getUint32(0);
+      final type = String.fromCharCodes(header.sublist(4, 8));
+      if (boxSize == 1) {
+        if (header.length < 16) break;
+        boxSize = bd.getUint64(8);
+      } else if (boxSize == 0) {
+        boxSize = totalSize - offset;
+      }
+      if (boxSize < 8) break;
+
+      if (type == 'moov') {
+        // Pre-cache up to 512 KB of moov index so mpv finds middle keyframe instantly.
+        final warmLen = min(boxSize, 512 * 1024);
+        await _readSlice(pool, serverId, smbPath, offset, warmLen, totalSize);
+        break;
+      }
+      // Jump straight past mdat/free/wide/ftyp without reading its payload!
+      offset += boxSize;
+    }
+  }
+
+  Future<void> _prewarmMkv(
+    Smb2Pool pool,
+    String serverId,
+    String smbPath,
+    Uint8List head,
+    int totalSize,
+  ) async {
+    // Verify EBML magic: 0x1A 0x45 0xDF 0xA3
+    if (head.length < 32 ||
+        head[0] != 0x1A ||
+        head[1] != 0x45 ||
+        head[2] != 0xDF ||
+        head[3] != 0xA3) {
+      return;
+    }
+    int pos = 4;
+    final ebmlSize = _readEbmlSize(head, pos);
+    if (ebmlSize == null) return;
+    pos = ebmlSize.$2 + ebmlSize.$1;
+    if (pos + 12 > head.length) return;
+
+    // Expect Segment ID: 0x18 0x53 0x80 0x67
+    if (head[pos] != 0x18 ||
+        head[pos + 1] != 0x53 ||
+        head[pos + 2] != 0x80 ||
+        head[pos + 3] != 0x67) {
+      return;
+    }
+    pos += 4;
+    final segSize = _readEbmlSize(head, pos);
+    if (segSize == null) return;
+    final segmentDataStart = segSize.$2;
+
+    // Scan top-level Segment children inside head for SeekHead (0x114D9B74).
+    int cur = segmentDataStart;
+    final limit = min(head.length, segmentDataStart + 65536);
+    while (cur + 6 < limit) {
+      final id = _readEbmlId(head, cur);
+      if (id == null) break;
+      final size = _readEbmlSize(head, id.$2);
+      if (size == null) break;
+      final dataStart = size.$2;
+      final dataEnd = dataStart + size.$1;
+
+      if (id.$1 == 0x114D9B74) {
+        // Parse SeekHead entries for Cues (0x1C53BB6B)
+        final cuesOffset = _parseSeekHeadForCues(
+          head,
+          dataStart,
+          min(dataEnd, head.length),
+        );
+        if (cuesOffset != null) {
+          final absCues = segmentDataStart + cuesOffset;
+          if (absCues >= 0 && absCues < totalSize) {
+            await _readSlice(
+              pool,
+              serverId,
+              smbPath,
+              absCues,
+              256 * 1024,
+              totalSize,
+            );
+          }
+        }
+        break;
+      }
+      if (id.$1 == 0x1F43B675) {
+        // Reached first Cluster, stop scanning.
+        break;
+      }
+      if (dataEnd <= cur) break;
+      cur = dataEnd;
+    }
+  }
+
+  int? _parseSeekHeadForCues(Uint8List buf, int start, int end) {
+    int cur = start;
+    while (cur + 4 < end) {
+      final id = _readEbmlId(buf, cur);
+      if (id == null) break;
+      final sz = _readEbmlSize(buf, id.$2);
+      if (sz == null) break;
+      final childStart = sz.$2;
+      final childEnd = min(end, childStart + sz.$1);
+      if (id.$1 == 0x4DBB) {
+        int? seekId;
+        int? seekPos;
+        int p = childStart;
+        while (p + 3 < childEnd) {
+          final cid = _readEbmlId(buf, p);
+          if (cid == null) break;
+          final csz = _readEbmlSize(buf, cid.$2);
+          if (csz == null) break;
+          final valStart = csz.$2;
+          final valEnd = min(childEnd, valStart + csz.$1);
+          if (cid.$1 == 0x53AB) {
+            seekId = _readUint(buf, valStart, valEnd - valStart);
+          } else if (cid.$1 == 0x53AC) {
+            seekPos = _readUint(buf, valStart, valEnd - valStart);
+          }
+          if (valEnd <= p) break;
+          p = valEnd;
+        }
+        if (seekId == 0x1C53BB6B && seekPos != null) {
+          return seekPos;
+        }
+      }
+      if (childEnd <= cur) break;
+      cur = childEnd;
+    }
+    return null;
+  }
+
+  int _readUint(Uint8List buf, int offset, int len) {
+    int val = 0;
+    for (int i = 0; i < len; i++) {
+      val = (val << 8) | buf[offset + i];
+    }
+    return val;
+  }
+
+  (int, int)? _readEbmlId(Uint8List buf, int offset) {
+    if (offset >= buf.length) return null;
+    final first = buf[offset];
+    if (first == 0) return null;
+    int len = 1;
+    int mask = 0x80;
+    while ((first & mask) == 0 && len <= 4) {
+      mask >>= 1;
+      len++;
+    }
+    if (len > 4 || offset + len > buf.length) return null;
+    int val = 0;
+    for (int i = 0; i < len; i++) {
+      val = (val << 8) | buf[offset + i];
+    }
+    return (val, offset + len);
+  }
+
+  (int, int)? _readEbmlSize(Uint8List buf, int offset) {
+    if (offset >= buf.length) return null;
+    final first = buf[offset];
+    if (first == 0) return null;
+    int len = 1;
+    int mask = 0x80;
+    while ((first & mask) == 0 && len <= 8) {
+      mask >>= 1;
+      len++;
+    }
+    if (len > 8 || offset + len > buf.length) return null;
+    int val = first & (mask - 1);
+    for (int i = 1; i < len; i++) {
+      val = (val << 8) | buf[offset + i];
+    }
+    return (val, offset + len);
   }
 
   Future<void> _handleRequest(HttpRequest req) async {
@@ -93,7 +431,8 @@ class SmbStreamProxy {
 
       if (start > end || start >= totalSize) {
         req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
-        req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$totalSize');
+        req.response.headers
+            .set(HttpHeaders.contentRangeHeader, 'bytes */$totalSize');
         await req.response.close();
         return;
       }
@@ -118,15 +457,19 @@ class SmbStreamProxy {
 
       int offset = start;
       while (offset <= end) {
-        final toRead = min(_chunkSize, end - offset + 1);
-        final bytes = await pool.readFileRange(
+        final bIdx = offset ~/ _blockSize;
+        final bOff = offset % _blockSize;
+        final block = await _readBlock(
+          pool,
+          serverId,
           smbPath,
-          offset: offset,
-          length: toRead,
+          bIdx,
+          totalSize,
         );
-        if (bytes.isEmpty) break;
-        req.response.add(bytes);
-        offset += bytes.length;
+        if (block.isEmpty || bOff >= block.length) break;
+        final take = min(end - offset + 1, block.length - bOff);
+        req.response.add(Uint8List.sublistView(block, bOff, bOff + take));
+        offset += take;
       }
       await req.response.flush();
       await req.response.close();
