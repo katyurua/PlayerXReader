@@ -138,7 +138,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
       // Pre-warm initial page and neighbors before rendering
       if (reader.entries.isNotEmpty) {
-        await reader.getPage(savedPage);
+        final initBytes = await reader.getPage(savedPage);
+        if (initBytes != null && mounted) {
+          await precacheImage(MemoryImage(initBytes), context).catchError((_) {});
+        }
         if (savedPage > 0) await reader.getPage(savedPage - 1);
       }
 
@@ -169,12 +172,31 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     await prefs.setInt('comic_page_${_currentComic.cacheKey}', page);
   }
 
+  void _precacheNeighbors(int page) {
+    final reader = _reader;
+    if (reader == null || !mounted) return;
+    for (final idx in [page + 1, page + 2, page - 1]) {
+      if (idx < 0 || idx >= _totalPages) continue;
+      final cached = reader.getCachedPageSync(idx);
+      if (cached != null) {
+        unawaited(precacheImage(MemoryImage(cached), context).catchError((_) {}));
+      } else {
+        reader.getPage(idx, prefetchNeighbors: false).then((bytes) {
+          if (bytes != null && mounted) {
+            precacheImage(MemoryImage(bytes), context).catchError((_) {});
+          }
+        });
+      }
+    }
+  }
+
   void _jumpToPage(int page) {
     if (_totalPages == 0) return;
     final target = page.clamp(0, _totalPages - 1);
     if (target == _currentPage && _mode != ComicReadingMode.vertical) return;
     _currentPage = target;
     _pageNotifier.value = target;
+    _precacheNeighbors(target);
     if (_mode != ComicReadingMode.vertical) setState(() {});
     _savePage(target);
     if (_mode != ComicReadingMode.vertical &&
@@ -511,6 +533,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       )
                     : PageView.builder(
                         controller: _pageController,
+                        allowImplicitScrolling: true,
                         physics: _isZoomed
                             ? const NeverScrollableScrollPhysics()
                             : const PageScrollPhysics(),
@@ -520,6 +543,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                           _currentPage = i;
                           _pageNotifier.value = i;
                           _savePage(i);
+                          _precacheNeighbors(i);
                         },
                         itemBuilder: (_, i) => Center(
                           child: _StreamingComicPage(

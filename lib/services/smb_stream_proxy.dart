@@ -478,6 +478,7 @@ class SmbStreamProxy {
 
       int offset = start;
       if (isThumb) {
+        AppLogger.instance.log('PROXY', 'Thumb Range $start-$end/$totalSize (${end - start + 1} B) $smbPath');
         // Exact-range read with strict backpressure & instant abort on close.
         while (offset <= end && !clientClosed) {
           if (ThumbnailService.instance.isPausedForPlayback) break;

@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
-import 'streaming_zip_reader.dart';
 import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
 import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail_platform_interface.dart';
+import 'package:image/image.dart' as img;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
@@ -13,17 +14,16 @@ import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
 import 'app_logger.dart';
 import 'media_history_service.dart';
-import 'app_logger.dart';
-import 'smb_service.dart';
-import 'thumbnail_service.dart';
 import 'smb_stream_proxy.dart';
+import 'streaming_zip_reader.dart';
 
 class _MpvThumbWorker {
+  final int id;
   final Player player;
   final VideoController controller;
   bool busy = false;
 
-  _MpvThumbWorker(this.player, this.controller);
+  _MpvThumbWorker(this.id, this.player, this.controller);
 }
 
 class ThumbnailService {
@@ -39,22 +39,13 @@ class ThumbnailService {
   int _generation = 0;
   bool _pausedForPlayback = false;
 
-  static const int _poolSize = 3;
-  final Set<String> _visibleKeys = {};
+  static const int _poolSize = 2;
   final List<_MpvThumbWorker> _workers = [];
   final Queue<Completer<_MpvThumbWorker>> _workerWaiters = Queue();
+  final Set<String> _visibleKeys = {};
 
   int get currentGeneration => _generation;
-
   bool get isPausedForPlayback => _pausedForPlayback;
-
-  void setPlaybackPaused(bool paused) {
-    _pausedForPlayback = paused;
-    AppLogger.instance.log('THUMB', paused ? '播放开始，完全停止后台缩略图任务' : '播放结束，恢复缩略图许可');
-    if (paused) {
-      cancelPending();
-    }
-  }
 
   void markVisible(String key) {
     _visibleKeys.add(key);
@@ -62,6 +53,15 @@ class ThumbnailService {
 
   void cancelItem(String key) {
     _visibleKeys.remove(key);
+  }
+
+  void setPlaybackPaused(bool paused) {
+    _pausedForPlayback = paused;
+    AppLogger.instance.log(
+        'THUMB', paused ? '播放开始，完全停止后台缩略图任务' : '播放结束，恢复缩略图许可');
+    if (paused) {
+      cancelPending();
+    }
   }
 
   void cancelPending() {
@@ -88,9 +88,7 @@ class ThumbnailService {
       if (!await dir.exists()) return 0;
       int sum = 0;
       await for (final entity in dir.list()) {
-        if (entity is File) {
-          sum += await entity.length();
-        }
+        if (entity is File) sum += await entity.length();
       }
       return sum;
     } catch (_) {
@@ -109,7 +107,6 @@ class ThumbnailService {
     } catch (_) {}
   }
 
-  /// Pull-to-refresh helper: only re-extracts missing or broken thumbnails.
   Future<void> clearBrokenForItems(List<BrowserItem> items) async {
     for (final item in items) {
       if (!item.isVideo && !item.isComic) continue;
@@ -127,9 +124,8 @@ class ThumbnailService {
     }
   }
 
-  /// Update thumbnail to match the user's last watched position.
   Future<void> updateThumbnailAtPosition(BrowserItem item, int positionMs) async {
-    if (!item.isVideo || positionMs < 3000) return;
+    if (!item.isVideo || positionMs < 3000 || _pausedForPlayback) return;
     final key = item.cacheKey;
     _memoryCache.remove(key);
     _failedKeys.remove(key);
@@ -137,6 +133,7 @@ class ThumbnailService {
       final f = await _cacheFile(key);
       if (await f.exists()) await f.delete();
     } catch (_) {}
+    _visibleKeys.add(key);
     await getThumbnail(item, generation: _generation, forceAtMs: positionMs);
   }
 
@@ -158,16 +155,15 @@ class ThumbnailService {
     }
 
     return _inFlight.putIfAbsent(key, () async {
+      final sw = Stopwatch()..start();
       try {
         if (targetGen != _generation || _pausedForPlayback) return null;
 
         if (forceAtMs == null) {
           final diskBytes = await _readFromDisk(key);
           if (diskBytes != null && diskBytes.length > 500) {
-            AppLogger.instance.log('THUMB', '命中磁盘缓存: ${item.name}');
-          }
-          if (diskBytes != null && diskBytes.length > 500) {
             _putMemory(key, diskBytes);
+            AppLogger.instance.log('THUMB', '命中磁盘缓存: ${item.name} (${diskBytes.length} B)');
             return diskBytes;
           }
         }
@@ -175,6 +171,7 @@ class ThumbnailService {
 
         Uint8List? bytes;
         if (item.isComic) {
+          AppLogger.instance.log('THUMB', '提取漫画封面: ${item.name}');
           bytes = await _extractComicCover(item, targetGen);
         } else {
           final progress = await MediaHistoryService.instance.getProgress(key);
@@ -196,26 +193,20 @@ class ThumbnailService {
                       )
                     : null,
               );
-            } catch (_) {}
+            } catch (e) {
+              AppLogger.instance.log('THUMB', '本地原生提取失败(${item.name}): $e，回退 mpv');
+            }
             if ((bytes == null || bytes.isEmpty) &&
                 targetGen == _generation &&
                 !_pausedForPlayback) {
               bytes = await _extractWithPool(
+                item,
                 item.path,
-                key,
                 targetGen,
                 atMs: posMs,
               );
             }
           } else {
-            if (targetGen != _generation || _pausedForPlayback) return null;
-            AppLogger.instance.log('THUMB', '开始预热容器索引: ${item.name} (${item.size} B)');
-            await SmbStreamProxy.instance.prewarmContainerIndex(
-              serverId: item.smbServerId!,
-              smbPath: item.path,
-              totalSize: item.size,
-            );
-            if (targetGen != _generation || _pausedForPlayback) return null;
             final url = SmbStreamProxy.instance.buildUrl(
               serverId: item.smbServerId!,
               smbPath: item.path,
@@ -223,8 +214,8 @@ class ThumbnailService {
               isThumbnail: true,
             );
             bytes = await _extractWithPool(
+              item,
               url,
-              key,
               targetGen,
               atMs: posMs,
             );
@@ -232,18 +223,32 @@ class ThumbnailService {
         }
 
         if (bytes != null && bytes.length > 500) {
-          AppLogger.instance.log('THUMB', '生成成功: ${item.name} (${bytes.length} B)');
+          // Resize large screenshots down to 320px width for fast memory & disk caching.
+          final origLen = bytes.length;
+          if (bytes.length > 45000) {
+            bytes = await _resizeJpeg(bytes);
+          }
           _failedKeys.remove(key);
           _putMemory(key, bytes);
           unawaited(_writeToDisk(key, bytes));
+          AppLogger.instance.log(
+            'THUMB',
+            '生成成功: ${item.name} (原${origLen ~/ 1024}KB -> ${bytes.length ~/ 1024}KB, 耗时 ${sw.elapsedMilliseconds}ms)',
+          );
           return bytes;
         } else {
-          AppLogger.instance.log('THUMB', '生成失败(空数据): ${item.name}');
+          AppLogger.instance.log(
+            'THUMB',
+            '生成失败(空数据): ${item.name} (耗时 ${sw.elapsedMilliseconds}ms)',
+          );
           _failedKeys.add(key);
           return null;
         }
       } catch (e) {
-        AppLogger.instance.log('THUMB', '生成异常: ${item.name} -> $e');
+        AppLogger.instance.log(
+          'THUMB',
+          '生成异常: ${item.name} -> $e (耗时 ${sw.elapsedMilliseconds}ms)',
+        );
         _failedKeys.add(key);
         return null;
       } finally {
@@ -252,13 +257,27 @@ class ThumbnailService {
     });
   }
 
+  Future<Uint8List> _resizeJpeg(Uint8List raw) async {
+    try {
+      return await Isolate.run(() {
+        final decoded = img.decodeImage(raw);
+        if (decoded == null || decoded.width <= 360) return raw;
+        final resized = img.copyResize(decoded, width: 320);
+        return Uint8List.fromList(img.encodeJpg(resized, quality: 78));
+      });
+    } catch (_) {
+      return raw;
+    }
+  }
+
   Future<Uint8List?> _extractComicCover(BrowserItem item, int targetGen) async {
     StreamingZipReader? reader;
     try {
       reader = await StreamingZipReader.open(item);
       if (targetGen != _generation || reader.entries.isEmpty) return null;
       return await reader.getPage(0, prefetchNeighbors: false);
-    } catch (_) {
+    } catch (e) {
+      AppLogger.instance.log('THUMB', '漫画封面提取异常(${item.name}): $e');
       return null;
     } finally {
       await reader?.close();
@@ -273,33 +292,32 @@ class ThumbnailService {
       }
     }
     if (_workers.length < _poolSize) {
+      final id = _workers.length + 1;
       final player = Player(
         configuration: const PlayerConfiguration(
-          bufferSize: 1 * 1024 * 1024,
+          bufferSize: 4 * 1024 * 1024,
         ),
       );
       if (player.platform is NativePlayer) {
         final native = player.platform as NativePlayer;
         await native.setProperty('cache', 'no');
-        await native.setProperty('demuxer-max-bytes', '524288');
+        await native.setProperty('demuxer-max-bytes', '4194304');
         await native.setProperty('demuxer-max-back-bytes', '0');
-        await native.setProperty('demuxer-lavf-probesize', '65536');
-        await native.setProperty('demuxer-lavf-analyzeduration', '0.1');
-        await native.setProperty('demuxer-lavf-o', 'fflags=+nobuffer+fastseek');
+        await native.setProperty('demuxer-lavf-probesize', '131072');
         await native.setProperty('aid', 'no');
         await native.setProperty('sid', 'no');
         await native.setProperty('hwdec', 'no');
         await native.setProperty('vd-lavc-fast', 'yes');
-        await native.setProperty('vd-lavc-skipframe', 'nonkey');
         await native.setProperty('vd-lavc-skiploopfilter', 'all');
         await native.setProperty('vd-lavc-threads', '2');
         await native.setProperty('hr-seek', 'no');
       }
       final controller = VideoController(player);
       await player.setVolume(0);
-      final worker = _MpvThumbWorker(player, controller);
+      final worker = _MpvThumbWorker(id, player, controller);
       worker.busy = true;
       _workers.add(worker);
+      AppLogger.instance.log('THUMB', '创建缩略图 Worker #$id');
       return worker;
     }
     final c = Completer<_MpvThumbWorker>();
@@ -317,23 +335,42 @@ class ThumbnailService {
   }
 
   Future<Uint8List?> _extractWithPool(
+    BrowserItem item,
     String src,
-    String cacheKey,
     int targetGen, {
     int atMs = 0,
   }) async {
-    if (targetGen != _generation || _pausedForPlayback) return null;
-    if (!_visibleKeys.contains(cacheKey)) {
-      AppLogger.instance.log('THUMB', '已滑出屏幕跳过: $cacheKey');
+    final cacheKey = item.cacheKey;
+    if (targetGen != _generation ||
+        _pausedForPlayback ||
+        !_visibleKeys.contains(cacheKey)) {
       return null;
     }
+
     final worker = await _acquireWorker();
+    final stepSw = Stopwatch()..start();
     try {
       if (targetGen != _generation ||
           _pausedForPlayback ||
           !_visibleKeys.contains(cacheKey)) {
+        AppLogger.instance.log('THUMB', 'Worker#${worker.id} 跳过已取消/滑出项: ${item.name}');
         return null;
       }
+
+      if (item.sourceType == MediaSourceType.smb) {
+        final preSw = Stopwatch()..start();
+        await SmbStreamProxy.instance.prewarmContainerIndex(
+          serverId: item.smbServerId!,
+          smbPath: item.path,
+          totalSize: item.size,
+        );
+        AppLogger.instance.log(
+          'THUMB',
+          'Worker#${worker.id} 容器索引预热完成: ${item.name} (${preSw.elapsedMilliseconds}ms)',
+        );
+      }
+
+      if (targetGen != _generation || _pausedForPlayback) return null;
 
       if (worker.player.platform is NativePlayer) {
         final native = worker.player.platform as NativePlayer;
@@ -344,10 +381,10 @@ class ThumbnailService {
         }
       }
 
-      // Wait for position > 0 (guaranteed per-open event, unlike width which may not re-emit).
+      // Listen for both position > 0 and errors so failures surface immediately in logs.
       final decodedFuture = worker.player.stream.position
           .firstWhere((pos) => pos > Duration.zero)
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 7));
 
       await worker.player.open(Media(src), play: true);
       await decodedFuture;
@@ -357,20 +394,33 @@ class ThumbnailService {
         return null;
       }
 
-      // Give libmpv a brief moment to push the frame to screenshot buffer.
-      await Future.delayed(const Duration(milliseconds: 50));
-      await worker.player.pause();
+      // Give libmpv VO a moment to commit the decoded frame before screenshot, retrying if null.
+      Uint8List? shot;
+      for (int attempt = 0; attempt < 4; attempt++) {
+        await Future.delayed(Duration(milliseconds: attempt == 0 ? 120 : 100));
+        if (targetGen != _generation || _pausedForPlayback) break;
+        shot = await worker.player.screenshot(format: 'image/jpeg');
+        if (shot != null && shot.isNotEmpty) break;
+      }
 
+      await worker.player.pause();
       final dur = worker.player.state.duration;
       if (dur.inMilliseconds > 0) {
         unawaited(MediaHistoryService.instance
             .saveDuration(cacheKey, dur.inMilliseconds));
       }
 
-      final shot = await worker.player.screenshot(format: 'image/jpeg');
+      AppLogger.instance.log(
+        'THUMB',
+        'Worker#${worker.id} 截图结果: ${item.name} size=${shot?.length ?? 0}B dur=${dur.inSeconds}s (${stepSw.elapsedMilliseconds}ms)',
+      );
       await worker.player.stop();
       return shot;
-    } catch (_) {
+    } catch (e) {
+      AppLogger.instance.log(
+        'THUMB',
+        'Worker#${worker.id} 异常(${item.name}): $e (${stepSw.elapsedMilliseconds}ms)',
+      );
       try {
         await worker.player.stop();
       } catch (_) {}
