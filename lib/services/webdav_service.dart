@@ -169,7 +169,7 @@ class WebDavService {
         sourceType: MediaSourceType.webdav,
         smbServerId: config.id,
       );
-      if (item.isSupported) {
+      if (item.isVisibleInBrowser) {
         items.add(item);
       }
     }

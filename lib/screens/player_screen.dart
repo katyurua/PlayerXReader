@@ -9,6 +9,7 @@ import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 
 import '../models/browser_item.dart';
+import '../models/smb_server.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/app_database.dart';
@@ -22,11 +23,19 @@ import '../widgets/player_sheets.dart';
 class PlayerScreen extends StatefulWidget {
   final List<BrowserItem> playlist;
   final int initialIndex;
+  final List<BrowserItem> directoryItems;
+  final MediaSourceType? sourceType;
+  final String? dirPath;
+  final SmbServerConfig? smbServer;
 
   const PlayerScreen({
     super.key,
     required this.playlist,
     required this.initialIndex,
+    this.directoryItems = const [],
+    this.sourceType,
+    this.dirPath,
+    this.smbServer,
   });
 
   @override
@@ -47,6 +56,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _isExiting = false;
   bool _openingMedia = false;
   Uint8List? _audioCoverBytes;
+  List<BrowserItem> _externalSubtitles = [];
+  String? _activeExternalSubKey;
   bool _isSpeedLocked = false;
   bool _longPressHandledToggle = false;
   Timer? _hintClearTimer;
@@ -253,8 +264,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _openCurrent() async {
     _openingMedia = true;
     final item = _currentItem;
+    final matchedExtSubs = item.isVideo
+        ? widget.directoryItems
+            .where((e) => e.matchesVideoSubtitle(item.name))
+            .toList()
+        : <BrowserItem>[];
     if (mounted) {
-      setState(() => _audioCoverBytes = null);
+      setState(() {
+        _audioCoverBytes = null;
+        _externalSubtitles = matchedExtSubs;
+        _activeExternalSubKey = null;
+      });
     }
     if (item.isAudio) {
       unawaited(_loadAudioCover(item));
@@ -290,6 +310,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (savedMs > 3000 ||
           savedAudio != null ||
           savedSub != null ||
+          _externalSubtitles.isNotEmpty ||
           _playbackSettings.preferredAudioLangs.isNotEmpty ||
           _playbackSettings.preferredSubtitleLangs.isNotEmpty) {
         try {
@@ -408,28 +429,52 @@ class _PlayerScreenState extends State<PlayerScreen> {
           '自动恢复记忆字幕: ${item.name} -> id=${match.id}, title=${match.title ?? match.language ?? ""}',
         );
       }
-    } else if (_playbackSettings.preferredSubtitleLangs.isNotEmpty) {
-      final prefs =
-          PlaybackSettings.parseLanguageCodes(_playbackSettings.preferredSubtitleLangs);
-      SubtitleTrack? matchedSub;
-      String matchedCode = '';
-      for (final code in prefs) {
-        for (final s in tracks.subtitle) {
-          if (s.id == 'auto' || s.id == 'no') continue;
-          if (PlaybackSettings.matchesLanguage(s.language, s.title, code)) {
-            matchedSub = s;
-            matchedCode = code;
-            break;
+    } else {
+      BrowserItem? selectedExt;
+      if (_externalSubtitles.isNotEmpty &&
+          _playbackSettings.preferredSubtitleLangs.isNotEmpty) {
+        final prefs = PlaybackSettings.parseLanguageCodes(
+            _playbackSettings.preferredSubtitleLangs);
+        for (final code in prefs) {
+          for (final ext in _externalSubtitles) {
+            final tag = ext.extractSubtitleTag(item.name);
+            if (PlaybackSettings.matchesLanguage(tag, ext.name, code)) {
+              selectedExt = ext;
+              break;
+            }
           }
+          if (selectedExt != null) break;
         }
-        if (matchedSub != null) break;
       }
-      if (matchedSub != null && _player.state.track.subtitle != matchedSub) {
-        await _player.setSubtitleTrack(matchedSub);
-        AppLogger.instance.log(
-          'PLAYER',
-          '按偏好语言($matchedCode)自动选择字幕: ${item.name} -> id=${matchedSub.id}, lang=${matchedSub.language}, title=${matchedSub.title ?? ""}',
-        );
+      if (selectedExt != null) {
+        await _loadExternalSubtitle(selectedExt);
+      } else if (_playbackSettings.preferredSubtitleLangs.isNotEmpty) {
+        final prefs = PlaybackSettings.parseLanguageCodes(
+            _playbackSettings.preferredSubtitleLangs);
+        SubtitleTrack? matchedSub;
+        String matchedCode = '';
+        for (final code in prefs) {
+          for (final s in tracks.subtitle) {
+            if (s.id == 'auto' || s.id == 'no') continue;
+            if (PlaybackSettings.matchesLanguage(s.language, s.title, code)) {
+              matchedSub = s;
+              matchedCode = code;
+              break;
+            }
+          }
+          if (matchedSub != null) break;
+        }
+        if (matchedSub != null && _player.state.track.subtitle != matchedSub) {
+          await _player.setSubtitleTrack(matchedSub);
+          AppLogger.instance.log(
+            'PLAYER',
+            '按偏好语言($matchedCode)自动选择字幕: ${item.name} -> id=${matchedSub.id}, lang=${matchedSub.language}, title=${matchedSub.title ?? ""}',
+          );
+        } else if (_externalSubtitles.isNotEmpty) {
+          await _loadExternalSubtitle(_externalSubtitles.first);
+        }
+      } else if (_externalSubtitles.isNotEmpty) {
+        await _loadExternalSubtitle(_externalSubtitles.first);
       }
     }
   }
@@ -628,12 +673,53 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  Future<void> _loadExternalSubtitle(BrowserItem sub) async {
+    final String uri = sub.sourceType == MediaSourceType.local
+        ? sub.path
+        : SmbStreamProxy.instance.buildUrl(
+            serverId: sub.smbServerId!,
+            smbPath: sub.path,
+            size: sub.size,
+            isWebDav: sub.sourceType == MediaSourceType.webdav,
+          );
+    final langTag = sub.extractSubtitleTag(_currentItem.name);
+    await _player.setSubtitleTrack(
+      SubtitleTrack.uri(uri, title: sub.name, language: langTag),
+    );
+    if (mounted) {
+      setState(() {
+        _activeExternalSubKey = sub.cacheKey;
+        if (!_externalSubtitles.any((e) => e.cacheKey == sub.cacheKey)) {
+          _externalSubtitles.add(sub);
+        }
+      });
+    }
+    AppLogger.instance.log('PLAYER', '加载外挂字幕: ${sub.name}');
+  }
+
   void _showTracksSheet() {
     _resetHideTimer();
+    final item = _currentItem;
+    final srcType = widget.sourceType ?? item.sourceType;
+    final fallbackDir = item.sourceType == MediaSourceType.local
+        ? item.path.substring(0, item.path.lastIndexOf('/'))
+        : (item.path.contains('/')
+            ? item.path.substring(0, item.path.lastIndexOf('/'))
+            : '');
     showPlayerTracksSheet(
       context: context,
       player: _player,
-      currentItem: _currentItem,
+      currentItem: item,
+      externalSubtitles: _externalSubtitles,
+      activeExternalSubKey: _activeExternalSubKey,
+      onSelectExternalSubtitle: _loadExternalSubtitle,
+      onPickExternalSubtitle: () => showExternalSubtitlePickerSheet(
+        context: context,
+        initialItems: widget.directoryItems,
+        sourceType: srcType,
+        initialDirPath: widget.dirPath ?? fallbackDir,
+        smbServer: widget.smbServer,
+      ),
     );
   }
 

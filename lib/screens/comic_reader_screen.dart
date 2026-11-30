@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../services/app_database.dart';
 import '../models/browser_item.dart';
 import '../models/comic_settings.dart';
+import '../services/image_folder_reader.dart';
 import '../services/streaming_zip_reader.dart';
 
 enum ComicReadingMode { ltr, rtl, vertical }
@@ -14,11 +15,13 @@ enum ComicReadingMode { ltr, rtl, vertical }
 class ComicReaderScreen extends StatefulWidget {
   final List<BrowserItem> comics;
   final int initialIndex;
+  final bool isImageGallery;
 
   const ComicReaderScreen({
     super.key,
     required this.comics,
     required this.initialIndex,
+    this.isImageGallery = false,
   });
 
   @override
@@ -27,7 +30,7 @@ class ComicReaderScreen extends StatefulWidget {
 
 class _ComicReaderScreenState extends State<ComicReaderScreen> {
   late int _comicIndex;
-  StreamingZipReader? _reader;
+  ComicPageSource? _reader;
   bool _loading = true;
   String? _error;
 
@@ -120,12 +123,23 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _reader = null;
 
     try {
-      final reader = await StreamingZipReader.open(_currentComic)
-        ..prefetchCount = _settings.prefetchPages
-        ..maxCacheBytes = _settings.cacheSizeMb * 1024 * 1024;
-      final rawPage = await AppDatabase.instance.getComicPage(_currentComic.cacheKey);
-      final savedPage = rawPage
-          .clamp(0, reader.entries.isEmpty ? 0 : reader.entries.length - 1);
+      final ComicPageSource reader;
+      final int savedPage;
+      if (widget.isImageGallery) {
+        reader = ImageFolderReader(widget.comics)
+          ..prefetchCount = _settings.prefetchPages
+          ..maxCacheBytes = _settings.cacheSizeMb * 1024 * 1024;
+        savedPage = widget.initialIndex
+            .clamp(0, reader.pageCount == 0 ? 0 : reader.pageCount - 1);
+      } else {
+        reader = await StreamingZipReader.open(_currentComic)
+          ..prefetchCount = _settings.prefetchPages
+          ..maxCacheBytes = _settings.cacheSizeMb * 1024 * 1024;
+        final rawPage =
+            await AppDatabase.instance.getComicPage(_currentComic.cacheKey);
+        savedPage =
+            rawPage.clamp(0, reader.pageCount == 0 ? 0 : reader.pageCount - 1);
+      }
 
       if (!mounted) {
         await reader.close();
@@ -136,7 +150,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _pageController = PageController(initialPage: savedPage);
 
       // Pre-warm initial page and neighbors before rendering
-      if (reader.entries.isNotEmpty) {
+      if (reader.pageCount > 0) {
         final initBytes = await reader.getPage(savedPage);
         if (initBytes != null && mounted) {
           await precacheImage(MemoryImage(initBytes), context).catchError((_) {});
@@ -150,7 +164,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       }
       setState(() {
         _reader = reader;
-        _totalPages = reader.entries.length;
+        _totalPages = reader.pageCount;
         _currentPage = savedPage;
         _pageNotifier.value = savedPage;
         _verticalAnchorPage = savedPage;
@@ -167,6 +181,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   Future<void> _savePage(int page) async {
+    if (widget.isImageGallery) return;
     await AppDatabase.instance.saveComicPage(_currentComic.cacheKey, page);
   }
 
@@ -571,7 +586,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         ),
                         Expanded(
                           child: Text(
-                            _currentComic.name,
+                            widget.isImageGallery && _currentPage < widget.comics.length ? widget.comics[_currentPage].name : _currentComic.name,
                             style: const TextStyle(color: Colors.white, fontSize: 15),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -692,7 +707,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 }
 
 class _StreamingComicPage extends StatefulWidget {
-  final StreamingZipReader reader;
+  final ComicPageSource reader;
   final int pageIndex;
   final BoxFit fit;
   final FilterQuality filterQuality;

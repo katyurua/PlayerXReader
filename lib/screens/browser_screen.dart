@@ -61,7 +61,7 @@ class _DirSortConfig {
   }
 }
 
-enum _ViewMode { list, grid, bookshelf }
+enum _ViewMode { list, grid, bookshelf, album }
 
 class BrowserScreen extends StatefulWidget {
   final String title;
@@ -160,7 +160,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             modified: stat.modified,
             sourceType: MediaSourceType.local,
           );
-          if (item.isSupported) {
+          if (item.isVisibleInBrowser) {
             loaded.add(item);
           }
         }
@@ -169,6 +169,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
           _activeSmbServer!,
           _currentPath,
         );
+      }
+      BrowserItem? folderCover;
+      for (final item in loaded) {
+        if (item.isImage && item.baseNameWithoutExt.toLowerCase() == 'cover') {
+          folderCover = item;
+          break;
+        }
+      }
+      if (folderCover != null) {
+        loaded = loaded
+            .map((e) => e.isAudio ? e.copyWith(folderCoverItem: folderCover) : e)
+            .toList();
       }
       await _loadDirSortConfig();
       _sortItems(loaded);
@@ -306,6 +318,31 @@ class _BrowserScreenState extends State<BrowserScreen> {
       return;
     }
 
+    if (item.isImage) {
+      final images = _items.where((e) => e.isImage).toList();
+      final idx = images.indexWhere((e) => e.path == item.path);
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ComicReaderScreen(
+            comics: images,
+            initialIndex: idx >= 0 ? idx : 0,
+            isImageGallery: true,
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (!item.isPlayableMedia) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('不支持此文件格式: ${item.name}')),
+        );
+      }
+      return;
+    }
+
     unawaited(_recordCurrentDirVisit());
     final playlist = _items.where((e) => e.isPlayableMedia).toList();
     final idx = playlist.indexWhere((e) => e.path == item.path);
@@ -315,6 +352,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
         builder: (_) => PlayerScreen(
           playlist: playlist,
           initialIndex: idx >= 0 ? idx : 0,
+          directoryItems: _items,
+          sourceType: widget.sourceType,
+          dirPath: _currentPath,
+          smbServer: _activeSmbServer,
         ),
       ),
     );
@@ -472,13 +513,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     ? Icons.view_list_rounded
                     : _viewMode == _ViewMode.grid
                         ? Icons.grid_view_rounded
-                        : Icons.auto_stories_rounded,
+                        : _viewMode == _ViewMode.bookshelf
+                            ? Icons.auto_stories_rounded
+                            : Icons.album_rounded,
               ),
               tooltip: _viewMode == _ViewMode.list
                   ? '列表视图（点击切换网格）'
                   : _viewMode == _ViewMode.grid
                       ? '网格视图（点击切换书架）'
-                      : '书架视图（点击切换列表）',
+                      : _viewMode == _ViewMode.bookshelf
+                          ? '书架视图（点击切换专辑）'
+                          : '专辑视图（点击切换列表）',
               onPressed: () => setState(() {
                 _viewMode = _ViewMode
                     .values[(_viewMode.index + 1) % _ViewMode.values.length];
@@ -595,7 +640,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           children: const [
             SizedBox(height: 160),
-            Center(child: Text('当前目录没有支持的媒体或漫画文件')),
+            Center(child: Text('当前目录为空')),
           ],
         ),
       );
@@ -603,8 +648,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
     return RefreshIndicator(
       onRefresh: () => _loadDirectory(isRefresh: true),
-      child: _viewMode == _ViewMode.bookshelf
+      child: _viewMode == _ViewMode.album
           ? GridView.builder(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(8),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 0.74,
+              ),
+              itemCount: _items.length,
+              itemBuilder: (_, i) => BrowserAlbumCard(
+                item: _items[i],
+                refreshNonce: _refreshNonce,
+                isHighlighted: _isItemHighlighted(_items[i]),
+                onTap: () => _openItem(_items[i]),
+              ),
+            )
+          : _viewMode == _ViewMode.bookshelf
+              ? GridView.builder(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(8),

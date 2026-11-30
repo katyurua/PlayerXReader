@@ -14,6 +14,7 @@ import '../models/playback_settings.dart';
 import 'app_logger.dart';
 import 'audio_cover_extractor.dart';
 import 'media_history_service.dart';
+import 'remote_server_repository.dart';
 import 'smb_stream_proxy.dart';
 import 'streaming_zip_reader.dart';
 
@@ -308,6 +309,36 @@ class ThumbnailService {
     }
   }
 
+  Future<Uint8List?> _loadFolderCoverFallback(BrowserItem item) async {
+    final coverItem = item.folderCoverItem;
+    if (coverItem == null) return null;
+    final coverKey = coverItem.cacheKey;
+    final mem = _memoryCache[coverKey];
+    if (mem != null && mem.length > 500) return mem;
+    final disk = await _readFromDisk(coverKey);
+    if (disk != null && disk.length > 500) {
+      _putMemory(coverKey, disk);
+      return disk;
+    }
+    if (_failedKeys.contains(coverKey)) return null;
+    try {
+      final bytes = await RemoteServerRepository.instance.readFileBytes(coverItem);
+      if (bytes != null && bytes.length > 500 && await _isDecodableImage(bytes)) {
+        _putMemory(coverKey, bytes);
+        unawaited(_writeToDisk(coverKey, bytes));
+        AppLogger.instance.log(
+          'THUMB',
+          '使用同目录独立封面兜底: ${coverItem.name} (${bytes.length ~/ 1024}KB)',
+        );
+        return bytes;
+      }
+      _failedKeys.add(coverKey);
+    } catch (e) {
+      AppLogger.instance.log('THUMB', '独立封面读取异常(${coverItem.name}): $e');
+    }
+    return null;
+  }
+
   Future<Uint8List?> _extractAudioCoverFast(
     BrowserItem item, {
     required int targetGen,
@@ -322,20 +353,22 @@ class ThumbnailService {
         'THUMB',
         '原图封面解码异常，降级为 FFmpeg 重编码兜底: ${item.name}',
       );
-      return _extractAudioCoverWithFfmpeg(
+      final ff = await _extractAudioCoverWithFfmpeg(
         item,
         targetGen: targetGen,
         allowDuringPlayback: allowDuringPlayback,
       );
+      if (ff != null && ff.length > 500) return ff;
     }
-    if (_directParsedAudioExts.contains(item.extension)) {
-      return null;
+    if (!_directParsedAudioExts.contains(item.extension)) {
+      final ff = await _extractAudioCoverWithFfmpeg(
+        item,
+        targetGen: targetGen,
+        allowDuringPlayback: allowDuringPlayback,
+      );
+      if (ff != null && ff.length > 500) return ff;
     }
-    return _extractAudioCoverWithFfmpeg(
-      item,
-      targetGen: targetGen,
-      allowDuringPlayback: allowDuringPlayback,
-    );
+    return _loadFolderCoverFallback(item);
   }
 
   Future<Uint8List?> _extractAudioCoverWithFfmpeg(

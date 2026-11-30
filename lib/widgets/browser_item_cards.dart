@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -94,6 +95,26 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
           borderRadius: BorderRadius.circular(8),
         ),
         child: const Icon(Icons.folder_rounded, color: Color(0xFFFFC857), size: 34),
+      );
+    }
+
+    if (!widget.item.isVideo && !widget.item.isComic && !widget.item.isAudio) {
+      final IconData icon;
+      if (widget.item.isSubtitle) {
+        icon = Icons.subtitles_outlined;
+      } else if (widget.item.isImage) {
+        icon = Icons.image_outlined;
+      } else {
+        icon = Icons.insert_drive_file_outlined;
+      }
+      return Container(
+        width: widget.width,
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E2433),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(icon, color: Colors.white54, size: 28),
       );
     }
 
@@ -366,6 +387,195 @@ class BrowserGridItemCardState extends State<BrowserGridItemCard> {
                   color: widget.isHighlighted
                       ? Theme.of(context).colorScheme.primary
                       : null,
+                  fontWeight:
+                      widget.isHighlighted ? FontWeight.bold : FontWeight.normal,
+                ),
+              ),
+              const SizedBox(height: 2),
+              MediaMetaSubtitle(
+                item: widget.item,
+                refreshNonce: widget.refreshNonce + _localNonce,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// 专辑视图卡片：1:1 正方形封面前景采用 BoxFit.contain 完整显示（不裁剪），
+/// 底层使用同源封面高斯模糊（毛玻璃）衬底，兼顾正方形与长方形封面视觉效果。
+class BrowserAlbumCard extends StatefulWidget {
+  final BrowserItem item;
+  final int refreshNonce;
+  final bool isHighlighted;
+  final VoidCallback onTap;
+
+  const BrowserAlbumCard({
+    super.key,
+    required this.item,
+    required this.refreshNonce,
+    required this.isHighlighted,
+    required this.onTap,
+  });
+
+  @override
+  State<BrowserAlbumCard> createState() => BrowserAlbumCardState();
+}
+
+class BrowserAlbumCardState extends State<BrowserAlbumCard> {
+  Future<Uint8List?>? _future;
+  int _localNonce = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _trigger();
+  }
+
+  void _trigger() {
+    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio) {
+      ThumbnailService.instance.markVisible(widget.item.cacheKey);
+      _future = ThumbnailService.instance
+          .getThumbnail(
+            widget.item,
+            generation: ThumbnailService.instance.currentGeneration,
+          )
+          .then((bytes) {
+        if (bytes != null && mounted) {
+          setState(() => _localNonce++);
+        }
+        return bytes;
+      });
+    } else {
+      _future = null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant BrowserAlbumCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.cacheKey != widget.item.cacheKey ||
+        oldWidget.refreshNonce != widget.refreshNonce) {
+      _trigger();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio) {
+      ThumbnailService.instance.cancelItem(widget.item.cacheKey);
+    }
+    super.dispose();
+  }
+
+  Widget _buildFallbackIcon() {
+    final IconData icon;
+    final Color color;
+    if (widget.item.isDirectory) {
+      icon = Icons.folder_rounded;
+      color = const Color(0xFFFFC857);
+    } else if (widget.item.isAudio) {
+      icon = Icons.album_rounded;
+      color = const Color(0xFF4F8EF7);
+    } else if (widget.item.isComic) {
+      icon = Icons.menu_book_rounded;
+      color = Colors.white54;
+    } else if (widget.item.isVideo) {
+      icon = Icons.movie_outlined;
+      color = Colors.white54;
+    } else if (widget.item.isSubtitle) {
+      icon = Icons.subtitles_outlined;
+      color = Colors.white54;
+    } else if (widget.item.isImage) {
+      icon = Icons.image_outlined;
+      color = Colors.white54;
+    } else {
+      icon = Icons.insert_drive_file_outlined;
+      color = Colors.white54;
+    }
+    return Container(
+      color: const Color(0xFF1A1E29),
+      child: Center(child: Icon(icon, color: color, size: 42)),
+    );
+  }
+
+  Widget _buildAlbumArtwork(Uint8List data) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ClipRect(
+          child: ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: Image.memory(
+              data,
+              fit: BoxFit.cover,
+              cacheWidth: 128,
+              gaplessPlayback: true,
+            ),
+          ),
+        ),
+        Container(color: Colors.black.withValues(alpha: 0.28)),
+        Center(
+          child: Image.memory(
+            data,
+            fit: BoxFit.contain,
+            cacheWidth: 512,
+            gaplessPlayback: true,
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: widget.onTap,
+      child: Card(
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: widget.isHighlighted
+              ? BorderSide(color: primary, width: 1.5)
+              : BorderSide.none,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AspectRatio(
+                aspectRatio: 1.0,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: _future == null
+                      ? _buildFallbackIcon()
+                      : FutureBuilder<Uint8List?>(
+                          future: _future,
+                          builder: (_, snap) {
+                            final data = snap.data;
+                            if (data != null) {
+                              return _buildAlbumArtwork(data);
+                            }
+                            return _buildFallbackIcon();
+                          },
+                        ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                widget.item.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.2,
+                  color: widget.isHighlighted ? primary : null,
                   fontWeight:
                       widget.isHighlighted ? FontWeight.bold : FontWeight.normal,
                 ),

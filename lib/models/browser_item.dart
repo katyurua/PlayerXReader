@@ -9,6 +9,9 @@ class BrowserItem {
   final MediaSourceType sourceType;
   final String? smbServerId;
 
+  /// 同目录下独立的封面图片（例如 `cover.jpg` / `cover.png`），供无内嵌封面的音频作为兜底封面。
+  final BrowserItem? folderCoverItem;
+
   const BrowserItem({
     required this.name,
     required this.path,
@@ -17,7 +20,23 @@ class BrowserItem {
     this.modified,
     required this.sourceType,
     this.smbServerId,
+    this.folderCoverItem,
   });
+
+  BrowserItem copyWith({
+    BrowserItem? folderCoverItem,
+  }) {
+    return BrowserItem(
+      name: name,
+      path: path,
+      isDirectory: isDirectory,
+      size: size,
+      modified: modified,
+      sourceType: sourceType,
+      smbServerId: smbServerId,
+      folderCoverItem: folderCoverItem ?? this.folderCoverItem,
+    );
+  }
 
   static const _videoExtensions = <String>{
     '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v',
@@ -32,17 +51,20 @@ class BrowserItem {
 
   static const _comicExtensions = <String>{'.cbz', '.zip'};
 
-  String get extension {
-    final lower = name.toLowerCase();
-    final dot = lower.lastIndexOf('.');
-    return dot < 0 ? '' : lower.substring(dot);
-  }
+  static const _imageExtensions = <String>{
+    '.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif',
+  };
 
-  String get formatLabel {
-    if (isDirectory) return '';
-    final ext = extension;
-    return ext.startsWith('.') ? ext.substring(1).toUpperCase() : ext.toUpperCase();
-  }
+  /// mpv 支持的全部外挂字幕扩展名（含文本与图形字幕）。
+  static const _autoSubtitleExtensions = <String>{
+    '.srt', '.ass', '.ssa', '.vtt', '.sub', '.idx', '.sup',
+    '.smi', '.sami', '.mks', '.lrc', '.mpl2', '.rt', '.jss', '.pjs', '.aqt',
+  };
+
+  static const _allSubtitleExtensions = <String>{
+    ..._autoSubtitleExtensions,
+    '.txt',
+  };
 
   static const _hiddenSystemDirs = <String>{
     r'$recycle.bin',
@@ -68,13 +90,60 @@ class BrowserItem {
     return false;
   }
 
+  String get extension {
+    final lower = name.toLowerCase();
+    final dot = lower.lastIndexOf('.');
+    return dot < 0 ? '' : lower.substring(dot);
+  }
+
+  String get baseNameWithoutExt {
+    final dot = name.lastIndexOf('.');
+    return dot <= 0 ? name : name.substring(0, dot);
+  }
+
+  String get formatLabel {
+    if (isDirectory) return '';
+    final ext = extension;
+    return ext.startsWith('.') ? ext.substring(1).toUpperCase() : ext.toUpperCase();
+  }
+
   bool get isVideo => !isDirectory && _videoExtensions.contains(extension);
   bool get isAudio => !isDirectory && _audioExtensions.contains(extension);
   bool get isComic => !isDirectory && _comicExtensions.contains(extension);
+  bool get isImage => !isDirectory && _imageExtensions.contains(extension);
+  bool get isSubtitle => !isDirectory && _allSubtitleExtensions.contains(extension);
+  bool get isAutoSubtitle => !isDirectory && _autoSubtitleExtensions.contains(extension);
   bool get isPlayableMedia => isVideo || isAudio;
-  bool get isSupported {
-    if (isHiddenSystemEntry(name, isDirectory: isDirectory)) return false;
-    return isDirectory || isVideo || isAudio || isComic;
+
+  /// 文件浏览器中显示所有非系统隐藏项（含非媒体文件）。
+  bool get isVisibleInBrowser =>
+      !isHiddenSystemEntry(name, isDirectory: isDirectory);
+
+  bool get isSupported =>
+      isVisibleInBrowser && (isDirectory || isVideo || isAudio || isComic);
+
+  /// 判断当前字幕文件是否自动匹配给定视频文件名（如 movie123.srt / movie123.chs.ass / movie123.eng&chs.ass）。
+  bool matchesVideoSubtitle(String videoName) {
+    if (!isAutoSubtitle) return false;
+    final vDot = videoName.lastIndexOf('.');
+    final videoStem =
+        (vDot <= 0 ? videoName : videoName.substring(0, vDot)).toLowerCase();
+    final subStem = baseNameWithoutExt.toLowerCase();
+    if (subStem == videoStem) return true;
+    return subStem.startsWith('$videoStem.');
+  }
+
+  /// 提取外挂字幕的语言/标签后缀（例如 `movie123.eng&chs.ass` -> `eng&chs`）。
+  String? extractSubtitleTag(String videoName) {
+    final vDot = videoName.lastIndexOf('.');
+    final videoStem =
+        (vDot <= 0 ? videoName : videoName.substring(0, vDot)).toLowerCase();
+    final subStem = baseNameWithoutExt;
+    if (subStem.toLowerCase().startsWith('$videoStem.')) {
+      final tag = subStem.substring(videoStem.length + 1).trim();
+      return tag.isEmpty ? null : tag;
+    }
+    return null;
   }
 
   String get cacheKey => sourceType == MediaSourceType.local

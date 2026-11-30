@@ -70,7 +70,7 @@ class SmbService {
         sourceType: MediaSourceType.smb,
         smbServerId: config.id,
       );
-      if (item.isSupported) {
+      if (item.isVisibleInBrowser) {
         items.add(item);
       }
     }

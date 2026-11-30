@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import '../models/browser_item.dart';
@@ -119,6 +121,38 @@ class RemoteServerRepository {
     final pool = SmbService.instance.getCachedPool(item.smbServerId!);
     if (pool == null) throw StateError('SMB not connected');
     return pool.readFileRange(item.path, offset: offset, length: length);
+  }
+
+
+  /// 完整读取中小体积文件（如外挂 `cover.jpg` 封面图），受 `maxBytes` 上限保护。
+  Future<Uint8List?> readFileBytes(
+    BrowserItem item, {
+    int maxBytes = 12 * 1024 * 1024,
+  }) async {
+    if (item.sourceType == MediaSourceType.local) {
+      final f = File(item.path);
+      if (!await f.exists()) return null;
+      final len = await f.length();
+      if (len <= 0 || len > maxBytes) return null;
+      return f.readAsBytes();
+    }
+    if (item.size <= 0 || item.size > maxBytes) return null;
+    final builder = BytesBuilder(copy: false);
+    int offset = 0;
+    const chunkSize = 512 * 1024;
+    while (offset < item.size) {
+      final toRead = min(chunkSize, item.size - offset);
+      final part = await readRemoteRange(
+        item,
+        offset: offset,
+        length: toRead,
+      );
+      if (part.isEmpty) break;
+      builder.add(part);
+      offset += part.length;
+    }
+    final bytes = builder.takeBytes();
+    return bytes.isEmpty ? null : bytes;
   }
 
   /// 获取已注册服务器配置的共享名/基础路径。
