@@ -16,6 +16,7 @@ class VideoThumbnailBox extends StatefulWidget {
   final double width;
   final double height;
   final BoxFit imageFit;
+  final bool albumMode;
   final VoidCallback? onLoaded;
 
   const VideoThumbnailBox({
@@ -24,6 +25,7 @@ class VideoThumbnailBox extends StatefulWidget {
     required this.width,
     required this.height,
     this.imageFit = BoxFit.cover,
+    this.albumMode = false,
     this.onLoaded,
   });
 
@@ -41,7 +43,7 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
   }
 
   void _trigger() {
-    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio) {
+    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio || widget.item.isImage) {
       ThumbnailService.instance.markVisible(widget.item.cacheKey);
       _future = ThumbnailService.instance
           .getThumbnail(
@@ -59,7 +61,7 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
 
   @override
   void dispose() {
-    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio) {
+    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio || widget.item.isImage) {
       ThumbnailService.instance.cancelItem(widget.item.cacheKey);
     }
     super.dispose();
@@ -98,7 +100,7 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
       );
     }
 
-    if (!widget.item.isVideo && !widget.item.isComic && !widget.item.isAudio) {
+    if (!widget.item.isVideo && !widget.item.isComic && !widget.item.isAudio && !widget.item.isImage) {
       final IconData icon;
       if (widget.item.isSubtitle) {
         icon = Icons.subtitles_outlined;
@@ -129,6 +131,33 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
           builder: (context, snap) {
             final data = snap.data;
             if (data != null) {
+              if (widget.albumMode) {
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRect(
+                      child: ImageFiltered(
+                        imageFilter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                        child: Image.memory(
+                          data,
+                          fit: BoxFit.cover,
+                          cacheWidth: 96,
+                          gaplessPlayback: true,
+                        ),
+                      ),
+                    ),
+                    Container(color: Colors.black.withValues(alpha: 0.25)),
+                    Center(
+                      child: Image.memory(
+                        data,
+                        fit: BoxFit.contain,
+                        cacheWidth: 256,
+                        gaplessPlayback: true,
+                      ),
+                    ),
+                  ],
+                );
+              }
               return Image.memory(data, fit: widget.imageFit, cacheWidth: 256);
             }
             final isNonComicZip = widget.item.isComic &&
@@ -139,11 +168,13 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
               child: Icon(
                 widget.item.isAudio
                     ? Icons.music_note_rounded
-                    : isNonComicZip
-                        ? Icons.folder_zip_rounded
-                        : widget.item.isComic
-                            ? Icons.menu_book_rounded
-                            : Icons.movie_outlined,
+                    : widget.item.isImage
+                        ? Icons.image_outlined
+                        : isNonComicZip
+                            ? Icons.folder_zip_rounded
+                            : widget.item.isComic
+                                ? Icons.menu_book_rounded
+                                : Icons.movie_outlined,
                 color: widget.item.isAudio
                     ? const Color(0xFF4F8EF7)
                     : Colors.white54,
@@ -255,6 +286,7 @@ class BrowserListItemTile extends StatefulWidget {
   final int refreshNonce;
   final bool isHighlighted;
   final BrowserSettings browserSettings;
+  final bool albumMode;
   final VoidCallback onTap;
 
   const BrowserListItemTile({
@@ -262,6 +294,7 @@ class BrowserListItemTile extends StatefulWidget {
     required this.refreshNonce,
     required this.isHighlighted,
     required this.browserSettings,
+    this.albumMode = false,
     required this.onTap,
   });
 
@@ -274,12 +307,26 @@ class BrowserListItemTileState extends State<BrowserListItemTile> {
 
   @override
   Widget build(BuildContext context) {
+    final double thumbW = widget.albumMode
+        ? (widget.browserSettings.listThumbWidth >
+                widget.browserSettings.listThumbHeight
+            ? widget.browserSettings.listThumbWidth
+            : widget.browserSettings.listThumbHeight)
+        : widget.browserSettings.listThumbWidth;
+    final double thumbH =
+        widget.albumMode ? thumbW : widget.browserSettings.listThumbHeight;
+    final double vPad = widget.albumMode
+        ? (widget.browserSettings.listVerticalPadding < 6
+            ? 6.0
+            : widget.browserSettings.listVerticalPadding)
+        : widget.browserSettings.listVerticalPadding;
+
     return InkWell(
       onTap: widget.onTap,
       child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: 10,
-          vertical: widget.browserSettings.listVerticalPadding,
+          horizontal: widget.albumMode ? 12 : 10,
+          vertical: vPad,
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -287,8 +334,9 @@ class BrowserListItemTileState extends State<BrowserListItemTile> {
             VideoThumbnailBox(
               item: widget.item,
               refreshNonce: widget.refreshNonce,
-              width: widget.browserSettings.listThumbWidth,
-              height: widget.browserSettings.listThumbHeight,
+              width: thumbW,
+              height: thumbH,
+              albumMode: widget.albumMode,
               onLoaded: () {
                 if (mounted) setState(() => _localNonce++);
               },
@@ -436,7 +484,7 @@ class BrowserAlbumCardState extends State<BrowserAlbumCard> {
   }
 
   void _trigger() {
-    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio) {
+    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio || widget.item.isImage) {
       ThumbnailService.instance.markVisible(widget.item.cacheKey);
       _future = ThumbnailService.instance
           .getThumbnail(
@@ -465,7 +513,7 @@ class BrowserAlbumCardState extends State<BrowserAlbumCard> {
 
   @override
   void dispose() {
-    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio) {
+    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio || widget.item.isImage) {
       ThumbnailService.instance.cancelItem(widget.item.cacheKey);
     }
     super.dispose();

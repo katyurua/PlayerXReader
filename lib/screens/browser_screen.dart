@@ -97,6 +97,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   RecentPlayRecord? _globalLatestPlayed;
   final ScrollController _scrollController = ScrollController();
   static final Map<String, double> _savedScrollOffsets = {};
+  VoidCallback? _dismissUnsupportedTip;
 
   String get _dirScrollKey =>
       '${widget.sourceType.name}:${_activeSmbServer?.id ?? ''}:${_activeSmbServer?.share ?? ''}:$_currentPath';
@@ -118,6 +119,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   @override
   void dispose() {
+    _dismissUnsupportedTip?.call();
     _saveCurrentScroll();
     _scrollController.dispose();
     ThumbnailService.instance.cancelPending();
@@ -335,11 +337,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
 
     if (!item.isPlayableMedia) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('不支持此文件格式: ${item.name}')),
-        );
-      }
+      _showUnsupportedFileTip(item.name);
       return;
     }
 
@@ -372,6 +370,67 @@ class _BrowserScreenState extends State<BrowserScreen> {
         });
       }
     }
+  }
+
+  void _showUnsupportedFileTip(String fileName) {
+    _dismissUnsupportedTip?.call();
+    if (!mounted) return;
+    final overlay = Overlay.of(context);
+    late OverlayEntry entry;
+    Timer? timer;
+    bool removed = false;
+
+    void dismiss() {
+      if (removed) return;
+      removed = true;
+      timer?.cancel();
+      if (entry.mounted) {
+        entry.remove();
+      }
+      if (_dismissUnsupportedTip == dismiss) {
+        _dismissUnsupportedTip = null;
+      }
+    }
+
+    entry = OverlayEntry(
+      builder: (ctx) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: dismiss,
+              onPanDown: (_) => dismiss(),
+            ),
+          ),
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: MediaQuery.of(ctx).padding.bottom + 28,
+            child: Center(
+              child: Material(
+                color: const Color(0xFF232938),
+                elevation: 6,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                  child: Text(
+                    '不支持此文件格式: $fileName',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    _dismissUnsupportedTip = dismiss;
+    overlay.insert(entry);
+    timer = Timer(const Duration(seconds: 2), dismiss);
   }
 
   Future<void> _recordCurrentDirVisit() async {
@@ -649,21 +708,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
     return RefreshIndicator(
       onRefresh: () => _loadDirectory(isRefresh: true),
       child: _viewMode == _ViewMode.album
-          ? GridView.builder(
+          ? ListView.separated(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(8),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 0.74,
-              ),
               itemCount: _items.length,
-              itemBuilder: (_, i) => BrowserAlbumCard(
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (_, i) => BrowserListItemTile(
                 item: _items[i],
                 refreshNonce: _refreshNonce,
                 isHighlighted: _isItemHighlighted(_items[i]),
+                browserSettings: _browserSettings,
+                albumMode: true,
                 onTap: () => _openItem(_items[i]),
               ),
             )

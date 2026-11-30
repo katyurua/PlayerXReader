@@ -132,7 +132,7 @@ class ThumbnailService {
 
   Future<void> clearBrokenForItems(List<BrowserItem> items) async {
     for (final item in items) {
-      if (!item.isVideo && !item.isComic && !item.isAudio) continue;
+      if (!item.isVideo && !item.isComic && !item.isAudio && !item.isImage) continue;
       final key = item.cacheKey;
       _failedKeys.remove(key);
       final mem = _memoryCache[key];
@@ -161,7 +161,7 @@ class ThumbnailService {
     int? generation,
     int? forceAtMs,
   }) {
-    if (!item.isVideo && !item.isComic && !item.isAudio) return Future.value(null);
+    if (!item.isVideo && !item.isComic && !item.isAudio && !item.isImage) return Future.value(null);
     if (_pausedForPlayback) return Future.value(null);
     final targetGen = generation ?? _generation;
     if (targetGen != _generation) return Future.value(null);
@@ -179,6 +179,9 @@ class ThumbnailService {
       }
       if (item.isAudio) {
         return _runAudioCoverTask(item, targetGen);
+      }
+      if (item.isImage) {
+        return _runImageThumbTask(item, targetGen);
       }
       final completer = Completer<Uint8List?>();
       _prepareAndEnqueueVideoTask(
@@ -418,6 +421,45 @@ class ThumbnailService {
       await outFile.delete().catchError((_) => outFile);
     }
     return null;
+  }
+
+
+  Future<Uint8List?> _runImageThumbTask(BrowserItem item, int targetGen) async {
+    final key = item.cacheKey;
+    try {
+      if (targetGen != _generation || _pausedForPlayback) return null;
+      final diskBytes = await _readFromDisk(key);
+      if (diskBytes != null && diskBytes.length > 500) {
+        _putMemory(key, diskBytes);
+        return diskBytes;
+      }
+      if (targetGen != _generation || _pausedForPlayback) return null;
+      await _acquireAudioSlot();
+      Uint8List? bytes;
+      try {
+        if (targetGen != _generation || _pausedForPlayback) return null;
+        bytes = await RemoteServerRepository.instance.readFileBytes(
+          item,
+          maxBytes: 20 * 1024 * 1024,
+        );
+      } finally {
+        _releaseAudioSlot();
+      }
+      if (bytes != null && bytes.length > 500 && await _isDecodableImage(bytes)) {
+        _failedKeys.remove(key);
+        _putMemory(key, bytes);
+        unawaited(_writeToDisk(key, bytes));
+        return bytes;
+      }
+      _failedKeys.add(key);
+      return null;
+    } catch (e) {
+      AppLogger.instance.log('THUMB', '图片缩略图读取异常(${item.name}): $e');
+      _failedKeys.add(key);
+      return null;
+    } finally {
+      _inFlight.remove(key);
+    }
   }
 
   Future<Uint8List?> _runComicTask(BrowserItem item, int targetGen) async {
