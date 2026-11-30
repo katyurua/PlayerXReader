@@ -1,6 +1,6 @@
 # PlayerXReader (Flutter + media_kit + SMB / WebDAV)
 
-安卓多媒体与漫画播放器，支持 **SMB 2.0 / 3.0 / 3.1.1**、**WebDAV (HTTP/HTTPS)** 与本地存储浏览，内置流式 HTTP Range 代理、视频与漫画缩略图缓存、流式 CBZ/ZIP 漫画阅读器以及基于 **libmpv (`media_kit`)** 的高清视频播放器。
+轻量级安卓多媒体与漫画播放器，支持 **SMB 2.0 / 3.0 / 3.1.1**、**WebDAV (HTTP/HTTPS)** 与本地存储浏览，内置流式 HTTP Range 代理、视频与漫画缩略图缓存、流式 CBZ/ZIP 漫画阅读器以及基于 **libmpv (`media_kit`)** 的高清视频播放器。
 
 ## 核心功能
 

@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -778,48 +777,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
         children: [
           if (_currentItem.isAudio)
             Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_audioCoverBytes != null)
-                    Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.45),
-                            blurRadius: 24,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_audioCoverBytes != null)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: size.width * 0.85,
+                          maxHeight: size.height * 0.62,
+                        ),
                         child: Image.memory(
                           _audioCoverBytes!,
-                          width: min(size.width, size.height).clamp(160.0, 560.0) * 0.45,
-                          height: min(size.width, size.height).clamp(160.0, 560.0) * 0.45,
-                          fit: BoxFit.cover,
+                          fit: BoxFit.contain,
                           gaplessPlayback: true,
                         ),
+                      )
+                    else
+                      const Icon(
+                        Icons.music_note_rounded,
+                        size: 96,
+                        color: Color(0xFF4F8EF7),
                       ),
-                    )
-                  else
-                    const Icon(
-                      Icons.music_note_rounded,
-                      size: 96,
-                      color: Color(0xFF4F8EF7),
-                    ),
-                  const SizedBox(height: 18),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    child: Text(
+                    const SizedBox(height: 16),
+                    Text(
                       _currentItem.name,
                       style: const TextStyle(color: Colors.white, fontSize: 18),
                       textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             )
           else

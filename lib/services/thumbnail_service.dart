@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
@@ -11,6 +12,7 @@ import '../models/browser_item.dart';
 import '../utils/cache_key_utils.dart';
 import '../models/playback_settings.dart';
 import 'app_logger.dart';
+import 'audio_cover_extractor.dart';
 import 'media_history_service.dart';
 import 'smb_stream_proxy.dart';
 import 'streaming_zip_reader.dart';
@@ -189,6 +191,36 @@ class ThumbnailService {
   }
 
 
+  int _activeAudioCovers = 0;
+  final Queue<Completer<void>> _audioWaiters = Queue();
+
+  Future<void> _acquireAudioSlot() async {
+    if (_activeAudioCovers < 2) {
+      _activeAudioCovers++;
+      return;
+    }
+    final c = Completer<void>();
+    _audioWaiters.add(c);
+    await c.future;
+  }
+
+  void _releaseAudioSlot() {
+    if (_audioWaiters.isNotEmpty) {
+      final next = _audioWaiters.removeFirst();
+      if (!next.isCompleted) next.complete();
+    } else {
+      _activeAudioCovers = (_activeAudioCovers - 1).clamp(0, 2);
+    }
+  }
+
+  static const _directParsedAudioExts = {
+    '.mp3',
+    '.flac',
+    '.m4a',
+    '.alac',
+    '.aac',
+  };
+
   /// 供播放器在播放音频时直接读取或提取内嵌专辑封面（不受后台队列暂停标志限制）。
   Future<Uint8List?> getAudioCoverForPlayer(BrowserItem item) async {
     if (!item.isAudio) return null;
@@ -201,7 +233,7 @@ class ThumbnailService {
       return diskBytes;
     }
     if (_failedKeys.contains(key)) return null;
-    final bytes = await _extractAudioCoverWithFfmpeg(
+    final bytes = await _extractAudioCoverFast(
       item,
       targetGen: _generation,
       allowDuringPlayback: true,
@@ -227,11 +259,20 @@ class ThumbnailService {
         return diskBytes;
       }
       if (targetGen != _generation || _pausedForPlayback) return null;
-      final bytes = await _extractAudioCoverWithFfmpeg(
-        item,
-        targetGen: targetGen,
-        allowDuringPlayback: false,
-      );
+
+      await _acquireAudioSlot();
+      Uint8List? bytes;
+      try {
+        if (targetGen != _generation || _pausedForPlayback) return null;
+        bytes = await _extractAudioCoverFast(
+          item,
+          targetGen: targetGen,
+          allowDuringPlayback: false,
+        );
+      } finally {
+        _releaseAudioSlot();
+      }
+
       if (bytes != null && bytes.length > 500) {
         _failedKeys.remove(key);
         _putMemory(key, bytes);
@@ -253,6 +294,50 @@ class ThumbnailService {
     }
   }
 
+  /// 优先用纯 Dart 按需字节解析器提取 ID3v2 / FLAC / MP4 封面（仅读取几十 KB，毫秒级完成）；
+  /// 仅当格式不在直解列表时才降级到轻量 FFmpeg 探测（严格限制探测字节数且关闭播放预读）。
+  Future<bool> _isDecodableImage(Uint8List bytes) async {
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      frame.image.dispose();
+      codec.dispose();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Uint8List?> _extractAudioCoverFast(
+    BrowserItem item, {
+    required int targetGen,
+    required bool allowDuringPlayback,
+  }) async {
+    final direct = await AudioCoverExtractor.extract(item);
+    if (direct != null && direct.length > 500) {
+      if (await _isDecodableImage(direct)) {
+        return direct;
+      }
+      AppLogger.instance.log(
+        'THUMB',
+        '原图封面解码异常，降级为 FFmpeg 重编码兜底: ${item.name}',
+      );
+      return _extractAudioCoverWithFfmpeg(
+        item,
+        targetGen: targetGen,
+        allowDuringPlayback: allowDuringPlayback,
+      );
+    }
+    if (_directParsedAudioExts.contains(item.extension)) {
+      return null;
+    }
+    return _extractAudioCoverWithFfmpeg(
+      item,
+      targetGen: targetGen,
+      allowDuringPlayback: allowDuringPlayback,
+    );
+  }
+
   Future<Uint8List?> _extractAudioCoverWithFfmpeg(
     BrowserItem item, {
     required int targetGen,
@@ -268,7 +353,7 @@ class ThumbnailService {
             serverId: item.smbServerId!,
             smbPath: item.path,
             size: item.size,
-            isThumbnail: !allowDuringPlayback,
+            isThumbnail: true,
             isWebDav: item.sourceType == MediaSourceType.webdav,
           );
 
@@ -278,8 +363,8 @@ class ThumbnailService {
     final args = <String>[
       '-hide_banner',
       '-loglevel', 'warning',
-      '-probesize', '2097152',
-      '-analyzeduration', '1000000',
+      '-probesize', '262144',
+      '-analyzeduration', '200000',
       '-i', src,
       '-map', '0:v:0',
       '-an', '-sn', '-dn',
