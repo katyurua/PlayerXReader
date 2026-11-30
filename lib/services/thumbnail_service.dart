@@ -394,11 +394,13 @@ class ThumbnailService {
     if (item.sourceType == MediaSourceType.local) {
       src = item.path;
     } else {
+      final isWebDav = item.sourceType == MediaSourceType.webdav;
       final preSw = Stopwatch()..start();
       await SmbStreamProxy.instance.prewarmContainerIndex(
         serverId: item.smbServerId!,
         smbPath: item.path,
         totalSize: item.size,
+        isWebDav: isWebDav,
       );
       AppLogger.instance.log(
         'THUMB',
@@ -409,6 +411,7 @@ class ThumbnailService {
         smbPath: item.path,
         size: item.size,
         isThumbnail: true,
+        isWebDav: isWebDav,
       );
     }
 

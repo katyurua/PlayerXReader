@@ -4,6 +4,7 @@ import '../models/smb_server.dart';
 import '../services/app_database.dart';
 import '../services/media_history_service.dart';
 import '../services/secure_storage_service.dart';
+import '../services/webdav_service.dart';
 import 'browser_screen.dart';
 import 'player_screen.dart';
 
@@ -40,6 +41,7 @@ Future<SmbServerConfig?> _resolveSmbServer(
     return SmbServerConfig(
       id: '${matched.id}_$share',
       name: matched.name,
+      protocol: matched.protocol,
       host: matched.host,
       port: matched.port,
       share: share,
@@ -47,6 +49,8 @@ Future<SmbServerConfig?> _resolveSmbServer(
       password: matched.password,
       domain: matched.domain,
       requireEncryption: matched.requireEncryption,
+      useHttps: matched.useHttps,
+      allowInsecureCert: matched.allowInsecureCert,
     );
   }
   return matched;
@@ -112,18 +116,22 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
     if (!mounted) return;
     if (server == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未找到对应的 SMB 服务器配置，可能已被删除')),
+        const SnackBar(content: Text('未找到对应的网络服务器配置，可能已被删除')),
       );
       return;
+    }
+    if (server.isWebDav) {
+      WebDavService.instance.registerConfig(server);
     }
     await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => BrowserScreen(
-          title: server.share.isEmpty
+          title: server.isWebDav || server.share.isEmpty
               ? server.name
               : '${server.name} (${server.share})',
-          sourceType: MediaSourceType.smb,
+          sourceType:
+              server.isWebDav ? MediaSourceType.webdav : MediaSourceType.smb,
           initialPath: r.dirPath,
           smbServer: server,
         ),
@@ -193,9 +201,14 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
                     final r = _records[i];
                     final checked = _selectedKeys.contains(r.visitKey);
                     final isSmb = r.sourceType == 'smb';
-                    final displayPath = isSmb
-                        ? '/${r.smbShare ?? ''}${r.dirPath.isEmpty ? '' : '/${r.dirPath}'}'
-                        : r.dirPath;
+                    final isWebDav = r.sourceType == 'webdav';
+                    final displayPath = isWebDav
+                        ? (r.dirPath.isEmpty ? '/' : '/${r.dirPath}')
+                        : isSmb
+                            ? '/${r.smbShare ?? ''}${r.dirPath.isEmpty ? '' : '/${r.dirPath}'}'
+                            : r.dirPath;
+                    final sourceLabel =
+                        isWebDav ? 'WebDAV' : (isSmb ? 'SMB' : '本地');
                     return ListTile(
                       leading: _selecting
                           ? Checkbox(
@@ -211,9 +224,11 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
                               },
                             )
                           : Icon(
-                              isSmb
-                                  ? Icons.folder_shared_rounded
-                                  : Icons.folder_rounded,
+                              isWebDav
+                                  ? Icons.cloud_outlined
+                                  : isSmb
+                                      ? Icons.folder_shared_rounded
+                                      : Icons.folder_rounded,
                               color: const Color(0xFFFFC857),
                             ),
                       title: Text(
@@ -222,7 +237,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
-                        '${isSmb ? "SMB" : "本地"} · $displayPath · ${_fmtHistoryTime(r.visitedAt)}',
+                        '$sourceLabel · $displayPath · ${_fmtHistoryTime(r.visitedAt)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 12),
@@ -302,15 +317,23 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
 
   Future<void> _playRecord(RecentPlayRecord r) async {
     final isSmb = r.sourceType == 'smb';
+    final isWebDav = r.sourceType == 'webdav';
     String? activeServerId = r.smbServerId;
-    if (isSmb) {
+    MediaSourceType srcType = MediaSourceType.local;
+    if (isSmb || isWebDav) {
       final server = await _resolveSmbServer(r.smbServerId, r.smbShare);
       if (!mounted) return;
       if (server == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('未找到对应的 SMB 服务器配置，无法播放')),
+          const SnackBar(content: Text('未找到对应的网络服务器配置，无法播放')),
         );
         return;
+      }
+      if (server.isWebDav) {
+        WebDavService.instance.registerConfig(server);
+        srcType = MediaSourceType.webdav;
+      } else {
+        srcType = MediaSourceType.smb;
       }
       activeServerId = server.id;
     }
@@ -320,7 +343,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
       path: r.itemPath,
       isDirectory: false,
       size: r.fileSize,
-      sourceType: isSmb ? MediaSourceType.smb : MediaSourceType.local,
+      sourceType: srcType,
       smbServerId: activeServerId,
     );
     await Navigator.push(
@@ -393,13 +416,16 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
                     final r = _records[i];
                     final checked = _selectedKeys.contains(r.cacheKey);
                     final isSmb = r.sourceType == 'smb';
+                    final isWebDav = r.sourceType == 'webdav';
                     final progressStr = MediaProgress(
                       positionMs: r.positionMs,
                       durationMs: r.durationMs,
                     ).displayText;
-                    final pathLabel = isSmb
-                        ? '/${r.smbShare ?? ''}/${r.itemPath}'
-                        : r.itemPath;
+                    final pathLabel = isWebDav
+                        ? 'WebDAV · /${r.itemPath}'
+                        : isSmb
+                            ? '/${r.smbShare ?? ''}/${r.itemPath}'
+                            : r.itemPath;
                     return ListTile(
                       leading: _selecting
                           ? Checkbox(

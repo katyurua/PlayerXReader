@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -8,6 +9,7 @@ import '../models/smb_server.dart';
 import '../services/app_database.dart';
 import '../services/media_history_service.dart';
 import '../services/smb_service.dart';
+import '../services/webdav_service.dart';
 import '../services/app_logger.dart';
 import 'package:flutter/services.dart';
 import '../services/app_logger.dart';
@@ -165,6 +167,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
             loaded.add(item);
           }
         }
+      } else if (widget.sourceType == MediaSourceType.webdav) {
+        final srv = _activeSmbServer!;
+        loaded = await WebDavService.instance.listDirectory(srv, _currentPath);
       } else {
         final srv = _activeSmbServer!;
         if (srv.share.isEmpty) {
@@ -198,7 +203,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
         loaded.where((e) => e.isPlayableMedia).map((e) => e.cacheKey),
       );
       final globalLatest = await MediaHistoryService.instance.getGlobalLatestPlayed();
-      await _recordCurrentDirVisit();
       if (mounted) {
         setState(() {
           _items = loaded;
@@ -325,6 +329,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       return;
     }
 
+    unawaited(_recordCurrentDirVisit());
     final playlist = _items.where((e) => e.isPlayableMedia).toList();
     final idx = playlist.indexWhere((e) => e.path == item.path);
     await Navigator.push(
@@ -353,7 +358,24 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _recordCurrentDirVisit() async {
     try {
-      if (widget.sourceType == MediaSourceType.smb) {
+      if (widget.sourceType == MediaSourceType.webdav) {
+        final srv = _activeSmbServer;
+        if (srv == null) return;
+        final dirName = _currentPath.isEmpty
+            ? srv.name
+            : _currentPath.split('/').last;
+        await AppDatabase.instance.recordRecentVisit(
+          RecentVisitRecord(
+            visitKey: _dirScrollKey,
+            title: dirName,
+            sourceType: 'webdav',
+            smbServerId: srv.id,
+            smbShare: srv.share,
+            dirPath: _currentPath,
+            visitedAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      } else if (widget.sourceType == MediaSourceType.smb) {
         final srv = _activeSmbServer;
         if (srv == null || srv.share.isEmpty) return;
         final dirName = _currentPath.isEmpty
@@ -398,7 +420,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (g == null || g.itemPath.isEmpty) return false;
     if (g.sourceType != widget.sourceType.name) return false;
 
-    if (widget.sourceType == MediaSourceType.smb) {
+    if (widget.sourceType == MediaSourceType.webdav) {
+      final srv = _activeSmbServer;
+      if (srv == null || _currentPath.isEmpty) return false;
+      if (g.smbServerId != srv.id) return false;
+    } else if (widget.sourceType == MediaSourceType.smb) {
       final srv = _activeSmbServer;
       // 顶级目录（\ 共享列表）不高亮
       if (srv == null || srv.share.isEmpty) return false;

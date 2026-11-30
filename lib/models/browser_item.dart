@@ -1,4 +1,4 @@
-enum MediaSourceType { local, smb }
+enum MediaSourceType { local, smb, webdav }
 
 class BrowserItem {
   final String name;
@@ -50,8 +50,9 @@ class BrowserItem {
   bool get isPlayableMedia => isVideo || isAudio;
   bool get isSupported => isDirectory || isVideo || isAudio || isComic;
 
-  String get cacheKey =>
-      sourceType == MediaSourceType.local ? 'local:$path' : 'smb:${smbServerId ?? ''}:$path:$size';
+  String get cacheKey => sourceType == MediaSourceType.local
+      ? 'local:$path'
+      : '${sourceType.name}:${smbServerId ?? ''}:$path:$size';
 
   String get formattedSize {
     if (isDirectory) return '';

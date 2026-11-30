@@ -4,9 +4,11 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:dart_smb2/dart_smb2.dart';
+import '../models/smb_server.dart';
 import '../models/smb_settings.dart';
 import 'app_logger.dart';
 import 'smb_service.dart';
+import 'webdav_service.dart';
 import 'thumbnail_service.dart';
 
 class SmbStreamProxy {
@@ -62,29 +64,33 @@ class SmbStreamProxy {
     required String smbPath,
     required int size,
     bool isThumbnail = false,
+    bool isWebDav = false,
   }) {
     final encodedPath = Uri.encodeComponent(smbPath);
     final encodedId = Uri.encodeComponent(serverId);
     final thumbParam = isThumbnail ? '&thumb=1' : '';
-    return 'http://127.0.0.1:$port/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam';
+    final protoParam = isWebDav ? '&proto=webdav' : '';
+    return 'http://127.0.0.1:$port/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$protoParam';
   }
 
   Future<Uint8List> _readBlock(
-    Smb2Pool pool,
+    Smb2Pool? pool,
     String serverId,
     String smbPath,
     int blockIndex,
     int totalSize, {
     bool readAhead = true,
     int? playGen,
+    SmbServerConfig? webDavConfig,
   }) async {
     if (playGen != null && playGen != _playbackGeneration) return Uint8List(0);
-    final key = '$serverId|$smbPath|$_blockSize|$blockIndex';
+    final key = '${webDavConfig != null ? "dav" : "smb"}|$serverId|$smbPath|$_blockSize|$blockIndex';
     final cached = _blockCache.remove(key);
     if (cached != null) {
       _blockCache[key] = cached;
       if (readAhead && (playGen == null || playGen == _playbackGeneration)) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize, playGen: playGen);
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize,
+            playGen: playGen, webDavConfig: webDavConfig);
       }
       return cached;
     }
@@ -96,11 +102,18 @@ class SmbStreamProxy {
       final offset = blockIndex * _blockSize;
       if (offset >= totalSize) return Uint8List(0);
       final toRead = min(_blockSize, totalSize - offset);
-      final bytes = await pool.readFileRange(
-        smbPath,
-        offset: offset,
-        length: toRead,
-      );
+      final bytes = webDavConfig != null
+          ? await WebDavService.instance.readRange(
+              webDavConfig,
+              smbPath,
+              offset: offset,
+              length: toRead,
+            )
+          : await pool!.readFileRange(
+              smbPath,
+              offset: offset,
+              length: toRead,
+            );
       if (_blockCache.length >= _maxCachedBlocks) {
         _blockCache.remove(_blockCache.keys.first);
       }
@@ -112,7 +125,8 @@ class SmbStreamProxy {
     try {
       final data = await future;
       if (readAhead && data.isNotEmpty && (playGen == null || playGen == _playbackGeneration)) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize, playGen: playGen);
+        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize,
+            playGen: playGen, webDavConfig: webDavConfig);
       }
       return data;
     } finally {
@@ -121,18 +135,19 @@ class SmbStreamProxy {
   }
 
   void _triggerReadAhead(
-    Smb2Pool pool,
+    Smb2Pool? pool,
     String serverId,
     String smbPath,
     int currentBlock,
     int totalSize, {
     int? playGen,
+    SmbServerConfig? webDavConfig,
   }) {
     for (int i = 1; i <= _readAheadBlocks; i++) {
       if (playGen != null && playGen != _playbackGeneration) break;
       final nextBlock = currentBlock + i;
       if (nextBlock * _blockSize >= totalSize) break;
-      final key = '$serverId|$smbPath|$_blockSize|$nextBlock';
+      final key = '${webDavConfig != null ? "dav" : "smb"}|$serverId|$smbPath|$_blockSize|$nextBlock';
       if (_blockCache.containsKey(key) || _inFlightBlocks.containsKey(key)) {
         continue;
       }
@@ -144,19 +159,22 @@ class SmbStreamProxy {
           nextBlock,
           totalSize,
           readAhead: false,
+          playGen: playGen,
+          webDavConfig: webDavConfig,
         ).catchError((_) => Uint8List(0)),
       );
     }
   }
 
   Future<Uint8List> _readSlice(
-    Smb2Pool pool,
+    Smb2Pool? pool,
     String serverId,
     String smbPath,
     int offset,
     int length,
-    int totalSize,
-  ) async {
+    int totalSize, {
+    SmbServerConfig? webDavConfig,
+  }) async {
     if (offset >= totalSize || length <= 0) return Uint8List(0);
     final end = min(totalSize, offset + length);
     final out = BytesBuilder(copy: false);
@@ -171,6 +189,7 @@ class SmbStreamProxy {
         bIdx,
         totalSize,
         readAhead: false,
+        webDavConfig: webDavConfig,
       );
       if (block.isEmpty || bOff >= block.length) break;
       final take = min(end - cur, block.length - bOff);
@@ -184,10 +203,14 @@ class SmbStreamProxy {
     required String serverId,
     required String smbPath,
     required int totalSize,
+    bool isWebDav = false,
   }) async {
     if (totalSize <= 0 || ThumbnailService.instance.isPausedForPlayback) return;
-    final pool = SmbService.instance.getCachedPool(serverId);
-    if (pool == null) return;
+    final SmbServerConfig? webDavConfig =
+        isWebDav ? WebDavService.instance.getConfig(serverId) : null;
+    final Smb2Pool? pool =
+        isWebDav ? null : SmbService.instance.getCachedPool(serverId);
+    if (pool == null && webDavConfig == null) return;
 
     try {
       final lower = smbPath.toLowerCase();
@@ -406,6 +429,7 @@ class SmbStreamProxy {
       final smbPath = req.uri.queryParameters['path'];
       final sizeParam = int.tryParse(req.uri.queryParameters['size'] ?? '');
       final isThumb = req.uri.queryParameters['thumb'] == '1';
+      final isWebDav = req.uri.queryParameters['proto'] == 'webdav';
 
       if (serverId == null || smbPath == null) {
         req.response.statusCode = HttpStatus.badRequest;
@@ -413,14 +437,17 @@ class SmbStreamProxy {
         return;
       }
 
-      final pool = SmbService.instance.getCachedPool(serverId);
-      if (pool == null) {
+      final SmbServerConfig? webDavConfig =
+          isWebDav ? WebDavService.instance.getConfig(serverId) : null;
+      final Smb2Pool? pool =
+          isWebDav ? null : SmbService.instance.getCachedPool(serverId);
+      if (pool == null && webDavConfig == null) {
         req.response.statusCode = HttpStatus.serviceUnavailable;
         await req.response.close();
         return;
       }
 
-      final totalSize = sizeParam ?? (await pool.stat(smbPath)).size;
+      final totalSize = sizeParam ?? (pool != null ? (await pool.stat(smbPath)).size : 0);
       final mime = _guessMimeType(smbPath);
       final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
 
@@ -505,6 +532,7 @@ class SmbStreamProxy {
             offset,
             toRead,
             totalSize,
+            webDavConfig: webDavConfig,
           );
           if (chunk.isEmpty || clientClosed) break;
           req.response.add(chunk);
@@ -525,6 +553,7 @@ class SmbStreamProxy {
             totalSize,
             readAhead: true,
             playGen: playGen,
+            webDavConfig: webDavConfig,
           );
           if (block.isEmpty || bOff >= block.length || clientClosed || playGen != _playbackGeneration) break;
           final take = min(end - offset + 1, block.length - bOff);
