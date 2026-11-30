@@ -44,11 +44,38 @@ class BrowserItem {
     return ext.startsWith('.') ? ext.substring(1).toUpperCase() : ext.toUpperCase();
   }
 
+  static const _hiddenSystemDirs = <String>{
+    r'$recycle.bin',
+    'system volume information',
+    'recycler',
+    'recycled',
+    'config.msi',
+    'lost+found',
+    '@eadir',
+    '#recycle',
+    '#snapshot',
+    'msdownld.tmp',
+  };
+
+  /// 过滤 Windows / NAS / macOS 默认隐藏的系统目录与元数据文件夹。
+  static bool isHiddenSystemEntry(String name, {bool isDirectory = true}) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed == '.' || trimmed == '..') return true;
+    if (trimmed.startsWith('.')) return true;
+    final lower = trimmed.toLowerCase();
+    if (_hiddenSystemDirs.contains(lower)) return true;
+    if (isDirectory && lower.startsWith(r'$')) return true;
+    return false;
+  }
+
   bool get isVideo => !isDirectory && _videoExtensions.contains(extension);
   bool get isAudio => !isDirectory && _audioExtensions.contains(extension);
   bool get isComic => !isDirectory && _comicExtensions.contains(extension);
   bool get isPlayableMedia => isVideo || isAudio;
-  bool get isSupported => isDirectory || isVideo || isAudio || isComic;
+  bool get isSupported {
+    if (isHiddenSystemEntry(name, isDirectory: isDirectory)) return false;
+    return isDirectory || isVideo || isAudio || isComic;
+  }
 
   String get cacheKey => sourceType == MediaSourceType.local
       ? 'local:$path'
