@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/playback_settings.dart';
+import '../../services/thumbnail_service.dart';
 
 class PlaybackSettingsScreen extends StatefulWidget {
   const PlaybackSettingsScreen({super.key});

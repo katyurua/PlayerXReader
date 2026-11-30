@@ -15,6 +15,7 @@ import '../services/app_logger.dart';
 import '../services/media_history_service.dart';
 import '../services/remote_server_repository.dart';
 import '../services/smb_stream_proxy.dart';
+import '../services/thumbnail_service.dart';
 import '../widgets/player_sheets.dart';
 
 class PlayerScreen extends StatefulWidget {
