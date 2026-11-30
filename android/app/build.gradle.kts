@@ -7,7 +7,7 @@ plugins {
 }
 
 extensions.configure<ApplicationExtension>("android") {
-    namespace = "com.example.smb_video_player"
+    namespace = "com.katyurua.playerxreader"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -17,7 +17,7 @@ extensions.configure<ApplicationExtension>("android") {
     }
 
     defaultConfig {
-        applicationId = "com.example.smb_video_player"
+        applicationId = "com.katyurua.playerxreader"
         minSdk = 24
         targetSdk = 36
         versionCode = 1

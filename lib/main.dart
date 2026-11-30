@@ -18,7 +18,7 @@ class SmbVideoPlayerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'SMB Video Player',
+      title: 'PlayerXReader',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,

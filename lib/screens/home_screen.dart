@@ -118,7 +118,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('SMB 视频播放器'),
+        title: const Text('PlayerXReader'),
         actions: [
           IconButton(
             icon: const Icon(Icons.add_rounded),

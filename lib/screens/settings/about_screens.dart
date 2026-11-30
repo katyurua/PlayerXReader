@@ -66,7 +66,7 @@ class LicensesScreen extends StatelessWidget {
           FilledButton.tonalIcon(
             onPressed: () => showLicensePage(
               context: context,
-              applicationName: 'SMB Video Player',
+              applicationName: 'PlayerXReader',
               applicationVersion: '1.0.0',
             ),
             icon: const Icon(Icons.list_alt_rounded),
@@ -97,7 +97,7 @@ class AboutScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'SMB Video Player',
+                    'PlayerXReader',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                   ),
                   SizedBox(height: 6),
