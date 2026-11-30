@@ -751,6 +751,16 @@ class _MediaMetaSubtitleState extends State<_MediaMetaSubtitle> {
     if (mounted) setState(() => _progress = p);
   }
 
+  String _fmtModified(DateTime dt) {
+    final l = dt.toLocal();
+    final y = l.year.toString().padLeft(4, '0');
+    final m = l.month.toString().padLeft(2, '0');
+    final d = l.day.toString().padLeft(2, '0');
+    final hh = l.hour.toString().padLeft(2, '0');
+    final mm = l.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.item.isDirectory) {
