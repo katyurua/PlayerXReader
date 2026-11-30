@@ -103,19 +103,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     );
 
-    _enterFullscreenLandscape();
+    _enterSavedFullscreenOrientation();
     _initBrightness();
     _bindStreams();
     _initAndOpen();
     _resetHideTimer();
   }
 
-  Future<void> _enterFullscreenLandscape() async {
+  Future<void> _enterSavedFullscreenOrientation() async {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+    final saved = await AppDatabase.instance.getKv('player_landscape_v1');
+    final landscape = saved != 'false';
+    _isLandscape = landscape;
+    if (landscape) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+    }
   }
 
   Future<void> _restoreOrientation() async {
@@ -465,6 +474,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _toggleOrientation() async {
     _isLandscape = !_isLandscape;
+    await AppDatabase.instance.setKv('player_landscape_v1', _isLandscape.toString());
     if (_isLandscape) {
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
@@ -475,6 +485,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         DeviceOrientation.portraitUp,
       ]);
     }
+    AppLogger.instance.log('PLAYER', '切换屏幕方向: ${_isLandscape ? "横屏" : "竖屏"}');
     _resetHideTimer();
   }
 

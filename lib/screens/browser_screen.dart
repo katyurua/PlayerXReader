@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../models/browser_item.dart';
 import '../models/browser_settings.dart';
 import '../models/smb_server.dart';
+import '../services/app_database.dart';
 import '../services/media_history_service.dart';
 import '../services/smb_service.dart';
 import '../services/app_logger.dart';
@@ -16,6 +18,49 @@ import 'comic_reader_screen.dart';
 import 'player_screen.dart';
 
 enum _SortMode { name, size, date }
+
+class _DirSortConfig {
+  final _SortMode mode;
+  final bool ascending;
+  final bool foldersFirst;
+
+  const _DirSortConfig({
+    this.mode = _SortMode.name,
+    this.ascending = true,
+    this.foldersFirst = true,
+  });
+
+  _DirSortConfig copyWith({
+    _SortMode? mode,
+    bool? ascending,
+    bool? foldersFirst,
+  }) {
+    return _DirSortConfig(
+      mode: mode ?? this.mode,
+      ascending: ascending ?? this.ascending,
+      foldersFirst: foldersFirst ?? this.foldersFirst,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'mode': mode.name,
+        'ascending': ascending,
+        'foldersFirst': foldersFirst,
+      };
+
+  factory _DirSortConfig.fromJson(Map<String, dynamic> json) {
+    final modeStr = json['mode'] as String?;
+    final mode = _SortMode.values.firstWhere(
+      (e) => e.name == modeStr,
+      orElse: () => _SortMode.name,
+    );
+    return _DirSortConfig(
+      mode: mode,
+      ascending: json['ascending'] as bool? ?? (mode == _SortMode.name),
+      foldersFirst: json['foldersFirst'] as bool? ?? true,
+    );
+  }
+}
 
 enum _ViewMode { list, grid, bookshelf }
 
@@ -46,7 +91,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   String? _error;
   _ViewMode _viewMode = _ViewMode.list;
   BrowserSettings _browserSettings = const BrowserSettings();
-  _SortMode _sortMode = _SortMode.name;
+  _DirSortConfig _sortConfig = const _DirSortConfig();
+  static final Map<String, _DirSortConfig> _savedSortConfigs = {};
   int _refreshNonce = 0;
   String? _latestPlayedKey;
   final ScrollController _scrollController = ScrollController();
@@ -141,6 +187,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           );
         }
       }
+      await _loadDirSortConfig();
       _sortItems(loaded);
       await StreamingZipReader.preloadNonComicFlags(loaded);
       if (isRefresh) {
@@ -174,21 +221,61 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
+  Future<void> _loadDirSortConfig() async {
+    final key = _dirScrollKey;
+    final cached = _savedSortConfigs[key];
+    if (cached != null) {
+      _sortConfig = cached;
+      return;
+    }
+    try {
+      final raw = await AppDatabase.instance.getKv('dir_sort_$key');
+      if (raw != null && raw.isNotEmpty) {
+        final cfg = _DirSortConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+        _savedSortConfigs[key] = cfg;
+        _sortConfig = cfg;
+        return;
+      }
+    } catch (_) {}
+    _sortConfig = const _DirSortConfig();
+  }
+
+  Future<void> _updateDirSortConfig(_DirSortConfig next) async {
+    final key = _dirScrollKey;
+    _savedSortConfigs[key] = next;
+    setState(() {
+      _sortConfig = next;
+      _sortItems(_items);
+    });
+    await AppDatabase.instance.setKv('dir_sort_$key', jsonEncode(next.toJson()));
+  }
+
   void _sortItems(List<BrowserItem> list) {
     list.sort((a, b) {
-      if (a.isDirectory != b.isDirectory) {
+      if (_sortConfig.foldersFirst && a.isDirectory != b.isDirectory) {
         return a.isDirectory ? -1 : 1;
       }
-      switch (_sortMode) {
+      int cmp;
+      switch (_sortConfig.mode) {
         case _SortMode.name:
-          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          break;
         case _SortMode.size:
-          return b.size.compareTo(a.size);
+          cmp = a.size.compareTo(b.size);
+          if (cmp == 0) {
+            cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          }
+          break;
         case _SortMode.date:
           final ad = a.modified ?? DateTime(1970);
           final bd = b.modified ?? DateTime(1970);
-          return bd.compareTo(ad);
+          cmp = ad.compareTo(bd);
+          if (cmp == 0) {
+            cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          }
+          break;
       }
+      return _sortConfig.ascending ? cmp : -cmp;
     });
   }
 
@@ -316,19 +403,78 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     .values[(_viewMode.index + 1) % _ViewMode.values.length];
               }),
             ),
-            PopupMenuButton<_SortMode>(
+            PopupMenuButton<String>(
               icon: const Icon(Icons.sort_rounded),
-              onSelected: (mode) {
-                setState(() {
-                  _sortMode = mode;
-                  _sortItems(_items);
-                });
+              tooltip: '排序设置（当前目录独立）',
+              onSelected: (val) {
+                if (val == 'folders_first') {
+                  _updateDirSortConfig(
+                    _sortConfig.copyWith(foldersFirst: !_sortConfig.foldersFirst),
+                  );
+                  return;
+                }
+                final targetMode = _SortMode.values.firstWhere((m) => m.name == val);
+                if (_sortConfig.mode == targetMode) {
+                  _updateDirSortConfig(
+                    _sortConfig.copyWith(ascending: !_sortConfig.ascending),
+                  );
+                } else {
+                  _updateDirSortConfig(
+                    _sortConfig.copyWith(
+                      mode: targetMode,
+                      ascending: targetMode == _SortMode.name,
+                    ),
+                  );
+                }
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: _SortMode.name, child: Text('按名称排序')),
-                PopupMenuItem(value: _SortMode.size, child: Text('按大小排序')),
-                PopupMenuItem(value: _SortMode.date, child: Text('按修改时间排序')),
-              ],
+              itemBuilder: (_) {
+                Widget buildSortRow(String label, _SortMode mode) {
+                  final active = _sortConfig.mode == mode;
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                          ),
+                        ),
+                      ),
+                      if (active) ...[
+                        const SizedBox(width: 8),
+                        Icon(
+                          _sortConfig.ascending
+                              ? Icons.arrow_upward_rounded
+                              : Icons.arrow_downward_rounded,
+                          size: 16,
+                          color: const Color(0xFF4F8EF7),
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          _sortConfig.ascending ? '升序' : '降序',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF4F8EF7),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                }
+
+                return [
+                  PopupMenuItem(value: 'name', child: buildSortRow('名称', _SortMode.name)),
+                  PopupMenuItem(value: 'size', child: buildSortRow('大小', _SortMode.size)),
+                  PopupMenuItem(value: 'date', child: buildSortRow('修改日期', _SortMode.date)),
+                  const PopupMenuDivider(),
+                  CheckedPopupMenuItem<String>(
+                    value: 'folders_first',
+                    checked: _sortConfig.foldersFirst,
+                    child: const Text('文件夹始终置顶'),
+                  ),
+                ];
+              },
             ),
           ],
         ),
@@ -497,6 +643,16 @@ class _VideoThumbnailBoxState extends State<_VideoThumbnailBox> {
     }
   }
 
+  String _fmtModified(DateTime dt) {
+    final l = dt.toLocal();
+    final y = l.year.toString().padLeft(4, '0');
+    final m = l.month.toString().padLeft(2, '0');
+    final d = l.day.toString().padLeft(2, '0');
+    final hh = l.hour.toString().padLeft(2, '0');
+    final mm = l.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.item.isDirectory) {
@@ -605,9 +761,19 @@ class _MediaMetaSubtitleState extends State<_MediaMetaSubtitle> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(widget.item.formattedSize, style: const TextStyle(fontSize: 12)),
+            const Spacer(),
+            if (widget.item.modified != null) ...[
+              Text(
+                _fmtModified(widget.item.modified!),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.outline,
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
             Text(
               widget.item.formatLabel,
               style: TextStyle(
