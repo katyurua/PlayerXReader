@@ -33,9 +33,10 @@ class AudioCoverExtractor {
           return Uint8List(0);
         }
         final toRead = min(length, totalSize - offset);
-        if (raf != null) {
-          await raf.setPosition(offset);
-          return await raf.read(toRead);
+        final localRaf = raf;
+        if (localRaf != null) {
+          await localRaf.setPosition(offset);
+          return await localRaf.read(toRead);
         }
         return RemoteServerRepository.instance.readRemoteRange(
           item,
