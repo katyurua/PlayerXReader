@@ -221,33 +221,49 @@ class SmbStreamProxy {
         0,
         totalSize,
         readAhead: false,
+        webDavConfig: webDavConfig,
       );
       if (head.length < 16) return;
 
       if (lower.endsWith('.mp4') ||
           lower.endsWith('.m4v') ||
           lower.endsWith('.mov')) {
-        await _prewarmMp4(pool, serverId, smbPath, head, totalSize);
+        await _prewarmMp4(
+          pool,
+          serverId,
+          smbPath,
+          head,
+          totalSize,
+          webDavConfig: webDavConfig,
+        );
       } else if (lower.endsWith('.mkv') || lower.endsWith('.webm')) {
-        await _prewarmMkv(pool, serverId, smbPath, head, totalSize);
+        await _prewarmMkv(
+          pool,
+          serverId,
+          smbPath,
+          head,
+          totalSize,
+          webDavConfig: webDavConfig,
+        );
       }
     } catch (_) {}
   }
 
   Future<void> _prewarmMp4(
-    Smb2Pool pool,
+    Smb2Pool? pool,
     String serverId,
     String smbPath,
     Uint8List head,
-    int totalSize,
-  ) async {
+    int totalSize, {
+    SmbServerConfig? webDavConfig,
+  }) async {
     int offset = 0;
     int steps = 0;
     while (offset + 8 <= totalSize && steps < 12) {
       steps++;
       final header = offset + 16 <= head.length
           ? Uint8List.sublistView(head, offset, offset + 16)
-          : await _readSlice(pool, serverId, smbPath, offset, 16, totalSize);
+          : await _readSlice(pool, serverId, smbPath, offset, 16, totalSize, webDavConfig: webDavConfig);
       if (header.length < 8) break;
 
       final bd = ByteData.sublistView(header);
@@ -263,7 +279,7 @@ class SmbStreamProxy {
 
       if (type == 'moov') {
         final warmLen = min(boxSize, 512 * 1024);
-        await _readSlice(pool, serverId, smbPath, offset, warmLen, totalSize);
+        await _readSlice(pool, serverId, smbPath, offset, warmLen, totalSize, webDavConfig: webDavConfig);
         break;
       }
       offset += boxSize;
@@ -271,12 +287,13 @@ class SmbStreamProxy {
   }
 
   Future<void> _prewarmMkv(
-    Smb2Pool pool,
+    Smb2Pool? pool,
     String serverId,
     String smbPath,
     Uint8List head,
-    int totalSize,
-  ) async {
+    int totalSize, {
+    SmbServerConfig? webDavConfig,
+  }) async {
     if (head.length < 32 ||
         head[0] != 0x1A ||
         head[1] != 0x45 ||
@@ -326,6 +343,7 @@ class SmbStreamProxy {
               absCues,
               256 * 1024,
               totalSize,
+              webDavConfig: webDavConfig,
             );
           }
         }
