@@ -1,4 +1,6 @@
+import 'dart:math';
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -45,6 +47,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _isLongPress2x = false;
   bool _isExiting = false;
   bool _openingMedia = false;
+  Uint8List? _audioCoverBytes;
   bool _isSpeedLocked = false;
   bool _longPressHandledToggle = false;
   Timer? _hintClearTimer;
@@ -241,9 +244,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  Future<void> _loadAudioCover(BrowserItem item) async {
+    final bytes = await ThumbnailService.instance.getAudioCoverForPlayer(item);
+    if (mounted && _currentItem.cacheKey == item.cacheKey) {
+      setState(() => _audioCoverBytes = bytes);
+    }
+  }
+
   Future<void> _openCurrent() async {
     _openingMedia = true;
     final item = _currentItem;
+    if (mounted) {
+      setState(() => _audioCoverBytes = null);
+    }
+    if (item.isAudio) {
+      unawaited(_loadAudioCover(item));
+    }
     try {
       SmbStreamProxy.instance.cancelPlaybackStreams();
       final String uri = item.sourceType == MediaSourceType.local
@@ -765,8 +781,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.music_note_rounded, size: 96, color: Color(0xFF4F8EF7)),
-                  const SizedBox(height: 16),
+                  if (_audioCoverBytes != null)
+                    Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            blurRadius: 24,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: Image.memory(
+                          _audioCoverBytes!,
+                          width: min(size.width, size.height).clamp(160.0, 560.0) * 0.45,
+                          height: min(size.width, size.height).clamp(160.0, 560.0) * 0.45,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                        ),
+                      ),
+                    )
+                  else
+                    const Icon(
+                      Icons.music_note_rounded,
+                      size: 96,
+                      color: Color(0xFF4F8EF7),
+                    ),
+                  const SizedBox(height: 18),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 32),
                     child: Text(

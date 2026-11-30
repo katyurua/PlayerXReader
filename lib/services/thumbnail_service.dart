@@ -129,7 +129,7 @@ class ThumbnailService {
 
   Future<void> clearBrokenForItems(List<BrowserItem> items) async {
     for (final item in items) {
-      if (!item.isVideo && !item.isComic) continue;
+      if (!item.isVideo && !item.isComic && !item.isAudio) continue;
       final key = item.cacheKey;
       _failedKeys.remove(key);
       final mem = _memoryCache[key];
@@ -158,7 +158,7 @@ class ThumbnailService {
     int? generation,
     int? forceAtMs,
   }) {
-    if (!item.isVideo && !item.isComic) return Future.value(null);
+    if (!item.isVideo && !item.isComic && !item.isAudio) return Future.value(null);
     if (_pausedForPlayback) return Future.value(null);
     final targetGen = generation ?? _generation;
     if (targetGen != _generation) return Future.value(null);
@@ -174,6 +174,9 @@ class ThumbnailService {
       if (item.isComic) {
         return _runComicTask(item, targetGen);
       }
+      if (item.isAudio) {
+        return _runAudioCoverTask(item, targetGen);
+      }
       final completer = Completer<Uint8List?>();
       _prepareAndEnqueueVideoTask(
         item: item,
@@ -183,6 +186,120 @@ class ThumbnailService {
       );
       return completer.future;
     });
+  }
+
+
+  /// 供播放器在播放音频时直接读取或提取内嵌专辑封面（不受后台队列暂停标志限制）。
+  Future<Uint8List?> getAudioCoverForPlayer(BrowserItem item) async {
+    if (!item.isAudio) return null;
+    final key = item.cacheKey;
+    final mem = _memoryCache[key];
+    if (mem != null && mem.length > 500) return mem;
+    final diskBytes = await _readFromDisk(key);
+    if (diskBytes != null && diskBytes.length > 500) {
+      _putMemory(key, diskBytes);
+      return diskBytes;
+    }
+    if (_failedKeys.contains(key)) return null;
+    final bytes = await _extractAudioCoverWithFfmpeg(
+      item,
+      targetGen: _generation,
+      allowDuringPlayback: true,
+    );
+    if (bytes != null && bytes.length > 500) {
+      _failedKeys.remove(key);
+      _putMemory(key, bytes);
+      unawaited(_writeToDisk(key, bytes));
+      return bytes;
+    }
+    _failedKeys.add(key);
+    return null;
+  }
+
+  Future<Uint8List?> _runAudioCoverTask(BrowserItem item, int targetGen) async {
+    final key = item.cacheKey;
+    final sw = Stopwatch()..start();
+    try {
+      if (targetGen != _generation || _pausedForPlayback) return null;
+      final diskBytes = await _readFromDisk(key);
+      if (diskBytes != null && diskBytes.length > 500) {
+        _putMemory(key, diskBytes);
+        return diskBytes;
+      }
+      if (targetGen != _generation || _pausedForPlayback) return null;
+      final bytes = await _extractAudioCoverWithFfmpeg(
+        item,
+        targetGen: targetGen,
+        allowDuringPlayback: false,
+      );
+      if (bytes != null && bytes.length > 500) {
+        _failedKeys.remove(key);
+        _putMemory(key, bytes);
+        unawaited(_writeToDisk(key, bytes));
+        AppLogger.instance.log(
+          'THUMB',
+          '音频封面成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${sw.elapsedMilliseconds}ms)',
+        );
+        return bytes;
+      }
+      _failedKeys.add(key);
+      return null;
+    } catch (e) {
+      AppLogger.instance.log('THUMB', '音频封面提取异常(${item.name}): $e');
+      _failedKeys.add(key);
+      return null;
+    } finally {
+      _inFlight.remove(key);
+    }
+  }
+
+  Future<Uint8List?> _extractAudioCoverWithFfmpeg(
+    BrowserItem item, {
+    required int targetGen,
+    required bool allowDuringPlayback,
+  }) async {
+    if (!allowDuringPlayback &&
+        (targetGen != _generation || _pausedForPlayback)) {
+      return null;
+    }
+    final String src = item.sourceType == MediaSourceType.local
+        ? item.path
+        : SmbStreamProxy.instance.buildUrl(
+            serverId: item.smbServerId!,
+            smbPath: item.path,
+            size: item.size,
+            isThumbnail: !allowDuringPlayback,
+            isWebDav: item.sourceType == MediaSourceType.webdav,
+          );
+
+    final outFile = await _cacheFile(item.cacheKey);
+    if (await outFile.exists()) await outFile.delete();
+
+    final args = <String>[
+      '-hide_banner',
+      '-loglevel', 'warning',
+      '-probesize', '2097152',
+      '-analyzeduration', '1000000',
+      '-i', src,
+      '-map', '0:v:0',
+      '-an', '-sn', '-dn',
+      '-frames:v', '1',
+      '-vf', "scale='min(480,iw)':-2,format=yuv420p",
+      '-strict', 'unofficial',
+      '-q:v', '3',
+      '-y',
+      outFile.path,
+    ];
+    final session = await FFmpegKit.executeWithArguments(args);
+    final rc = await session.getReturnCode();
+    if (ReturnCode.isSuccess(rc) && await outFile.exists()) {
+      final bytes = await outFile.readAsBytes();
+      if (bytes.length > 500) return bytes;
+    }
+    if (await outFile.exists()) {
+      await outFile.delete().catchError((_) => outFile);
+    }
+    return null;
   }
 
   Future<Uint8List?> _runComicTask(BrowserItem item, int targetGen) async {

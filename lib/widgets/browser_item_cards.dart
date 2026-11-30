@@ -40,7 +40,7 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
   }
 
   void _trigger() {
-    if (widget.item.isVideo || widget.item.isComic) {
+    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio) {
       ThumbnailService.instance.markVisible(widget.item.cacheKey);
       _future = ThumbnailService.instance
           .getThumbnail(
@@ -58,7 +58,7 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
 
   @override
   void dispose() {
-    if (widget.item.isVideo || widget.item.isComic) {
+    if (widget.item.isVideo || widget.item.isComic || widget.item.isAudio) {
       ThumbnailService.instance.cancelItem(widget.item.cacheKey);
     }
     super.dispose();
@@ -97,18 +97,6 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
       );
     }
 
-    if (widget.item.isAudio) {
-      return Container(
-        width: widget.width,
-        height: widget.height,
-        decoration: BoxDecoration(
-          color: const Color(0xFF1E2433),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Icon(Icons.music_note_rounded, color: Color(0xFF4F8EF7), size: 32),
-      );
-    }
-
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: Container(
@@ -128,12 +116,16 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
                     widget.item.extension == '.zip');
             return Center(
               child: Icon(
-                isNonComicZip
-                    ? Icons.folder_zip_rounded
-                    : widget.item.isComic
-                        ? Icons.menu_book_rounded
-                        : Icons.movie_outlined,
-                color: Colors.white54,
+                widget.item.isAudio
+                    ? Icons.music_note_rounded
+                    : isNonComicZip
+                        ? Icons.folder_zip_rounded
+                        : widget.item.isComic
+                            ? Icons.menu_book_rounded
+                            : Icons.movie_outlined,
+                color: widget.item.isAudio
+                    ? const Color(0xFF4F8EF7)
+                    : Colors.white54,
                 size: 28,
               ),
             );
