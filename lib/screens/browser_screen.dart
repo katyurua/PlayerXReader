@@ -95,6 +95,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   static final Map<String, _DirSortConfig> _savedSortConfigs = {};
   int _refreshNonce = 0;
   String? _latestPlayedKey;
+  RecentPlayRecord? _globalLatestPlayed;
   final ScrollController _scrollController = ScrollController();
   static final Map<String, double> _savedScrollOffsets = {};
 
@@ -196,10 +197,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
       final latestKey = await MediaHistoryService.instance.getLatestPlayedKey(
         loaded.where((e) => e.isPlayableMedia).map((e) => e.cacheKey),
       );
+      final globalLatest = await MediaHistoryService.instance.getGlobalLatestPlayed();
+      await _recordCurrentDirVisit();
       if (mounted) {
         setState(() {
           _items = loaded;
           _latestPlayedKey = latestKey;
+          _globalLatestPlayed = globalLatest;
           _loading = false;
           _refreshNonce++;
         });
@@ -336,13 +340,87 @@ class _BrowserScreenState extends State<BrowserScreen> {
       final latestKey = await MediaHistoryService.instance.getLatestPlayedKey(
         _items.where((e) => e.isPlayableMedia).map((e) => e.cacheKey),
       );
+      final globalLatest = await MediaHistoryService.instance.getGlobalLatestPlayed();
       if (mounted) {
         setState(() {
           _latestPlayedKey = latestKey;
+          _globalLatestPlayed = globalLatest;
           _refreshNonce++;
         });
       }
     }
+  }
+
+  Future<void> _recordCurrentDirVisit() async {
+    try {
+      if (widget.sourceType == MediaSourceType.smb) {
+        final srv = _activeSmbServer;
+        if (srv == null || srv.share.isEmpty) return;
+        final dirName = _currentPath.isEmpty
+            ? '${srv.name} (${srv.share})'
+            : _currentPath.split('/').last;
+        await AppDatabase.instance.recordRecentVisit(
+          RecentVisitRecord(
+            visitKey: _dirScrollKey,
+            title: dirName,
+            sourceType: 'smb',
+            smbServerId: srv.id,
+            smbShare: srv.share,
+            dirPath: _currentPath,
+            visitedAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      } else {
+        final dirName = _currentPath == '/storage/emulated/0'
+            ? '本地存储'
+            : _currentPath.split('/').last;
+        await AppDatabase.instance.recordRecentVisit(
+          RecentVisitRecord(
+            visitKey: _dirScrollKey,
+            title: dirName,
+            sourceType: 'local',
+            dirPath: _currentPath,
+            visitedAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// 判断列表项是否应高亮：
+  /// 1. 文件：沿用当前目录最近播放的视频高亮（`_latestPlayedKey`），互不冲突。
+  /// 2. 文件夹：仅高亮全局最近播放的那 1 个文件所在全路径祖先文件夹，且顶级目录不高亮。
+  bool _isItemHighlighted(BrowserItem item) {
+    if (!item.isDirectory) {
+      return item.cacheKey == _latestPlayedKey;
+    }
+    final g = _globalLatestPlayed;
+    if (g == null || g.itemPath.isEmpty) return false;
+    if (g.sourceType != widget.sourceType.name) return false;
+
+    if (widget.sourceType == MediaSourceType.smb) {
+      final srv = _activeSmbServer;
+      // 顶级目录（\ 共享列表）不高亮
+      if (srv == null || srv.share.isEmpty) return false;
+      if (g.smbShare != null && g.smbShare!.isNotEmpty && g.smbShare != srv.share) {
+        return false;
+      }
+      final gSrv = g.smbServerId ?? '';
+      final curSrv = srv.id;
+      final sameServer = gSrv == curSrv ||
+          gSrv.startsWith('${curSrv}_') ||
+          curSrv.startsWith('${gSrv}_') ||
+          (gSrv.split('_').first == curSrv.split('_').first);
+      if (!sameServer) return false;
+    } else {
+      // 本地存储顶级根目录（/storage/emulated/0）不高亮
+      if (_currentPath == '/storage/emulated/0') return false;
+    }
+
+    final gPath = g.itemPath.replaceAll('\\', '/');
+    final dirPath = item.path.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    if (dirPath.isEmpty) return false;
+    return gPath.startsWith('$dirPath/');
   }
 
   Future<bool> _handleBack() async {
@@ -537,7 +615,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
               itemBuilder: (_, i) => _GridItemCard(
                 item: _items[i],
                 refreshNonce: _refreshNonce,
-                isHighlighted: _items[i].cacheKey == _latestPlayedKey,
+                isHighlighted: _isItemHighlighted(_items[i]),
                 isBookshelf: true,
                 onTap: () => _openItem(_items[i]),
               ),
@@ -557,7 +635,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   itemBuilder: (_, i) => _GridItemCard(
                     item: _items[i],
                     refreshNonce: _refreshNonce,
-                    isHighlighted: _items[i].cacheKey == _latestPlayedKey,
+                    isHighlighted: _isItemHighlighted(_items[i]),
                     isBookshelf: false,
                     onTap: () => _openItem(_items[i]),
                   ),
@@ -570,7 +648,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   itemBuilder: (_, i) => _ListItemTile(
                     item: _items[i],
                     refreshNonce: _refreshNonce,
-                    isHighlighted: _items[i].cacheKey == _latestPlayedKey,
+                    isHighlighted: _isItemHighlighted(_items[i]),
                     browserSettings: _browserSettings,
                     onTap: () => _openItem(_items[i]),
                   ),

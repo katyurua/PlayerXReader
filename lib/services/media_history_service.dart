@@ -39,6 +39,32 @@ class SavedTrackSelection {
   });
 }
 
+class RecentPlayRecord {
+  final String cacheKey;
+  final int positionMs;
+  final int durationMs;
+  final int lastPlayedAt;
+  final String itemName;
+  final String sourceType;
+  final String? smbServerId;
+  final String? smbShare;
+  final String itemPath;
+  final int fileSize;
+
+  const RecentPlayRecord({
+    required this.cacheKey,
+    required this.positionMs,
+    required this.durationMs,
+    required this.lastPlayedAt,
+    required this.itemName,
+    required this.sourceType,
+    this.smbServerId,
+    this.smbShare,
+    required this.itemPath,
+    required this.fileSize,
+  });
+}
+
 class MediaHistoryService {
   MediaHistoryService._();
   static final MediaHistoryService instance = MediaHistoryService._();
@@ -62,12 +88,45 @@ class MediaHistoryService {
     );
   }
 
-  Future<void> savePosition(String cacheKey, int positionMs) async {
+  Future<void> savePosition(
+    String cacheKey,
+    int positionMs, {
+    String? itemName,
+    String? sourceType,
+    String? smbServerId,
+    String? smbShare,
+    String? itemPath,
+    int? fileSize,
+  }) async {
     final db = await AppDatabase.instance.database;
     final now = DateTime.now().millisecondsSinceEpoch;
     final updated = await db.rawUpdate(
-      'UPDATE media_history SET position_ms = ?, last_played_at = ?, updated_at = ? WHERE cache_key = ?',
-      [positionMs, now, now, cacheKey],
+      '''
+      UPDATE media_history SET
+        position_ms = ?,
+        last_played_at = ?,
+        updated_at = ?,
+        item_name = COALESCE(?, item_name),
+        source_type = COALESCE(?, source_type),
+        smb_server_id = COALESCE(?, smb_server_id),
+        smb_share = COALESCE(?, smb_share),
+        item_path = COALESCE(?, item_path),
+        file_size = CASE WHEN ? > 0 THEN ? ELSE file_size END
+      WHERE cache_key = ?
+      ''',
+      [
+        positionMs,
+        now,
+        now,
+        itemName,
+        sourceType,
+        smbServerId,
+        smbShare,
+        itemPath,
+        fileSize ?? 0,
+        fileSize ?? 0,
+        cacheKey,
+      ],
     );
     if (updated == 0) {
       await db.insert(
@@ -77,12 +136,19 @@ class MediaHistoryService {
           'position_ms': positionMs,
           'last_played_at': now,
           'updated_at': now,
+          'item_name': itemName,
+          'source_type': sourceType,
+          'smb_server_id': smbServerId,
+          'smb_share': smbShare,
+          'item_path': itemPath,
+          'file_size': fileSize ?? 0,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     }
   }
 
+  /// 查询当前目录下最近播放的一个媒体 key（保留原有功能，不与全局文件夹高亮冲突）。
   Future<String?> getLatestPlayedKey(Iterable<String> cacheKeys) async {
     final keys = cacheKeys.toList();
     if (keys.isEmpty) return null;
@@ -107,6 +173,50 @@ class MediaHistoryService {
       }
     }
     return latestKey;
+  }
+
+  /// 查询全局最近播放的 1 条视频/音频记录（用于文件夹全路径高亮）。
+  Future<RecentPlayRecord?> getGlobalLatestPlayed() async {
+    final list = await getRecentPlayedList(limit: 1);
+    return list.isEmpty ? null : list.first;
+  }
+
+  /// 查询最近播放列表（按播放时间倒序）。
+  Future<List<RecentPlayRecord>> getRecentPlayedList({int limit = 100}) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'media_history',
+      where: 'last_played_at > 0 AND item_path IS NOT NULL',
+      orderBy: 'last_played_at DESC',
+      limit: limit,
+    );
+    return rows
+        .map(
+          (r) => RecentPlayRecord(
+            cacheKey: r['cache_key'] as String,
+            positionMs: (r['position_ms'] as num?)?.toInt() ?? 0,
+            durationMs: (r['duration_ms'] as num?)?.toInt() ?? 0,
+            lastPlayedAt: (r['last_played_at'] as num?)?.toInt() ?? 0,
+            itemName: r['item_name'] as String? ?? '',
+            sourceType: r['source_type'] as String? ?? 'local',
+            smbServerId: r['smb_server_id'] as String?,
+            smbShare: r['smb_share'] as String?,
+            itemPath: r['item_path'] as String? ?? '',
+            fileSize: (r['file_size'] as num?)?.toInt() ?? 0,
+          ),
+        )
+        .toList();
+  }
+
+  /// 删除指定的一个或多个播放记录。
+  Future<void> deleteHistoryRecords(List<String> cacheKeys) async {
+    if (cacheKeys.isEmpty) return;
+    final db = await AppDatabase.instance.database;
+    final batch = db.batch();
+    for (final k in cacheKeys) {
+      batch.delete('media_history', where: 'cache_key = ?', whereArgs: [k]);
+    }
+    await batch.commit(noResult: true);
   }
 
   Future<void> saveDuration(String cacheKey, int durationMs) async {

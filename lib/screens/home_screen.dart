@@ -15,6 +15,7 @@ import '../services/thumbnail_service.dart';
 import '../models/smb_server.dart';
 import '../services/smb_service.dart';
 import 'browser_screen.dart';
+import 'recent_history_screens.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -250,23 +251,12 @@ class _HomeScreenState extends State<HomeScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Card(
-                  child: ListTile(
-                    leading: const CircleAvatar(
-                      child: Icon(Icons.smartphone_rounded),
-                    ),
-                    title: const Text('本地存储'),
-                    subtitle: const Text('/storage/emulated/0'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: _openLocalBrowser,
-                  ),
-                ),
-                const SizedBox(height: 20),
+                // 1. 网络存储排第一
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'SMB 3.0 网络共享',
+                      '网络存储 (SMB 3.0)',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     TextButton.icon(
@@ -325,6 +315,70 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
+                const SizedBox(height: 16),
+
+                // 2. 其他功能入口放在两者之间：最近访问 & 最近播放
+                Text(
+                  '快捷记录',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.history_rounded,
+                              color: Color(0xFFFFC857)),
+                          title: const Text('最近访问'),
+                          subtitle: const Text('历史目录路径'),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const RecentVisitsScreen(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.play_circle_outline_rounded,
+                              color: Color(0xFF4F8EF7)),
+                          title: const Text('最近播放'),
+                          subtitle: const Text('视频播放记录'),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const RecentPlaybackScreen(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                // 3. 本地存储排最后
+                Text(
+                  '本地存储',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                Card(
+                  child: ListTile(
+                    leading: const CircleAvatar(
+                      child: Icon(Icons.smartphone_rounded),
+                    ),
+                    title: const Text('本地存储'),
+                    subtitle: const Text('/storage/emulated/0'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: _openLocalBrowser,
+                  ),
+                ),
               ],
             ),
     );

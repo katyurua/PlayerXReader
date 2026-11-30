@@ -18,6 +18,7 @@ import '../services/app_logger.dart';
 import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/player_sheets.dart';
+import '../services/smb_service.dart';
 import '../services/smb_stream_proxy.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -429,9 +430,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
     }
     if (_duration.inSeconds < 5) return;
+    final smbCfg = _currentItem.smbServerId != null
+        ? SmbService.instance.getConfig(_currentItem.smbServerId!)
+        : null;
     await MediaHistoryService.instance.savePosition(
       _currentItem.cacheKey,
       _position.inMilliseconds,
+      itemName: _currentItem.name,
+      sourceType: _currentItem.sourceType.name,
+      smbServerId: _currentItem.smbServerId,
+      smbShare: smbCfg?.share,
+      itemPath: _currentItem.path,
+      fileSize: _currentItem.size,
     );
     if (updateThumb) {
       AppLogger.instance.log(

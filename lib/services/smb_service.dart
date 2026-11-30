@@ -33,6 +33,7 @@ class SmbService {
   }
 
   Smb2Pool? getCachedPool(String serverId) => _pools[serverId];
+  SmbServerConfig? getConfig(String serverId) => _configs[serverId];
 
   Future<List<String>> listShares(SmbServerConfig config) async {
     final hostWithPort =

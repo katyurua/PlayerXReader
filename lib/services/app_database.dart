@@ -16,8 +16,29 @@ class ArchiveMetaRecord {
   });
 }
 
+class RecentVisitRecord {
+  final String visitKey;
+  final String title;
+  final String sourceType;
+  final String? smbServerId;
+  final String? smbShare;
+  final String dirPath;
+  final int visitedAt;
+
+  const RecentVisitRecord({
+    required this.visitKey,
+    required this.title,
+    required this.sourceType,
+    this.smbServerId,
+    this.smbShare,
+    required this.dirPath,
+    required this.visitedAt,
+  });
+}
+
 /// 统一管理第 3 类「App 普通结构化数据」的 SQLite 数据库：
-/// - media_history：视频/音频播放进度、总时长、最近播放时间、音轨与字幕记忆
+/// - media_history：视频/音频播放进度、总时长、最近播放时间、音轨与字幕记忆及文件路径元数据
+/// - recent_visits：最近访问过的本地与 SMB 目录路径
 /// - archive_metadata：ZIP/CBZ 是否为漫画、修改日期校验时间戳
 /// - comic_progress：漫画阅读页码记录
 /// - app_kv：各类常规设置项与轻量状态键值
@@ -25,7 +46,7 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
   Database? _db;
   Future<Database>? _opening;
 
@@ -54,11 +75,31 @@ class AppDatabase {
             sub_id TEXT,
             sub_lang TEXT,
             sub_title TEXT,
-            updated_at INTEGER NOT NULL DEFAULT 0
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            item_name TEXT,
+            source_type TEXT,
+            smb_server_id TEXT,
+            smb_share TEXT,
+            item_path TEXT,
+            file_size INTEGER NOT NULL DEFAULT 0
           )
         ''');
         await db.execute(
           'CREATE INDEX idx_media_history_last_played ON media_history(last_played_at DESC)',
+        );
+        await db.execute('''
+          CREATE TABLE recent_visits (
+            visit_key TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            source_type TEXT NOT NULL,
+            smb_server_id TEXT,
+            smb_share TEXT,
+            dir_path TEXT NOT NULL,
+            visited_at INTEGER NOT NULL DEFAULT 0
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX idx_recent_visits_at ON recent_visits(visited_at DESC)',
         );
         await db.execute('''
           CREATE TABLE archive_metadata (
@@ -82,11 +123,40 @@ class AppDatabase {
           )
         ''');
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          for (final col in [
+            'ALTER TABLE media_history ADD COLUMN item_name TEXT',
+            'ALTER TABLE media_history ADD COLUMN source_type TEXT',
+            'ALTER TABLE media_history ADD COLUMN smb_server_id TEXT',
+            'ALTER TABLE media_history ADD COLUMN smb_share TEXT',
+            'ALTER TABLE media_history ADD COLUMN item_path TEXT',
+            'ALTER TABLE media_history ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0',
+          ]) {
+            try {
+              await db.execute(col);
+            } catch (_) {}
+          }
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS recent_visits (
+              visit_key TEXT PRIMARY KEY,
+              title TEXT NOT NULL,
+              source_type TEXT NOT NULL,
+              smb_server_id TEXT,
+              smb_share TEXT,
+              dir_path TEXT NOT NULL,
+              visited_at INTEGER NOT NULL DEFAULT 0
+            )
+          ''');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_recent_visits_at ON recent_visits(visited_at DESC)',
+          );
+        }
+      },
     );
     _db = db;
     return db;
   }
-
 
   // ---- Generic KV (settings & lightweight app state) ----
 
@@ -115,6 +185,57 @@ class AppDatabase {
   Future<void> removeKv(String key) async {
     final db = await database;
     await db.delete('app_kv', where: 'k = ?', whereArgs: [key]);
+  }
+
+  // ---- Recent Visits ----
+
+  Future<void> recordRecentVisit(RecentVisitRecord record) async {
+    final db = await database;
+    await db.insert(
+      'recent_visits',
+      {
+        'visit_key': record.visitKey,
+        'title': record.title,
+        'source_type': record.sourceType,
+        'smb_server_id': record.smbServerId,
+        'smb_share': record.smbShare,
+        'dir_path': record.dirPath,
+        'visited_at': record.visitedAt,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<RecentVisitRecord>> getRecentVisits({int limit = 100}) async {
+    final db = await database;
+    final rows = await db.query(
+      'recent_visits',
+      orderBy: 'visited_at DESC',
+      limit: limit,
+    );
+    return rows
+        .map(
+          (r) => RecentVisitRecord(
+            visitKey: r['visit_key'] as String,
+            title: r['title'] as String? ?? '',
+            sourceType: r['source_type'] as String? ?? 'local',
+            smbServerId: r['smb_server_id'] as String?,
+            smbShare: r['smb_share'] as String?,
+            dirPath: r['dir_path'] as String? ?? '',
+            visitedAt: (r['visited_at'] as num?)?.toInt() ?? 0,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> deleteRecentVisits(List<String> visitKeys) async {
+    if (visitKeys.isEmpty) return;
+    final db = await database;
+    final batch = db.batch();
+    for (final k in visitKeys) {
+      batch.delete('recent_visits', where: 'visit_key = ?', whereArgs: [k]);
+    }
+    await batch.commit(noResult: true);
   }
 
   // ---- Comic Progress ----
@@ -171,7 +292,6 @@ class AppDatabase {
     if (cacheKeys.isEmpty) return {};
     final db = await database;
     final result = <String, ArchiveMetaRecord>{};
-    // SQLite max host parameters is 999; query in chunks of 200.
     for (int i = 0; i < cacheKeys.length; i += 200) {
       final chunk = cacheKeys.sublist(i, (i + 200).clamp(0, cacheKeys.length));
       final placeholders = List.filled(chunk.length, '?').join(',');
