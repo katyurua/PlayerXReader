@@ -26,6 +26,9 @@ class ImageFolderReader implements ComicPageSource {
   int maxCacheBytes = 512 * 1024 * 1024;
 
   @override
+  String get sourceKey => images.isEmpty ? 'gallery' : images.first.cacheKey;
+
+  @override
   int get pageCount => images.length;
 
   @override

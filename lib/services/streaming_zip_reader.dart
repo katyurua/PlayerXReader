@@ -47,6 +47,7 @@ class ZipImageEntry {
 /// Streaming random-access ZIP/CBZ reader with persistent disk LRU cache.
 /// 漫画/图片分页读取抽象接口，供流式压缩包与普通图片目录共同复用。
 abstract class ComicPageSource {
+  String get sourceKey;
   int get pageCount;
   int get prefetchCount;
   set prefetchCount(int value);
@@ -59,6 +60,9 @@ abstract class ComicPageSource {
 }
 
 class StreamingZipReader implements ComicPageSource {
+  @override
+  String get sourceKey => item.cacheKey;
+
   @override
   int get pageCount => entries.length;
   final BrowserItem item;

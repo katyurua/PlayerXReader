@@ -731,7 +731,7 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
   Uint8List? _syncBytes;
   Future<Uint8List?>? _future;
 
-  String get _ratioKey => '${widget.reader.item.cacheKey}:${widget.pageIndex}';
+  String get _ratioKey => '${widget.reader.sourceKey}:${widget.pageIndex}';
   String get _sharpenKey =>
       '$_ratioKey:${widget.settings.sharpenFilter.name}:${widget.settings.sharpenStrength.toStringAsFixed(1)}';
 
