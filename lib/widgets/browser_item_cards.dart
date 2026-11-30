@@ -108,7 +108,7 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
           builder: (context, snap) {
             final data = snap.data;
             if (data != null) {
-              return Image.memory(data, fit: widget.imageFit);
+              return Image.memory(data, fit: widget.imageFit, cacheWidth: 256);
             }
             final isNonComicZip = widget.item.isComic &&
                 (StreamingZipReader.knownNonComicKeys
