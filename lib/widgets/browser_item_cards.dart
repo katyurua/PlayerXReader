@@ -1,0 +1,392 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+
+import '../models/browser_item.dart';
+import '../models/browser_settings.dart';
+import '../services/app_logger.dart';
+import '../services/media_history_service.dart';
+import '../services/streaming_zip_reader.dart';
+import '../services/thumbnail_service.dart';
+
+class VideoThumbnailBox extends StatefulWidget {
+  final BrowserItem item;
+  final int refreshNonce;
+  final double width;
+  final double height;
+  final BoxFit imageFit;
+  final VoidCallback? onLoaded;
+
+  const VideoThumbnailBox({
+    required this.item,
+    required this.refreshNonce,
+    required this.width,
+    required this.height,
+    this.imageFit = BoxFit.cover,
+    this.onLoaded,
+  });
+
+  @override
+  State<VideoThumbnailBox> createState() => VideoThumbnailBoxState();
+}
+
+class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
+  Future<Uint8List?>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _trigger();
+  }
+
+  void _trigger() {
+    if (widget.item.isVideo || widget.item.isComic) {
+      ThumbnailService.instance.markVisible(widget.item.cacheKey);
+      _future = ThumbnailService.instance
+          .getThumbnail(
+            widget.item,
+            generation: ThumbnailService.instance.currentGeneration,
+          )
+          .then((bytes) {
+        if (bytes != null) widget.onLoaded?.call();
+        return bytes;
+      });
+    } else {
+      _future = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.item.isVideo || widget.item.isComic) {
+      ThumbnailService.instance.cancelItem(widget.item.cacheKey);
+    }
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant VideoThumbnailBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.cacheKey != widget.item.cacheKey ||
+        oldWidget.refreshNonce != widget.refreshNonce) {
+      _trigger();
+    }
+  }
+
+  String _fmtModified(DateTime dt) {
+    final l = dt.toLocal();
+    final y = l.year.toString().padLeft(4, '0');
+    final m = l.month.toString().padLeft(2, '0');
+    final d = l.day.toString().padLeft(2, '0');
+    final hh = l.hour.toString().padLeft(2, '0');
+    final mm = l.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.item.isDirectory) {
+      return Container(
+        width: widget.width,
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E2433),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Icon(Icons.folder_rounded, color: Color(0xFFFFC857), size: 34),
+      );
+    }
+
+    if (widget.item.isAudio) {
+      return Container(
+        width: widget.width,
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E2433),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Icon(Icons.music_note_rounded, color: Color(0xFF4F8EF7), size: 32),
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: widget.width,
+        height: widget.height,
+        color: const Color(0xFF1A1E29),
+        child: FutureBuilder<Uint8List?>(
+          future: _future,
+          builder: (context, snap) {
+            final data = snap.data;
+            if (data != null) {
+              return Image.memory(data, fit: widget.imageFit);
+            }
+            final isNonComicZip = widget.item.isComic &&
+                (StreamingZipReader.knownNonComicKeys
+                        .contains(widget.item.cacheKey) ||
+                    widget.item.extension == '.zip');
+            return Center(
+              child: Icon(
+                isNonComicZip
+                    ? Icons.folder_zip_rounded
+                    : widget.item.isComic
+                        ? Icons.menu_book_rounded
+                        : Icons.movie_outlined,
+                color: Colors.white54,
+                size: 28,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class MediaMetaSubtitle extends StatefulWidget {
+  final BrowserItem item;
+  final int refreshNonce;
+
+  const MediaMetaSubtitle({
+    required this.item,
+    required this.refreshNonce,
+  });
+
+  @override
+  State<MediaMetaSubtitle> createState() => MediaMetaSubtitleState();
+}
+
+class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
+  MediaProgress? _progress;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant MediaMetaSubtitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.cacheKey != widget.item.cacheKey ||
+        oldWidget.refreshNonce != widget.refreshNonce) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    if (!widget.item.isPlayableMedia) return;
+    final p = await MediaHistoryService.instance.getProgress(widget.item.cacheKey);
+    if (mounted) setState(() => _progress = p);
+  }
+
+  String _fmtModified(DateTime dt) {
+    final l = dt.toLocal();
+    final y = l.year.toString().padLeft(4, '0');
+    final m = l.month.toString().padLeft(2, '0');
+    final d = l.day.toString().padLeft(2, '0');
+    final hh = l.hour.toString().padLeft(2, '0');
+    final mm = l.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.item.isDirectory) {
+      return const Text('文件夹', style: TextStyle(fontSize: 12));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Text(widget.item.formattedSize, style: const TextStyle(fontSize: 12)),
+            const Spacer(),
+            if (widget.item.modified != null) ...[
+              Text(
+                _fmtModified(widget.item.modified!),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.outline,
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              widget.item.formatLabel,
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        if (widget.item.isPlayableMedia)
+          Text(
+            _progress?.displayText ?? '--:--',
+            style: TextStyle(
+              fontSize: 11,
+              color: Theme.of(context).colorScheme.outline,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class BrowserListItemTile extends StatefulWidget {
+  final BrowserItem item;
+  final int refreshNonce;
+  final bool isHighlighted;
+  final BrowserSettings browserSettings;
+  final VoidCallback onTap;
+
+  const BrowserListItemTile({
+    required this.item,
+    required this.refreshNonce,
+    required this.isHighlighted,
+    required this.browserSettings,
+    required this.onTap,
+  });
+
+  @override
+  State<BrowserListItemTile> createState() => BrowserListItemTileState();
+}
+
+class BrowserListItemTileState extends State<BrowserListItemTile> {
+  int _localNonce = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: widget.onTap,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: widget.browserSettings.listVerticalPadding,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            VideoThumbnailBox(
+              item: widget.item,
+              refreshNonce: widget.refreshNonce,
+              width: widget.browserSettings.listThumbWidth,
+              height: widget.browserSettings.listThumbHeight,
+              onLoaded: () {
+                if (mounted) setState(() => _localNonce++);
+              },
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    widget.item.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.2,
+                      color: widget.isHighlighted
+                          ? Theme.of(context).colorScheme.primary
+                          : null,
+                      fontWeight: widget.isHighlighted
+                          ? FontWeight.bold
+                          : FontWeight.normal,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  MediaMetaSubtitle(
+                    item: widget.item,
+                    refreshNonce: widget.refreshNonce + _localNonce,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class BrowserGridItemCard extends StatefulWidget {
+  final BrowserItem item;
+  final int refreshNonce;
+  final bool isHighlighted;
+  final bool isBookshelf;
+  final VoidCallback onTap;
+
+  const BrowserGridItemCard({
+    required this.item,
+    required this.refreshNonce,
+    required this.isHighlighted,
+    this.isBookshelf = false,
+    required this.onTap,
+  });
+
+  @override
+  State<BrowserGridItemCard> createState() => BrowserGridItemCardState();
+}
+
+class BrowserGridItemCardState extends State<BrowserGridItemCard> {
+  int _localNonce = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: widget.onTap,
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: VideoThumbnailBox(
+                  item: widget.item,
+                  refreshNonce: widget.refreshNonce,
+                  width: double.infinity,
+                  height: double.infinity,
+                  imageFit:
+                      widget.isBookshelf ? BoxFit.contain : BoxFit.cover,
+                  onLoaded: () {
+                    if (mounted) setState(() => _localNonce++);
+                  },
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.item.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: widget.isBookshelf ? 12 : 13,
+                  height: 1.2,
+                  color: widget.isHighlighted
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                  fontWeight:
+                      widget.isHighlighted ? FontWeight.bold : FontWeight.normal,
+                ),
+              ),
+              const SizedBox(height: 2),
+              MediaMetaSubtitle(
+                item: widget.item,
+                refreshNonce: widget.refreshNonce + _localNonce,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

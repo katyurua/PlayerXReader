@@ -9,8 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
 import '../utils/cache_key_utils.dart';
 import 'app_database.dart';
+import 'remote_server_repository.dart';
 import 'smb_service.dart';
-import 'webdav_service.dart';
 
 class ZipImageEntry {
   final String name;
@@ -119,20 +119,12 @@ class StreamingZipReader {
     if (item.sourceType == MediaSourceType.local) {
       await _raf!.setPosition(offset);
       return await _raf!.read(toRead);
-    } else if (item.sourceType == MediaSourceType.webdav) {
-      final cfg = WebDavService.instance.getConfig(item.smbServerId!);
-      if (cfg == null) throw StateError('WebDAV not connected');
-      return await WebDavService.instance.readRange(
-        cfg,
-        item.path,
-        offset: offset,
-        length: toRead,
-      );
-    } else {
-      final pool = SmbService.instance.getCachedPool(item.smbServerId!);
-      if (pool == null) throw StateError('SMB not connected');
-      return await pool.readFileRange(item.path, offset: offset, length: toRead);
     }
+    return RemoteServerRepository.instance.readRemoteRange(
+      item,
+      offset: offset,
+      length: toRead,
+    );
   }
 
   Future<int> _getSourceModifiedMs() async {

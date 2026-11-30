@@ -3,8 +3,7 @@ import '../models/browser_item.dart';
 import '../models/smb_server.dart';
 import '../services/app_database.dart';
 import '../services/media_history_service.dart';
-import '../services/secure_storage_service.dart';
-import '../services/webdav_service.dart';
+import '../services/remote_server_repository.dart';
 import 'browser_screen.dart';
 import 'player_screen.dart';
 
@@ -16,44 +15,6 @@ String _fmtHistoryTime(int ms) {
   final hh = dt.hour.toString().padLeft(2, '0');
   final mm = dt.minute.toString().padLeft(2, '0');
   return '$m-$d $hh:$mm';
-}
-
-/// 根据保存的 smbServerId（可能是 `baseId` 或 `baseId_share`）查找原始服务器配置，并作用域化到指定共享名。
-Future<SmbServerConfig?> _resolveSmbServer(
-  String? storedServerId,
-  String? share,
-) async {
-  if (storedServerId == null || storedServerId.isEmpty) return null;
-  final servers = await SecureStorageService.instance.loadSmbServers();
-  SmbServerConfig? matched;
-  for (final s in servers) {
-    if (s.id == storedServerId ||
-        (share != null &&
-            share.isNotEmpty &&
-            storedServerId == '${s.id}_$share') ||
-        storedServerId.startsWith('${s.id}_')) {
-      matched = s;
-      break;
-    }
-  }
-  if (matched == null) return null;
-  if (share != null && share.isNotEmpty && matched.share != share) {
-    return SmbServerConfig(
-      id: '${matched.id}_$share',
-      name: matched.name,
-      protocol: matched.protocol,
-      host: matched.host,
-      port: matched.port,
-      share: share,
-      username: matched.username,
-      password: matched.password,
-      domain: matched.domain,
-      requireEncryption: matched.requireEncryption,
-      useHttps: matched.useHttps,
-      allowInsecureCert: matched.allowInsecureCert,
-    );
-  }
-  return matched;
 }
 
 /// 【最近访问】页面：展示最近访问过的目录路径，支持点击直达、单条删除与多选批量删除。
@@ -112,7 +73,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
       return;
     }
 
-    final server = await _resolveSmbServer(r.smbServerId, r.smbShare);
+    final server = await RemoteServerRepository.instance.resolveServer(r.smbServerId, r.smbShare);
     if (!mounted) return;
     if (server == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -120,9 +81,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
       );
       return;
     }
-    if (server.isWebDav) {
-      WebDavService.instance.registerConfig(server);
-    }
+    RemoteServerRepository.instance.prepareForUse(server);
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -321,7 +280,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
     String? activeServerId = r.smbServerId;
     MediaSourceType srcType = MediaSourceType.local;
     if (isSmb || isWebDav) {
-      final server = await _resolveSmbServer(r.smbServerId, r.smbShare);
+      final server = await RemoteServerRepository.instance.resolveServer(r.smbServerId, r.smbShare);
       if (!mounted) return;
       if (server == null) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -329,12 +288,8 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
         );
         return;
       }
-      if (server.isWebDav) {
-        WebDavService.instance.registerConfig(server);
-        srcType = MediaSourceType.webdav;
-      } else {
-        srcType = MediaSourceType.smb;
-      }
+      RemoteServerRepository.instance.prepareForUse(server);
+      srcType = server.isWebDav ? MediaSourceType.webdav : MediaSourceType.smb;
       activeServerId = server.id;
     }
 

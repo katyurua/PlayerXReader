@@ -1,26 +1,21 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
 import '../models/browser_item.dart';
-import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
-import '../services/media_history_service.dart';
 import '../services/app_database.dart';
 import '../services/app_logger.dart';
-import 'package:flutter/services.dart';
-import '../services/app_logger.dart';
-import '../services/streaming_zip_reader.dart';
-import '../services/thumbnail_service.dart';
-import '../widgets/player_sheets.dart';
-import '../services/smb_service.dart';
-import '../services/webdav_service.dart';
+import '../services/media_history_service.dart';
+import '../services/remote_server_repository.dart';
 import '../services/smb_stream_proxy.dart';
+import '../widgets/player_sheets.dart';
 
 class PlayerScreen extends StatefulWidget {
   final List<BrowserItem> playlist;
@@ -432,18 +427,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
     }
     if (_duration.inSeconds < 5) return;
-    final smbCfg = _currentItem.smbServerId != null
-        ? (_currentItem.sourceType == MediaSourceType.webdav
-            ? WebDavService.instance.getConfig(_currentItem.smbServerId!)
-            : SmbService.instance.getConfig(_currentItem.smbServerId!))
-        : null;
+    final smbShare = RemoteServerRepository.instance.getShareOrBasePath(
+      _currentItem.sourceType,
+      _currentItem.smbServerId,
+    );
     await MediaHistoryService.instance.savePosition(
       _currentItem.cacheKey,
       _position.inMilliseconds,
       itemName: _currentItem.name,
       sourceType: _currentItem.sourceType.name,
       smbServerId: _currentItem.smbServerId,
-      smbShare: smbCfg?.share,
+      smbShare: smbShare,
       itemPath: _currentItem.path,
       fileSize: _currentItem.size,
     );
