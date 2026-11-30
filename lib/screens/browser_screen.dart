@@ -39,7 +39,8 @@ class BrowserScreen extends StatefulWidget {
 
 class _BrowserScreenState extends State<BrowserScreen> {
   late String _currentPath;
-  final List<String> _history = [];
+  final List<({String path, SmbServerConfig? server})> _history = [];
+  SmbServerConfig? _activeSmbServer;
   List<BrowserItem> _items = [];
   bool _loading = true;
   String? _error;
@@ -52,7 +53,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   static final Map<String, double> _savedScrollOffsets = {};
 
   String get _dirScrollKey =>
-      '${widget.sourceType.name}:${widget.smbServer?.id ?? ''}:$_currentPath';
+      '${widget.sourceType.name}:${_activeSmbServer?.id ?? ''}:${_activeSmbServer?.share ?? ''}:$_currentPath';
 
   void _saveCurrentScroll() {
     if (_scrollController.hasClients) {
@@ -64,6 +65,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void initState() {
     super.initState();
     _currentPath = widget.initialPath;
+    _activeSmbServer = widget.smbServer;
     _loadBrowserSettings();
     _loadDirectory();
   }
@@ -117,10 +119,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
           }
         }
       } else {
-        loaded = await SmbService.instance.listDirectory(
-          widget.smbServer!,
-          _currentPath,
-        );
+        final srv = _activeSmbServer!;
+        if (srv.share.isEmpty) {
+          final shares = await SmbService.instance.listShares(srv);
+          loaded = shares
+              .map(
+                (s) => BrowserItem(
+                  name: s,
+                  path: s,
+                  isDirectory: true,
+                  size: 0,
+                  sourceType: MediaSourceType.smb,
+                  smbServerId: '${srv.id}_$s',
+                ),
+              )
+              .toList();
+        } else {
+          loaded = await SmbService.instance.listDirectory(
+            srv,
+            _currentPath,
+          );
+        }
       }
       _sortItems(loaded);
       await StreamingZipReader.preloadNonComicFlags(loaded);
@@ -176,8 +195,26 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _openItem(BrowserItem item) async {
     if (item.isDirectory) {
       _saveCurrentScroll();
-      _history.add(_currentPath);
-      _currentPath = item.path;
+      _history.add((path: _currentPath, server: _activeSmbServer));
+      if (widget.sourceType == MediaSourceType.smb &&
+          _activeSmbServer != null &&
+          _activeSmbServer!.share.isEmpty) {
+        final base = _activeSmbServer!;
+        _activeSmbServer = SmbServerConfig(
+          id: '${base.id}_${item.name}',
+          name: base.name,
+          host: base.host,
+          port: base.port,
+          share: item.name,
+          username: base.username,
+          password: base.password,
+          domain: base.domain,
+          requireEncryption: base.requireEncryption,
+        );
+        _currentPath = '';
+      } else {
+        _currentPath = item.path;
+      }
       await _loadDirectory();
       return;
     }
@@ -224,9 +261,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<bool> _handleBack() async {
     if (_history.isNotEmpty) {
       _saveCurrentScroll();
-      _currentPath = _history.removeLast();
+      final prev = _history.removeLast();
+      _currentPath = prev.path;
+      _activeSmbServer = prev.server;
       _loadBrowserSettings();
-    _loadDirectory();
+      _loadDirectory();
       return false;
     }
     return true;
@@ -248,7 +287,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
             children: [
               Text(widget.title, style: const TextStyle(fontSize: 16)),
               Text(
-                _currentPath.isEmpty ? '/' : _currentPath,
+                widget.sourceType == MediaSourceType.smb && widget.smbServer?.share.isEmpty == true
+                    ? (_activeSmbServer == null || _activeSmbServer!.share.isEmpty
+                        ? '/'
+                        : '/${_activeSmbServer!.share}${_currentPath.isEmpty ? '' : '/$_currentPath'}')
+                    : (_currentPath.isEmpty ? '/' : _currentPath),
                 style: Theme.of(context).textTheme.bodySmall,
                 overflow: TextOverflow.ellipsis,
               ),

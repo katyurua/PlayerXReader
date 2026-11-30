@@ -79,17 +79,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openSmbServer(SmbServerConfig server) async {
-    if (server.share.trim().isEmpty) {
-      await _pickShareAndOpen(server);
-      return;
-    }
-
     if (!mounted) return;
+    final hasShare = server.share.trim().isNotEmpty;
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => BrowserScreen(
-          title: '${server.name} (${server.share})',
+          title: hasShare ? '${server.name} (${server.share})' : server.name,
           sourceType: MediaSourceType.smb,
           initialPath: '',
           smbServer: server,
@@ -98,75 +94,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _pickShareAndOpen(SmbServerConfig server) async {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const Center(child: CircularProgressIndicator()),
-    );
-    try {
-      final shares = await SmbService.instance.listShares(server);
-      if (!mounted) return;
-      Navigator.pop(context);
-
-      if (shares.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('未发现可用的 SMB 共享目录')),
-        );
-        return;
-      }
-
-      final chosen = await showDialog<String>(
-        context: context,
-        builder: (ctx) => SimpleDialog(
-          title: Text('选择共享目录 - ${server.host}'),
-          children: shares
-              .map(
-                (s) => SimpleDialogOption(
-                  onPressed: () => Navigator.pop(ctx, s),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.folder_shared_rounded, size: 20),
-                      const SizedBox(width: 12),
-                      Text(s, style: const TextStyle(fontSize: 16)),
-                    ],
-                  ),
-                ),
-              )
-              .toList(),
-        ),
-      );
-      if (chosen == null || !mounted) return;
-      final scoped = SmbServerConfig(
-        id: '${server.id}_$chosen',
-        name: server.name,
-        host: server.host,
-        port: server.port,
-        share: chosen,
-        username: server.username,
-        password: server.password,
-        domain: server.domain,
-        requireEncryption: server.requireEncryption,
-      );
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => BrowserScreen(
-            title: '${server.name} ($chosen)',
-            sourceType: MediaSourceType.smb,
-            initialPath: '',
-            smbServer: scoped,
-          ),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('连接失败: $e')),
-      );
-    }
-  }
 
   Future<void> _showServerDialog({SmbServerConfig? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
@@ -382,7 +309,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         title: Text(s.name),
                         subtitle: Text(
-                          'smb://${s.host}:${s.port}/${s.share.isEmpty ? '(自动选择共享)' : s.share}',
+                          'smb://${s.host}:${s.port}/${s.share.isEmpty ? '' : s.share}',
                         ),
                         onTap: () => _openSmbServer(s),
                         trailing: PopupMenuButton<String>(
