@@ -3,7 +3,17 @@ name: Build Android APK
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '发布版本号（如 v1.0.1，留空则仅编译不发布 Release）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -24,3 +34,11 @@ jobs:
         with:
           name: playerxreader-apk
           path: build/app/outputs/flutter-apk/*.apk
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          files: build/app/outputs/flutter-apk/*.apk
+          generate_release_notes: true
