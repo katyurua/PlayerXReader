@@ -92,6 +92,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   BrowserSettings _browserSettings = const BrowserSettings();
   _DirSortConfig _sortConfig = const _DirSortConfig();
   static final Map<String, _DirSortConfig> _savedSortConfigs = {};
+  static final Map<String, _ViewMode> _savedViewModes = {};
   int _refreshNonce = 0;
   String? _latestPlayedKey;
   RecentPlayRecord? _globalLatestPlayed;
@@ -184,6 +185,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
             .map((e) => e.isAudio ? e.copyWith(folderCoverItem: folderCover) : e)
             .toList();
       }
+      _browserSettings = await BrowserSettings.load();
+      final resolvedViewMode = await _resolveDirViewMode(loaded);
       await _loadDirSortConfig();
       _sortItems(loaded);
       await StreamingZipReader.preloadNonComicFlags(loaded);
@@ -197,6 +200,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (mounted) {
         setState(() {
           _items = loaded;
+          _viewMode = resolvedViewMode;
           _latestPlayedKey = latestKey;
           _globalLatestPlayed = globalLatest;
           _loading = false;
@@ -218,6 +222,43 @@ class _BrowserScreenState extends State<BrowserScreen> {
         });
       }
     }
+  }
+
+  Future<_ViewMode> _resolveDirViewMode(List<BrowserItem> loaded) async {
+    final key = _dirScrollKey;
+    final mem = _savedViewModes[key];
+    if (mem != null) return mem;
+    try {
+      final raw = await AppDatabase.instance.getKv('dir_view_$key');
+      if (raw != null && raw.isNotEmpty) {
+        for (final m in _ViewMode.values) {
+          if (m.name == raw) {
+            _savedViewModes[key] = m;
+            return m;
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 未有手动记忆时，按自动识别规则判断（优先模式 1，命中即止；否则判断模式 2）
+    if (_browserSettings.autoAlbumKeywordEnabled) {
+      final folderName = _currentPath.isEmpty
+          ? (_activeSmbServer?.share.isNotEmpty == true
+              ? _activeSmbServer!.share
+              : widget.title)
+          : _currentPath.split('/').last;
+      if (_browserSettings.matchesAlbumKeyword(folderName)) {
+        return _ViewMode.album;
+      }
+    }
+    if (_browserSettings.autoAlbumByFilesEnabled) {
+      final hasAudio = loaded.any((e) => e.isAudio);
+      final hasVideo = loaded.any((e) => e.isVideo);
+      if (hasAudio && !hasVideo) {
+        return _ViewMode.album;
+      }
+    }
+    return _ViewMode.list;
   }
 
   Future<void> _loadDirSortConfig() async {
@@ -583,10 +624,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       : _viewMode == _ViewMode.bookshelf
                           ? '书架视图（点击切换专辑）'
                           : '专辑视图（点击切换列表）',
-              onPressed: () => setState(() {
-                _viewMode = _ViewMode
+              onPressed: () {
+                final next = _ViewMode
                     .values[(_viewMode.index + 1) % _ViewMode.values.length];
-              }),
+                final key = _dirScrollKey;
+                _savedViewModes[key] = next;
+                setState(() => _viewMode = next);
+                unawaited(AppDatabase.instance.setKv('dir_view_$key', next.name));
+              },
             ),
             PopupMenuButton<String>(
               icon: const Icon(Icons.sort_rounded),

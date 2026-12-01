@@ -308,17 +308,13 @@ class BrowserListItemTileState extends State<BrowserListItemTile> {
   @override
   Widget build(BuildContext context) {
     final double thumbW = widget.albumMode
-        ? (widget.browserSettings.listThumbWidth >
-                widget.browserSettings.listThumbHeight
-            ? widget.browserSettings.listThumbWidth
-            : widget.browserSettings.listThumbHeight)
+        ? widget.browserSettings.albumThumbSize
         : widget.browserSettings.listThumbWidth;
-    final double thumbH =
-        widget.albumMode ? thumbW : widget.browserSettings.listThumbHeight;
+    final double thumbH = widget.albumMode
+        ? widget.browserSettings.albumThumbSize
+        : widget.browserSettings.listThumbHeight;
     final double vPad = widget.albumMode
-        ? (widget.browserSettings.listVerticalPadding < 6
-            ? 6.0
-            : widget.browserSettings.listVerticalPadding)
+        ? widget.browserSettings.albumVerticalPadding
         : widget.browserSettings.listVerticalPadding;
 
     return InkWell(

@@ -6,10 +6,21 @@ class BrowserSettings {
 
   final double listThumbWidth; // 80..150, height = width * 9 / 16
   final double listVerticalPadding; // 0..16 px
+  final double albumThumbSize; // 64..150, 1:1 square
+  final double albumVerticalPadding; // 0..16 px
+
+  final bool autoAlbumKeywordEnabled;
+  final String albumKeywords;
+  final bool autoAlbumByFilesEnabled;
 
   const BrowserSettings({
     this.listThumbWidth = 112.0,
     this.listVerticalPadding = 4.0,
+    this.albumThumbSize = 84.0,
+    this.albumVerticalPadding = 6.0,
+    this.autoAlbumKeywordEnabled = false,
+    this.albumKeywords = '',
+    this.autoAlbumByFilesEnabled = false,
   });
 
   double get listThumbHeight => listThumbWidth * 9.0 / 16.0;
@@ -17,17 +28,95 @@ class BrowserSettings {
   BrowserSettings copyWith({
     double? listThumbWidth,
     double? listVerticalPadding,
+    double? albumThumbSize,
+    double? albumVerticalPadding,
+    bool? autoAlbumKeywordEnabled,
+    String? albumKeywords,
+    bool? autoAlbumByFilesEnabled,
   }) {
     return BrowserSettings(
       listThumbWidth: (listThumbWidth ?? this.listThumbWidth).clamp(80.0, 150.0),
       listVerticalPadding:
           (listVerticalPadding ?? this.listVerticalPadding).clamp(0.0, 16.0),
+      albumThumbSize: (albumThumbSize ?? this.albumThumbSize).clamp(64.0, 150.0),
+      albumVerticalPadding:
+          (albumVerticalPadding ?? this.albumVerticalPadding).clamp(0.0, 16.0),
+      autoAlbumKeywordEnabled:
+          autoAlbumKeywordEnabled ?? this.autoAlbumKeywordEnabled,
+      albumKeywords: albumKeywords ?? this.albumKeywords,
+      autoAlbumByFilesEnabled:
+          autoAlbumByFilesEnabled ?? this.autoAlbumByFilesEnabled,
     );
+  }
+
+  /// 按行匹配关键词（支持普通关键词/符号、通配符 `*`/`?`、正则表达式 `/.../` 或 `regex:` 或 `^...$`）。
+  /// 全部规则均不区分大小写。
+  bool matchesAlbumKeyword(String folderName) {
+    if (!autoAlbumKeywordEnabled || albumKeywords.trim().isEmpty) return false;
+    final target = folderName.trim();
+    if (target.isEmpty) return false;
+    final targetLower = target.toLowerCase();
+
+    for (final rawLine in albumKeywords.split('\n')) {
+      final rule = rawLine.trim();
+      if (rule.isEmpty) continue;
+
+      // 1. 显式正则：/pattern/ 或 regex:pattern 或 ^ / $ 锚点
+      if (rule.length >= 2 && rule.startsWith('/') && rule.endsWith('/')) {
+        final pat = rule.substring(1, rule.length - 1);
+        if (_tryRegexMatch(pat, target)) return true;
+        continue;
+      }
+      if (rule.toLowerCase().startsWith('regex:')) {
+        final pat = rule.substring(6).trim();
+        if (_tryRegexMatch(pat, target)) return true;
+        continue;
+      }
+      if (rule.startsWith('^') || rule.endsWith(r'$')) {
+        if (_tryRegexMatch(rule, target)) return true;
+        continue;
+      }
+
+      // 2. 通配符：含 * 或 ?
+      if (rule.contains('*') || rule.contains('?')) {
+        final buf = StringBuffer();
+        for (int i = 0; i < rule.length; i++) {
+          final ch = rule[i];
+          if (ch == '*') {
+            buf.write('.*');
+          } else if (ch == '?') {
+            buf.write('.');
+          } else {
+            buf.write(RegExp.escape(ch));
+          }
+        }
+        if (_tryRegexMatch(buf.toString(), target)) return true;
+        continue;
+      }
+
+      // 3. 普通关键词 / 符号：不区分大小写包含匹配
+      if (targetLower.contains(rule.toLowerCase())) return true;
+    }
+    return false;
+  }
+
+  static bool _tryRegexMatch(String pattern, String input) {
+    if (pattern.isEmpty) return false;
+    try {
+      return RegExp(pattern, caseSensitive: false).hasMatch(input);
+    } catch (_) {
+      return false;
+    }
   }
 
   Map<String, dynamic> toJson() => {
         'listThumbWidth': listThumbWidth,
         'listVerticalPadding': listVerticalPadding,
+        'albumThumbSize': albumThumbSize,
+        'albumVerticalPadding': albumVerticalPadding,
+        'autoAlbumKeywordEnabled': autoAlbumKeywordEnabled,
+        'albumKeywords': albumKeywords,
+        'autoAlbumByFilesEnabled': autoAlbumByFilesEnabled,
       };
 
   factory BrowserSettings.fromJson(Map<String, dynamic> json) {
@@ -36,6 +125,15 @@ class BrowserSettings {
           ((json['listThumbWidth'] as num?)?.toDouble() ?? 112.0).clamp(80.0, 150.0),
       listVerticalPadding:
           ((json['listVerticalPadding'] as num?)?.toDouble() ?? 4.0).clamp(0.0, 16.0),
+      albumThumbSize:
+          ((json['albumThumbSize'] as num?)?.toDouble() ?? 84.0).clamp(64.0, 150.0),
+      albumVerticalPadding:
+          ((json['albumVerticalPadding'] as num?)?.toDouble() ?? 6.0).clamp(0.0, 16.0),
+      autoAlbumKeywordEnabled:
+          json['autoAlbumKeywordEnabled'] as bool? ?? false,
+      albumKeywords: json['albumKeywords'] as String? ?? '',
+      autoAlbumByFilesEnabled:
+          json['autoAlbumByFilesEnabled'] as bool? ?? false,
     );
   }
 
