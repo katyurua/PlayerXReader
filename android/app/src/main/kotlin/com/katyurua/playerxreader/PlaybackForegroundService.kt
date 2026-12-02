@@ -5,10 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -23,14 +21,19 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 
 class PlaybackForegroundService : Service() {
 
     companion object {
+        private const val TAG = "PlayerXReaderBg"
         const val CHANNEL_ID = "playerxreader_playback"
         const val NOTIFICATION_ID = 20261201
 
         const val ACTION_UPDATE = "com.katyurua.playerxreader.action.UPDATE"
+        const val ACTION_UPDATE_PROGRESS = "com.katyurua.playerxreader.action.UPDATE_PROGRESS"
         const val ACTION_PLAY_PAUSE = "com.katyurua.playerxreader.action.PLAY_PAUSE"
         const val ACTION_PREV = "com.katyurua.playerxreader.action.PREV"
         const val ACTION_NEXT = "com.katyurua.playerxreader.action.NEXT"
@@ -43,10 +46,44 @@ class PlaybackForegroundService : Service() {
         const val EXTRA_DURATION_MS = "durationMs"
         const val EXTRA_ARTWORK = "artwork"
 
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val seqGen = AtomicInteger(0)
+        val pendingCommands = ConcurrentLinkedQueue<String>()
+        val pendingLogs = ConcurrentLinkedQueue<String>()
+
         var onMediaCommand: ((String) -> Unit)? = null
+        var onDebugLog: ((String) -> Unit)? = null
+
+        fun enqueueLog(msg: String) {
+            Log.d(TAG, msg)
+            pendingLogs.add(msg)
+            while (pendingLogs.size > 50) pendingLogs.poll()
+            mainHandler.post { onDebugLog?.invoke(msg) }
+        }
+
+        fun enqueueCommand(cmd: String) {
+            val seq = seqGen.incrementAndGet()
+            val payload = "$seq|$cmd"
+            enqueueLog("enqueueCommand: $payload (hasListener=${onMediaCommand != null})")
+            pendingCommands.add(payload)
+            while (pendingCommands.size > 30) pendingCommands.poll()
+            mainHandler.post { onMediaCommand?.invoke(payload) }
+        }
+
+        fun handleExternalAction(context: Context, action: String) {
+            enqueueLog("MediaControlReceiver: $action")
+            when (action) {
+                ACTION_PLAY_PAUSE -> enqueueCommand("playPause")
+                ACTION_PREV -> enqueueCommand("previous")
+                ACTION_NEXT -> enqueueCommand("next")
+                ACTION_STOP -> {
+                    enqueueCommand("stop")
+                    context.stopService(Intent(context, PlaybackForegroundService::class.java))
+                }
+            }
+        }
     }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaSession: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioManager: AudioManager? = null
@@ -58,47 +95,15 @@ class PlaybackForegroundService : Service() {
     private var durationMs: Long = 0L
     private var currentArtwork: Bitmap? = null
 
-    private val actionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                ACTION_PLAY_PAUSE -> dispatchCommand("playPause")
-                ACTION_PREV -> dispatchCommand("previous")
-                ACTION_NEXT -> dispatchCommand("next")
-                ACTION_STOP -> {
-                    dispatchCommand("stop")
-                    stopForegroundCompat()
-                    stopSelf()
-                }
-            }
-        }
-    }
-
-    private fun dispatchCommand(cmd: String) {
-        mainHandler.post {
-            onMediaCommand?.invoke(cmd)
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
+        enqueueLog("Service.onCreate (SDK=${Build.VERSION.SDK_INT})")
         createNotificationChannel()
         initMediaSession()
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PlayerXReader::BgPlayback")
         wakeLock?.setReferenceCounted(false)
-
-        val filter = IntentFilter().apply {
-            addAction(ACTION_PLAY_PAUSE)
-            addAction(ACTION_PREV)
-            addAction(ACTION_NEXT)
-            addAction(ACTION_STOP)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(actionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(actionReceiver, filter)
-        }
     }
 
     private fun createNotificationChannel() {
@@ -128,29 +133,35 @@ class PlaybackForegroundService : Service() {
         )
         session.setCallback(object : MediaSession.Callback() {
             override fun onPlay() {
-                dispatchCommand("play")
+                enqueueLog("MediaSession.onPlay")
+                enqueueCommand("play")
             }
 
             override fun onPause() {
-                dispatchCommand("pause")
+                enqueueLog("MediaSession.onPause")
+                enqueueCommand("pause")
             }
 
             override fun onSkipToNext() {
-                dispatchCommand("next")
+                enqueueLog("MediaSession.onSkipToNext")
+                enqueueCommand("next")
             }
 
             override fun onSkipToPrevious() {
-                dispatchCommand("previous")
+                enqueueLog("MediaSession.onSkipToPrevious")
+                enqueueCommand("previous")
             }
 
             override fun onSeekTo(pos: Long) {
+                enqueueLog("MediaSession.onSeekTo: $pos")
                 positionMs = pos.coerceAtLeast(0L)
                 updateMediaSessionState()
-                dispatchCommand("seek:$pos")
+                enqueueCommand("seek:$pos")
             }
 
             override fun onStop() {
-                dispatchCommand("stop")
+                enqueueLog("MediaSession.onStop")
+                enqueueCommand("stop")
                 stopForegroundCompat()
                 stopSelf()
             }
@@ -173,7 +184,7 @@ class PlaybackForegroundService : Service() {
                         .setOnAudioFocusChangeListener { focusChange ->
                             if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
                                 focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                                dispatchCommand("pause")
+                                enqueueCommand("pause")
                             }
                         }
                         .build()
@@ -186,21 +197,32 @@ class PlaybackForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PLAY_PAUSE -> {
-                dispatchCommand("playPause")
+                enqueueCommand("playPause")
                 return START_NOT_STICKY
             }
             ACTION_PREV -> {
-                dispatchCommand("previous")
+                enqueueCommand("previous")
                 return START_NOT_STICKY
             }
             ACTION_NEXT -> {
-                dispatchCommand("next")
+                enqueueCommand("next")
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
-                dispatchCommand("stop")
+                enqueueCommand("stop")
                 stopForegroundCompat()
                 stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_UPDATE_PROGRESS -> {
+                isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, isPlaying)
+                if (intent.hasExtra(EXTRA_POSITION_MS)) {
+                    positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs).coerceAtLeast(0L)
+                }
+                if (intent.hasExtra(EXTRA_DURATION_MS)) {
+                    durationMs = intent.getLongExtra(EXTRA_DURATION_MS, durationMs).coerceAtLeast(0L)
+                }
+                updateMediaSessionState()
                 return START_NOT_STICKY
             }
             ACTION_UPDATE, null -> {
@@ -289,8 +311,8 @@ class PlaybackForegroundService : Service() {
     }
 
     private fun broadcastPendingIntent(action: String, requestCode: Int): PendingIntent {
-        val i = Intent(action).apply {
-            setPackage(packageName)
+        val i = Intent(this, MediaControlReceiver::class.java).apply {
+            this.action = action
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -377,10 +399,7 @@ class PlaybackForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        try {
-            unregisterReceiver(actionReceiver)
-        } catch (_: Throwable) {
-        }
+        enqueueLog("Service.onDestroy")
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }

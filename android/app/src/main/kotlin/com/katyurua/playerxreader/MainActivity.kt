@@ -2,6 +2,8 @@ package com.katyurua.playerxreader
 
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -11,6 +13,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.katyurua.playerxreader/bg_playback"
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -18,9 +21,15 @@ class MainActivity : FlutterActivity() {
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
 
-        PlaybackForegroundService.onMediaCommand = { cmd ->
-            runOnUiThread {
-                methodChannel?.invokeMethod("onMediaCommand", cmd)
+        PlaybackForegroundService.onMediaCommand = { payload ->
+            mainHandler.post {
+                methodChannel?.invokeMethod("onMediaCommand", payload)
+            }
+        }
+
+        PlaybackForegroundService.onDebugLog = { msg ->
+            mainHandler.post {
+                methodChannel?.invokeMethod("onBgLog", msg)
             }
         }
 
@@ -54,6 +63,33 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
+                "updateProgress" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val isPlaying = args?.get("isPlaying") as? Boolean ?: false
+                    val positionMs = (args?.get("positionMs") as? Number)?.toLong() ?: 0L
+                    val durationMs = (args?.get("durationMs") as? Number)?.toLong() ?: 0L
+                    val intent = Intent(this, PlaybackForegroundService::class.java).apply {
+                        action = PlaybackForegroundService.ACTION_UPDATE_PROGRESS
+                        putExtra(PlaybackForegroundService.EXTRA_IS_PLAYING, isPlaying)
+                        putExtra(PlaybackForegroundService.EXTRA_POSITION_MS, positionMs)
+                        putExtra(PlaybackForegroundService.EXTRA_DURATION_MS, durationMs)
+                    }
+                    startService(intent)
+                    result.success(null)
+                }
+                "pollPending" -> {
+                    val cmds = mutableListOf<String>()
+                    while (true) {
+                        val c = PlaybackForegroundService.pendingCommands.poll() ?: break
+                        cmds.add(c)
+                    }
+                    val logs = mutableListOf<String>()
+                    while (true) {
+                        val l = PlaybackForegroundService.pendingLogs.poll() ?: break
+                        logs.add(l)
+                    }
+                    result.success(mapOf("commands" to cmds, "logs" to logs))
+                }
                 "stop" -> {
                     stopService(Intent(this, PlaybackForegroundService::class.java))
                     result.success(null)
@@ -65,6 +101,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         PlaybackForegroundService.onMediaCommand = null
+        PlaybackForegroundService.onDebugLog = null
         methodChannel?.setMethodCallHandler(null)
         methodChannel = null
         super.onDestroy()

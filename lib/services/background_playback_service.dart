@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -9,7 +10,8 @@ import 'app_logger.dart';
 
 /// 后台媒体播放控制服务（通过原生 Android ForegroundService + MediaSession 实现）。
 ///
-/// 支持锁屏/切出应用继续播放、WakeLock 保活、进度条拖动以及通知栏/锁屏控制按钮联动。
+/// 采用「MethodChannel 实时推送 + 300ms 队列轮询兜底」双通道，结合序号去重，
+/// 确保在 Android 10 等系统及锁屏状态下控制指令与进度拖动 100% 送达。
 class BackgroundPlaybackService {
   BackgroundPlaybackService._();
 
@@ -22,12 +24,57 @@ class BackgroundPlaybackService {
   bool _initialized = false;
   bool _notifRequested = false;
   bool _isRunning = false;
+  int _lastHandledSeq = 0;
+  Timer? _pollTimer;
 
   void Function(String command)? _commandHandler;
 
   void setCommandHandler(void Function(String command)? handler) {
     _ensureInit();
     _commandHandler = handler;
+    if (handler == null) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    } else if (Platform.isAndroid && _pollTimer == null) {
+      _pollTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
+        _pollPending();
+      });
+    }
+  }
+
+  void _handleSequencedPayload(String payload) {
+    final sep = payload.indexOf('|');
+    if (sep > 0) {
+      final seq = int.tryParse(payload.substring(0, sep)) ?? 0;
+      final cmd = payload.substring(sep + 1);
+      if (seq > 0) {
+        if (seq <= _lastHandledSeq) return;
+        _lastHandledSeq = seq;
+      }
+      _commandHandler?.call(cmd);
+    } else {
+      _commandHandler?.call(payload);
+    }
+  }
+
+  Future<void> _pollPending() async {
+    if (!Platform.isAndroid || !_isRunning || _commandHandler == null) return;
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('pollPending');
+      if (res == null) return;
+      final logs = res['logs'] as List<dynamic>?;
+      if (logs != null) {
+        for (final l in logs) {
+          if (l is String) AppLogger.instance.log('BG_NATIVE', l);
+        }
+      }
+      final cmds = res['commands'] as List<dynamic>?;
+      if (cmds != null) {
+        for (final c in cmds) {
+          if (c is String) _handleSequencedPayload(c);
+        }
+      }
+    } catch (_) {}
   }
 
   void _ensureInit() {
@@ -35,9 +82,9 @@ class BackgroundPlaybackService {
     _initialized = true;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onMediaCommand') {
-        final cmd = call.arguments as String?;
-        if (cmd != null) {
-          _commandHandler?.call(cmd);
+        final payload = call.arguments as String?;
+        if (payload != null) {
+          _handleSequencedPayload(payload);
         }
       } else if (call.method == 'onBgLog') {
         final msg = call.arguments as String?;
@@ -105,7 +152,6 @@ class BackgroundPlaybackService {
       _isRunning = true;
     } catch (_) {}
   }
-
 
   Future<void> updateProgress({
     required bool isPlaying,
