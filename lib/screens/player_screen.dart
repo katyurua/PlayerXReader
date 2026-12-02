@@ -533,9 +533,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       unawaited(_loadAudioCover(item));
     }
     try {
-      BackgroundPlaybackService.instance.setCommandHandler(null);
-    unawaited(BackgroundPlaybackService.instance.stop());
-    SmbStreamProxy.instance.cancelPlaybackStreams();
+      SmbStreamProxy.instance.cancelPlaybackStreams();
       final String uri = item.sourceType == MediaSourceType.local
           ? item.path
           : SmbStreamProxy.instance.buildUrl(
@@ -1065,6 +1063,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _hintClearTimer?.cancel();
 
     await _saveProgress(updateThumb: true);
+    BackgroundPlaybackService.instance.setCommandHandler(null);
+    unawaited(BackgroundPlaybackService.instance.stop());
     SmbStreamProxy.instance.cancelPlaybackStreams();
     try {
       if (_playbackSettings.stopBufferOnExit) {
