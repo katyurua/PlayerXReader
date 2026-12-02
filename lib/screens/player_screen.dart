@@ -144,7 +144,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           final target = Duration(milliseconds: posMs);
           if (mounted) setState(() => _position = target);
           _player.seek(target);
-          _syncBackgroundNotification(includeArtwork: false);
+          _syncBackgroundNotification(progressOnly: true);
         }
         return;
       }
@@ -172,10 +172,21 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     });
   }
 
-  void _syncBackgroundNotification({bool includeArtwork = true}) {
+  void _syncBackgroundNotification({
+    bool includeArtwork = true,
+    bool progressOnly = false,
+  }) {
     if (_isExiting || !_playbackSettings.backgroundPlayback) return;
     if (!_isPlaying && !_isInBackground) return;
     _lastBgProgressSync = DateTime.now();
+    if (progressOnly) {
+      BackgroundPlaybackService.instance.updateProgress(
+        isPlaying: _isPlaying,
+        positionMs: _position.inMilliseconds,
+        durationMs: _duration.inMilliseconds,
+      );
+      return;
+    }
     final item = _currentItem;
     BackgroundPlaybackService.instance.startOrUpdate(
       title: item.name,
@@ -210,7 +221,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (fromCompletion && _loopMode == _PlayLoopMode.singleLoop) {
       await _player.seek(Duration.zero);
       await _player.play();
-      _syncBackgroundNotification(includeArtwork: false);
+      _syncBackgroundNotification(progressOnly: true);
       return;
     }
     if (len == 1) {
@@ -457,7 +468,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             _isPlaying &&
             _playbackSettings.backgroundPlayback &&
             DateTime.now().difference(_lastBgProgressSync).inSeconds >= 2) {
-          _syncBackgroundNotification(includeArtwork: false);
+          _syncBackgroundNotification(progressOnly: true);
         }
       }
     }));
@@ -465,7 +476,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       if (mounted) {
         setState(() => _duration = d);
         if (_isPlaying && _playbackSettings.backgroundPlayback) {
-          _syncBackgroundNotification(includeArtwork: false);
+          _syncBackgroundNotification(progressOnly: true);
         }
       }
     }));

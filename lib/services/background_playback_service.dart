@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'app_logger.dart';
+
 /// 后台媒体播放控制服务（通过原生 Android ForegroundService + MediaSession 实现）。
 ///
 /// 支持锁屏/切出应用继续播放、WakeLock 保活、进度条拖动以及通知栏/锁屏控制按钮联动。
@@ -36,6 +38,11 @@ class BackgroundPlaybackService {
         final cmd = call.arguments as String?;
         if (cmd != null) {
           _commandHandler?.call(cmd);
+        }
+      } else if (call.method == 'onBgLog') {
+        final msg = call.arguments as String?;
+        if (msg != null) {
+          AppLogger.instance.log('BG_NATIVE', msg);
         }
       }
     });
@@ -96,6 +103,22 @@ class BackgroundPlaybackService {
     try {
       await _channel.invokeMethod('startOrUpdate', args);
       _isRunning = true;
+    } catch (_) {}
+  }
+
+
+  Future<void> updateProgress({
+    required bool isPlaying,
+    required int positionMs,
+    required int durationMs,
+  }) async {
+    if (!Platform.isAndroid || !_isRunning) return;
+    try {
+      await _channel.invokeMethod('updateProgress', {
+        'isPlaying': isPlaying,
+        'positionMs': positionMs,
+        'durationMs': durationMs,
+      });
     } catch (_) {}
   }
 
