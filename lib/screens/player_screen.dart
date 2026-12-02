@@ -14,6 +14,7 @@ import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/app_database.dart';
 import '../services/app_logger.dart';
+import '../services/background_playback_service.dart';
 import '../services/media_history_service.dart';
 import '../services/remote_server_repository.dart';
 import '../services/smb_stream_proxy.dart';
@@ -42,7 +43,7 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
   late int _currentIndex;
@@ -55,6 +56,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _isLongPress2x = false;
   bool _isExiting = false;
   bool _openingMedia = false;
+  bool _isInBackground = false;
+  bool _wasPlayingBeforeBackground = false;
   Uint8List? _audioCoverBytes;
   List<BrowserItem> _externalSubtitles = [];
   String? _activeExternalSubKey;
@@ -114,11 +117,93 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     );
 
+    WidgetsBinding.instance.addObserver(this);
+    _bindBackgroundCommands();
     _enterSavedFullscreenOrientation();
     _initBrightness();
     _bindStreams();
     _initAndOpen();
     _resetHideTimer();
+  }
+
+
+  void _bindBackgroundCommands() {
+    BackgroundPlaybackService.instance.setCommandHandler((cmd) {
+      if (!mounted || _isExiting) return;
+      switch (cmd) {
+        case 'playPause':
+          _player.playOrPause();
+          break;
+        case 'play':
+          _player.play();
+          break;
+        case 'pause':
+          _player.pause();
+          break;
+        case 'next':
+          if (_currentIndex + 1 < widget.playlist.length) {
+            _playIndex(_currentIndex + 1);
+          }
+          break;
+        case 'previous':
+          if (_currentIndex > 0) {
+            _playIndex(_currentIndex - 1);
+          }
+          break;
+        case 'stop':
+          _player.pause();
+          BackgroundPlaybackService.instance.stop();
+          break;
+      }
+    });
+  }
+
+  void _syncBackgroundNotification() {
+    if (_isExiting || !_playbackSettings.backgroundPlayback) return;
+    if (!_isPlaying && !_isInBackground) return;
+    final item = _currentItem;
+    BackgroundPlaybackService.instance.startOrUpdate(
+      title: item.name,
+      subtitle: item.isAudio
+          ? (_isPlaying ? '正在后台播放音频' : '音频已暂停')
+          : (_isPlaying ? '正在后台播放视频' : '视频已暂停'),
+      isPlaying: _isPlaying,
+      canPrev: _currentIndex > 0,
+      canNext: _currentIndex + 1 < widget.playlist.length,
+      artwork: item.isAudio ? _audioCoverBytes : null,
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_isExiting) return;
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _isInBackground = true;
+      if (_playbackSettings.backgroundPlayback) {
+        if (_currentItem.isVideo && _player.platform is NativePlayer) {
+          (_player.platform as NativePlayer).setProperty('vid', 'no');
+        }
+        if (_isPlaying) {
+          _syncBackgroundNotification();
+        }
+        AppLogger.instance.log('PLAYER', '进入后台播放模式: ${_currentItem.name}');
+      } else {
+        _wasPlayingBeforeBackground = _isPlaying;
+        if (_isPlaying) {
+          _player.pause();
+        }
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _isInBackground = false;
+      if (_playbackSettings.backgroundPlayback) {
+        if (_currentItem.isVideo && _player.platform is NativePlayer) {
+          (_player.platform as NativePlayer).setProperty('vid', 'auto');
+        }
+      } else if (_wasPlayingBeforeBackground) {
+        _wasPlayingBeforeBackground = false;
+        _player.play();
+      }
+    }
   }
 
   Future<void> _enterSavedFullscreenOrientation() async {
@@ -234,7 +319,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (mounted) setState(() => _duration = d);
     }));
     _subs.add(_player.stream.playing.listen((p) {
-      if (mounted) setState(() => _isPlaying = p);
+      if (mounted) {
+        setState(() => _isPlaying = p);
+        _syncBackgroundNotification();
+      }
     }));
     _subs.add(_player.stream.buffering.listen((b) {
       if (mounted) setState(() => _isBuffering = b);
@@ -258,6 +346,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final bytes = await ThumbnailService.instance.getAudioCoverForPlayer(item);
     if (mounted && _currentItem.cacheKey == item.cacheKey) {
       setState(() => _audioCoverBytes = bytes);
+      _syncBackgroundNotification();
     }
   }
 
@@ -280,7 +369,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       unawaited(_loadAudioCover(item));
     }
     try {
-      SmbStreamProxy.instance.cancelPlaybackStreams();
+      BackgroundPlaybackService.instance.setCommandHandler(null);
+    unawaited(BackgroundPlaybackService.instance.stop());
+    SmbStreamProxy.instance.cancelPlaybackStreams();
       final String uri = item.sourceType == MediaSourceType.local
           ? item.path
           : SmbStreamProxy.instance.buildUrl(
@@ -830,6 +921,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    BackgroundPlaybackService.instance.setCommandHandler(null);
+    unawaited(BackgroundPlaybackService.instance.stop());
     _hideTimer?.cancel();
     _saveTimer?.cancel();
     _statsTimer?.cancel();

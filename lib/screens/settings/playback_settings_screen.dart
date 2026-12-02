@@ -221,6 +221,15 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                             _update(_settings.copyWith(stopBufferOnExit: v)),
                       ),
                       const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.headphones_rounded),
+                        title: const Text('后台播放'),
+                        subtitle: const Text('锁屏或切出应用后继续播放，并在通知栏显示媒体控制'),
+                        value: _settings.backgroundPlayback,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(backgroundPlayback: v)),
+                      ),
+                      const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.photo_library_outlined),
                         title: const Text('缩略图提取并发数'),

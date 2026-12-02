@@ -11,6 +11,7 @@ class PlaybackSettings {
   final int bufferSizeMb;
   final bool stopBufferOnExit;
   final int thumbnailConcurrency;
+  final bool backgroundPlayback;
 
   /// 偏好音频语言（MKVToolNix / ISO 639-2 标准代码，逗号分隔按优先级排列，如 `jpn,chi,eng`）。
   final String preferredAudioLangs;
@@ -23,6 +24,7 @@ class PlaybackSettings {
     this.bufferSizeMb = 1024,
     this.stopBufferOnExit = true,
     this.thumbnailConcurrency = 1,
+    this.backgroundPlayback = true,
     this.preferredAudioLangs = '',
     this.preferredSubtitleLangs = '',
   });
@@ -32,6 +34,7 @@ class PlaybackSettings {
     int? bufferSizeMb,
     bool? stopBufferOnExit,
     int? thumbnailConcurrency,
+    bool? backgroundPlayback,
     String? preferredAudioLangs,
     String? preferredSubtitleLangs,
   }) {
@@ -41,6 +44,7 @@ class PlaybackSettings {
       stopBufferOnExit: stopBufferOnExit ?? this.stopBufferOnExit,
       thumbnailConcurrency:
           (thumbnailConcurrency ?? this.thumbnailConcurrency).clamp(1, 3),
+      backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
       preferredAudioLangs: preferredAudioLangs ?? this.preferredAudioLangs,
       preferredSubtitleLangs:
           preferredSubtitleLangs ?? this.preferredSubtitleLangs,
@@ -52,6 +56,7 @@ class PlaybackSettings {
         'bufferSizeMb': bufferSizeMb,
         'stopBufferOnExit': stopBufferOnExit,
         'thumbnailConcurrency': thumbnailConcurrency,
+        'backgroundPlayback': backgroundPlayback,
         'preferredAudioLangs': preferredAudioLangs,
         'preferredSubtitleLangs': preferredSubtitleLangs,
       };
@@ -63,6 +68,7 @@ class PlaybackSettings {
       stopBufferOnExit: json['stopBufferOnExit'] as bool? ?? true,
       thumbnailConcurrency:
           ((json['thumbnailConcurrency'] as num?)?.toInt() ?? 1).clamp(1, 3),
+      backgroundPlayback: json['backgroundPlayback'] as bool? ?? true,
       preferredAudioLangs: json['preferredAudioLangs'] as String? ?? '',
       preferredSubtitleLangs: json['preferredSubtitleLangs'] as String? ?? '',
     );
