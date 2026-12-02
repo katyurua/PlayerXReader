@@ -19,6 +19,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  int _tabIndex = 0;
   List<SmbServerConfig> _servers = [];
   bool _loading = true;
 
@@ -92,7 +93,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-
   Future<void> _showServerDialog({SmbServerConfig? existing}) async {
     final saved = await showServerEditDialog(context, existing: existing);
     if (saved == null) return;
@@ -114,26 +114,15 @@ class _HomeScreenState extends State<HomeScreen> {
     await _saveServers();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildNetworkTab() {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('PlayerXReader'),
+        title: const Text('PlayerXReader · 网络存储'),
         actions: [
           IconButton(
             icon: const Icon(Icons.add_rounded),
-            tooltip: '添加 SMB 服务器',
+            tooltip: '添加服务器',
             onPressed: () => _showServerDialog(),
-          ),
-          IconButton(
-            icon: const Icon(Icons.settings_rounded),
-            tooltip: '手势设置',
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
-              );
-            },
           ),
         ],
       ),
@@ -142,7 +131,6 @@ class _HomeScreenState extends State<HomeScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                // 1. 网络存储排第一
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -234,72 +222,122 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
-                const SizedBox(height: 16),
-
-                // 2. 其他功能入口放在两者之间：最近访问 & 最近播放
-                Text(
-                  '快捷记录',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.history_rounded,
-                              color: Color(0xFFFFC857)),
-                          title: const Text('最近访问'),
-                          subtitle: const Text('历史目录路径'),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const RecentVisitsScreen(),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.play_circle_outline_rounded,
-                              color: Color(0xFF4F8EF7)),
-                          title: const Text('最近播放'),
-                          subtitle: const Text('视频播放记录'),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const RecentPlaybackScreen(),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-
-                // 3. 本地存储排最后
-                Text(
-                  '本地存储',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                Card(
-                  child: ListTile(
-                    leading: const CircleAvatar(
-                      child: Icon(Icons.smartphone_rounded),
-                    ),
-                    title: const Text('本地存储'),
-                    subtitle: const Text('/storage/emulated/0'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: _openLocalBrowser,
-                  ),
-                ),
               ],
             ),
+    );
+  }
+
+  Widget _buildLocalTab() {
+    return Scaffold(
+      appBar: AppBar(title: const Text('本地存储')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: ListTile(
+              leading: const CircleAvatar(
+                child: Icon(Icons.folder_open_rounded),
+              ),
+              title: const Text('浏览手机内部存储'),
+              subtitle: const Text('/storage/emulated/0'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _openLocalBrowser,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              '支持本地视频、音频（含内嵌/同目录专辑封面）、图片及 CBZ/ZIP 漫画文件浏览与播放。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHistoryTab() {
+    return Scaffold(
+      appBar: AppBar(title: const Text('快捷记录')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: ListTile(
+              leading: const CircleAvatar(
+                child: Icon(Icons.history_rounded, color: Color(0xFFFFC857)),
+              ),
+              title: const Text('最近访问'),
+              subtitle: const Text('最近播放过的媒体所在目录路径'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const RecentVisitsScreen()),
+              ),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const CircleAvatar(
+                child: Icon(
+                  Icons.play_circle_outline_rounded,
+                  color: Color(0xFF4F8EF7),
+                ),
+              ),
+              title: const Text('最近播放'),
+              subtitle: const Text('最近播放过的视频与音频续播记录'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const RecentPlaybackScreen()),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: IndexedStack(
+        index: _tabIndex,
+        children: [
+          _buildNetworkTab(),
+          _buildLocalTab(),
+          _buildHistoryTab(),
+          const SettingsScreen(embedded: true),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.dns_outlined),
+            selectedIcon: Icon(Icons.dns_rounded),
+            label: '网络存储',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.smartphone_outlined),
+            selectedIcon: Icon(Icons.smartphone_rounded),
+            label: '本地存储',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.history_outlined),
+            selectedIcon: Icon(Icons.history_rounded),
+            label: '快捷记录',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings_rounded),
+            label: '设置',
+          ),
+        ],
+      ),
     );
   }
 }

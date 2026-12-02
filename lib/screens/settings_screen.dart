@@ -19,7 +19,9 @@ import 'settings/playback_settings_screen.dart';
 import 'settings/smb_settings_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+  final bool embedded;
+
+  const SettingsScreen({super.key, this.embedded = false});
 
   String _fmtBytes(int bytes) {
     if (bytes < 1024) return '$bytes B';
@@ -135,7 +137,10 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
+      appBar: AppBar(
+        title: const Text('设置'),
+        automaticallyImplyLeading: !embedded,
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
