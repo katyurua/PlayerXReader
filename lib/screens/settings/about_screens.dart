@@ -67,7 +67,7 @@ class LicensesScreen extends StatelessWidget {
             onPressed: () => showLicensePage(
               context: context,
               applicationName: 'PlayerXReader',
-              applicationVersion: '1.0.1',
+              applicationVersion: '1.0.2',
             ),
             icon: const Icon(Icons.list_alt_rounded),
             label: const Text('查看全部依赖完整开源许可'),
@@ -101,7 +101,7 @@ class AboutScreen extends StatelessWidget {
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                   ),
                   SizedBox(height: 6),
-                  Text('版本：1.0.1'),
+                  Text('版本：1.0.2'),
                   SizedBox(height: 12),
                   Text('轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 媒体及漫画播放器。'),
                   SizedBox(height: 8),
