@@ -7,7 +7,6 @@ import '../models/playback_settings.dart';
 import '../models/smb_settings.dart';
 import '../services/smb_service.dart';
 import '../services/smb_stream_proxy.dart';
-import '../services/media_history_service.dart';
 import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import 'settings/about_screens.dart';

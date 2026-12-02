@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../models/comic_settings.dart';
-import '../../services/streaming_zip_reader.dart';
 
 class ComicSettingsScreen extends StatefulWidget {
   const ComicSettingsScreen({super.key});

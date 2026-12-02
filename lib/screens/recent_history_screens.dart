@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../models/browser_item.dart';
-import '../models/smb_server.dart';
 import '../services/app_database.dart';
 import '../services/media_history_service.dart';
 import '../services/remote_server_repository.dart';
