@@ -7,7 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 /// 后台媒体播放控制服务（通过原生 Android ForegroundService + MediaSession 实现）。
 ///
-/// 支持锁屏/切出应用继续播放、WakeLock 保活以及通知栏/锁屏控制按钮联动。
+/// 支持锁屏/切出应用继续播放、WakeLock 保活、进度条拖动以及通知栏/锁屏控制按钮联动。
 class BackgroundPlaybackService {
   BackgroundPlaybackService._();
 
@@ -75,23 +75,26 @@ class BackgroundPlaybackService {
     required String title,
     required String subtitle,
     required bool isPlaying,
-    required bool canPrev,
-    required bool canNext,
+    required int positionMs,
+    required int durationMs,
     Uint8List? artwork,
+    bool includeArtwork = true,
   }) async {
     if (!Platform.isAndroid) return;
     _ensureInit();
     await _ensureNotificationPermission();
-    final safeArt = await _prepareNotificationArtwork(artwork);
+    final Map<String, dynamic> args = {
+      'title': title,
+      'subtitle': subtitle,
+      'isPlaying': isPlaying,
+      'positionMs': positionMs,
+      'durationMs': durationMs,
+    };
+    if (includeArtwork) {
+      args['artwork'] = await _prepareNotificationArtwork(artwork);
+    }
     try {
-      await _channel.invokeMethod('startOrUpdate', {
-        'title': title,
-        'subtitle': subtitle,
-        'isPlaying': isPlaying,
-        'canPrev': canPrev,
-        'canNext': canNext,
-        'artwork': safeArt,
-      });
+      await _channel.invokeMethod('startOrUpdate', args);
       _isRunning = true;
     } catch (_) {}
   }

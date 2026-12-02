@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -20,6 +21,8 @@ import '../services/remote_server_repository.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/player_sheets.dart';
+
+enum _PlayLoopMode { listLoop, singleLoop, sequential, shuffle }
 
 class PlayerScreen extends StatefulWidget {
   final List<BrowserItem> playlist;
@@ -58,6 +61,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _openingMedia = false;
   bool _isInBackground = false;
   bool _wasPlayingBeforeBackground = false;
+  _PlayLoopMode _loopMode = _PlayLoopMode.listLoop;
+  final List<int> _shuffleHistory = [];
+  final Random _random = Random();
+  DateTime _lastBgProgressSync = DateTime.fromMillisecondsSinceEpoch(0);
   Uint8List? _audioCoverBytes;
   List<BrowserItem> _externalSubtitles = [];
   String? _activeExternalSubKey;
@@ -130,6 +137,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   void _bindBackgroundCommands() {
     BackgroundPlaybackService.instance.setCommandHandler((cmd) {
       if (!mounted || _isExiting) return;
+      if (cmd.startsWith('seek:')) {
+        final posMs = int.tryParse(cmd.substring(5));
+        if (posMs != null) {
+          final target = Duration(milliseconds: posMs);
+          if (mounted) setState(() => _position = target);
+          _player.seek(target);
+          _syncBackgroundNotification(includeArtwork: false);
+        }
+        return;
+      }
       switch (cmd) {
         case 'playPause':
           _player.playOrPause();
@@ -141,14 +158,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           _player.pause();
           break;
         case 'next':
-          if (_currentIndex + 1 < widget.playlist.length) {
-            _playIndex(_currentIndex + 1);
-          }
+          _playNext();
           break;
         case 'previous':
-          if (_currentIndex > 0) {
-            _playIndex(_currentIndex - 1);
-          }
+          _playPrevious();
           break;
         case 'stop':
           _player.pause();
@@ -158,9 +171,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     });
   }
 
-  void _syncBackgroundNotification() {
+  void _syncBackgroundNotification({bool includeArtwork = true}) {
     if (_isExiting || !_playbackSettings.backgroundPlayback) return;
     if (!_isPlaying && !_isInBackground) return;
+    _lastBgProgressSync = DateTime.now();
     final item = _currentItem;
     BackgroundPlaybackService.instance.startOrUpdate(
       title: item.name,
@@ -168,10 +182,122 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           ? (_isPlaying ? '正在后台播放音频' : '音频已暂停')
           : (_isPlaying ? '正在后台播放视频' : '视频已暂停'),
       isPlaying: _isPlaying,
-      canPrev: _currentIndex > 0,
-      canNext: _currentIndex + 1 < widget.playlist.length,
+      positionMs: _position.inMilliseconds,
+      durationMs: _duration.inMilliseconds,
       artwork: item.isAudio ? _audioCoverBytes : null,
+      includeArtwork: includeArtwork,
     );
+  }
+
+  bool get _canGoPrev {
+    if (widget.playlist.length <= 1) return false;
+    if (_loopMode == _PlayLoopMode.sequential) return _currentIndex > 0;
+    return true;
+  }
+
+  bool get _canGoNext {
+    if (widget.playlist.length <= 1) return false;
+    if (_loopMode == _PlayLoopMode.sequential) {
+      return _currentIndex < widget.playlist.length - 1;
+    }
+    return true;
+  }
+
+  Future<void> _playNext({bool fromCompletion = false}) async {
+    final len = widget.playlist.length;
+    if (len == 0) return;
+    if (fromCompletion && _loopMode == _PlayLoopMode.singleLoop) {
+      await _player.seek(Duration.zero);
+      await _player.play();
+      _syncBackgroundNotification(includeArtwork: false);
+      return;
+    }
+    if (len == 1) {
+      if (_loopMode == _PlayLoopMode.listLoop ||
+          _loopMode == _PlayLoopMode.shuffle ||
+          !fromCompletion) {
+        await _player.seek(Duration.zero);
+        await _player.play();
+      }
+      return;
+    }
+    if (_loopMode == _PlayLoopMode.shuffle) {
+      _shuffleHistory.add(_currentIndex);
+      if (_shuffleHistory.length > 50) _shuffleHistory.removeAt(0);
+      int next = _random.nextInt(len);
+      if (next == _currentIndex) {
+        next = (next + 1 + _random.nextInt(len - 1)) % len;
+      }
+      await _playIndex(next);
+      return;
+    }
+    if (_currentIndex < len - 1) {
+      await _playIndex(_currentIndex + 1);
+    } else if (_loopMode == _PlayLoopMode.listLoop ||
+        (_loopMode == _PlayLoopMode.singleLoop && !fromCompletion)) {
+      await _playIndex(0);
+    }
+  }
+
+  Future<void> _playPrevious() async {
+    final len = widget.playlist.length;
+    if (len == 0) return;
+    if (len == 1) {
+      await _player.seek(Duration.zero);
+      await _player.play();
+      return;
+    }
+    if (_loopMode == _PlayLoopMode.shuffle) {
+      if (_shuffleHistory.isNotEmpty) {
+        final prev = _shuffleHistory.removeLast();
+        await _playIndex(prev.clamp(0, len - 1));
+      } else {
+        int prev = _random.nextInt(len);
+        if (prev == _currentIndex) prev = (prev + 1) % len;
+        await _playIndex(prev);
+      }
+      return;
+    }
+    if (_currentIndex > 0) {
+      await _playIndex(_currentIndex - 1);
+    } else if (_loopMode != _PlayLoopMode.sequential) {
+      await _playIndex(len - 1);
+    }
+  }
+
+  void _cycleLoopMode() {
+    final next =
+        _PlayLoopMode.values[(_loopMode.index + 1) % _PlayLoopMode.values.length];
+    setState(() => _loopMode = next);
+    unawaited(AppDatabase.instance.setKv('player_loop_mode_v1', next.name));
+    _showHintTemporarily(_loopModeLabel(next));
+    _resetHideTimer();
+  }
+
+  String _loopModeLabel(_PlayLoopMode mode) {
+    switch (mode) {
+      case _PlayLoopMode.listLoop:
+        return '循环播放';
+      case _PlayLoopMode.singleLoop:
+        return '单文件循环';
+      case _PlayLoopMode.sequential:
+        return '顺序播放';
+      case _PlayLoopMode.shuffle:
+        return '随机播放';
+    }
+  }
+
+  IconData _loopModeIcon(_PlayLoopMode mode) {
+    switch (mode) {
+      case _PlayLoopMode.listLoop:
+        return Icons.repeat_rounded;
+      case _PlayLoopMode.singleLoop:
+        return Icons.repeat_one_rounded;
+      case _PlayLoopMode.sequential:
+        return Icons.playlist_play_rounded;
+      case _PlayLoopMode.shuffle:
+        return Icons.shuffle_rounded;
+    }
   }
 
   @override
@@ -238,12 +364,23 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final gs = await GestureSettings.load();
     final ps = await PlaybackSettings.load();
     final savedHwdec = await AppDatabase.instance.getKv('player_hwdec_v1');
+    final savedLoop = await AppDatabase.instance.getKv('player_loop_mode_v1');
+    _PlayLoopMode initLoop = _PlayLoopMode.listLoop;
+    if (savedLoop != null) {
+      for (final m in _PlayLoopMode.values) {
+        if (m.name == savedLoop) {
+          initLoop = m;
+          break;
+        }
+      }
+    }
     final useHw = savedHwdec != 'false';
     if (mounted) {
       setState(() {
         _gestures = gs;
         _playbackSettings = ps;
         _useHardwareDecode = useHw;
+        _loopMode = initLoop;
       });
     }
     try {
@@ -313,10 +450,23 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   void _bindStreams() {
     _subs.add(_player.stream.position.listen((p) {
-      if (mounted && !_isDraggingSeek) setState(() => _position = p);
+      if (mounted && !_isDraggingSeek) {
+        setState(() => _position = p);
+        if (_isInBackground &&
+            _isPlaying &&
+            _playbackSettings.backgroundPlayback &&
+            DateTime.now().difference(_lastBgProgressSync).inSeconds >= 2) {
+          _syncBackgroundNotification(includeArtwork: false);
+        }
+      }
     }));
     _subs.add(_player.stream.duration.listen((d) {
-      if (mounted) setState(() => _duration = d);
+      if (mounted) {
+        setState(() => _duration = d);
+        if (_isInBackground && _isPlaying && _playbackSettings.backgroundPlayback) {
+          _syncBackgroundNotification(includeArtwork: false);
+        }
+      }
     }));
     _subs.add(_player.stream.playing.listen((p) {
       if (mounted) {
@@ -332,9 +482,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       if (done && !_openingMedia) {
         // 播放自然结束时重置当前条目进度为 0，避免下次点击直接秒播结束跳下一首
         _position = Duration.zero;
-        if (_currentIndex < widget.playlist.length - 1) {
-          _playIndex(_currentIndex + 1);
-        }
+        _playNext(fromCompletion: true);
       }
     }));
 
@@ -1459,11 +1607,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                               Row(
                                 children: [
                                   IconButton(
-                                    icon: const Icon(Icons.skip_previous,
-                                        color: Colors.white),
-                                    onPressed: _currentIndex > 0
-                                        ? () => _playIndex(_currentIndex - 1)
-                                        : null,
+                                    icon: Icon(
+                                      Icons.skip_previous,
+                                      color: _canGoPrev
+                                          ? Colors.white
+                                          : Colors.white38,
+                                    ),
+                                    onPressed: _canGoPrev ? _playPrevious : null,
                                   ),
                                   IconButton(
                                     icon: Icon(
@@ -1479,12 +1629,30 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                     },
                                   ),
                                   IconButton(
-                                    icon: const Icon(Icons.skip_next,
-                                        color: Colors.white),
-                                    onPressed: _currentIndex <
-                                            widget.playlist.length - 1
-                                        ? () => _playIndex(_currentIndex + 1)
-                                        : null,
+                                    icon: Icon(
+                                      Icons.skip_next,
+                                      color: _canGoNext
+                                          ? Colors.white
+                                          : Colors.white38,
+                                    ),
+                                    onPressed: _canGoNext ? () => _playNext() : null,
+                                  ),
+                                  IconButton(
+                                    icon: Icon(
+                                      _loopModeIcon(_loopMode),
+                                      color: Colors.white,
+                                      size: 22,
+                                    ),
+                                    tooltip: _loopModeLabel(_loopMode),
+                                    onPressed: _cycleLoopMode,
+                                  ),
+                                  Text(
+                                    '${_currentIndex + 1}/${widget.playlist.length}',
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
                                   ),
                                 ],
                               ),

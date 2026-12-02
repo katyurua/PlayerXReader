@@ -32,8 +32,8 @@ class PlaybackForegroundService : Service() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_SUBTITLE = "subtitle"
         const val EXTRA_IS_PLAYING = "isPlaying"
-        const val EXTRA_CAN_PREV = "canPrev"
-        const val EXTRA_CAN_NEXT = "canNext"
+        const val EXTRA_POSITION_MS = "positionMs"
+        const val EXTRA_DURATION_MS = "durationMs"
         const val EXTRA_ARTWORK = "artwork"
 
         var onMediaCommand: ((String) -> Unit)? = null
@@ -44,8 +44,8 @@ class PlaybackForegroundService : Service() {
     private var currentTitle: String = "PlayerXReader"
     private var currentSubtitle: String = "正在播放"
     private var isPlaying: Boolean = false
-    private var canPrev: Boolean = false
-    private var canNext: Boolean = false
+    private var positionMs: Long = 0L
+    private var durationMs: Long = 0L
     private var currentArtwork: Bitmap? = null
 
     override fun onCreate() {
@@ -94,6 +94,12 @@ class PlaybackForegroundService : Service() {
                 onMediaCommand?.invoke("previous")
             }
 
+            override fun onSeekTo(pos: Long) {
+                positionMs = pos.coerceAtLeast(0L)
+                updateMediaSessionState()
+                onMediaCommand?.invoke("seek:$pos")
+            }
+
             override fun onStop() {
                 onMediaCommand?.invoke("stop")
                 stopSelf()
@@ -128,15 +134,19 @@ class PlaybackForegroundService : Service() {
                     currentTitle = intent.getStringExtra(EXTRA_TITLE) ?: currentTitle
                     currentSubtitle = intent.getStringExtra(EXTRA_SUBTITLE) ?: currentSubtitle
                     isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, isPlaying)
-                    canPrev = intent.getBooleanExtra(EXTRA_CAN_PREV, canPrev)
-                    canNext = intent.getBooleanExtra(EXTRA_CAN_NEXT, canNext)
-                    val artBytes = intent.getByteArrayExtra(EXTRA_ARTWORK)
-                    currentArtwork = if (artBytes != null && artBytes.isNotEmpty()) {
-                        BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size)
-                    } else if (intent.hasExtra(EXTRA_ARTWORK)) {
-                        null
-                    } else {
-                        currentArtwork
+                    if (intent.hasExtra(EXTRA_POSITION_MS)) {
+                        positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs).coerceAtLeast(0L)
+                    }
+                    if (intent.hasExtra(EXTRA_DURATION_MS)) {
+                        durationMs = intent.getLongExtra(EXTRA_DURATION_MS, durationMs).coerceAtLeast(0L)
+                    }
+                    if (intent.hasExtra(EXTRA_ARTWORK)) {
+                        val artBytes = intent.getByteArrayExtra(EXTRA_ARTWORK)
+                        currentArtwork = if (artBytes != null && artBytes.isNotEmpty()) {
+                            BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size)
+                        } else {
+                            null
+                        }
                     }
                 }
                 updateWakeLock()
@@ -173,19 +183,20 @@ class PlaybackForegroundService : Service() {
 
     private fun updateMediaSessionState() {
         val session = mediaSession ?: return
-        var actions = PlaybackState.ACTION_PLAY_PAUSE or
+        val actions = PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
+            PlaybackState.ACTION_SEEK_TO or
             PlaybackState.ACTION_STOP
-        if (canPrev) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        if (canNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
 
         val state = PlaybackState.Builder()
             .setActions(actions)
             .setState(
                 if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                PlaybackState.PLAYBACK_POSITION_UNKNOWN,
-                1.0f
+                positionMs,
+                if (isPlaying) 1.0f else 0.0f
             )
             .build()
         session.setPlaybackState(state)
@@ -193,6 +204,9 @@ class PlaybackForegroundService : Service() {
         val metaBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, currentSubtitle)
+        if (durationMs > 0L) {
+            metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+        }
         currentArtwork?.let {
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
         }
@@ -240,20 +254,13 @@ class PlaybackForegroundService : Service() {
 
         currentArtwork?.let { builder.setLargeIcon(it) }
 
-        var actionIdx = 0
-        val compactIndices = mutableListOf<Int>()
-
-        if (canPrev) {
-            builder.addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous,
-                    "上一个",
-                    actionPendingIntent(ACTION_PREV, 1)
-                ).build()
-            )
-            compactIndices.add(actionIdx++)
-        }
-
+        builder.addAction(
+            Notification.Action.Builder(
+                android.R.drawable.ic_media_previous,
+                "上一个",
+                actionPendingIntent(ACTION_PREV, 1)
+            ).build()
+        )
         builder.addAction(
             Notification.Action.Builder(
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
@@ -261,19 +268,13 @@ class PlaybackForegroundService : Service() {
                 actionPendingIntent(ACTION_PLAY_PAUSE, 2)
             ).build()
         )
-        compactIndices.add(actionIdx++)
-
-        if (canNext) {
-            builder.addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_next,
-                    "下一个",
-                    actionPendingIntent(ACTION_NEXT, 3)
-                ).build()
-            )
-            compactIndices.add(actionIdx++)
-        }
-
+        builder.addAction(
+            Notification.Action.Builder(
+                android.R.drawable.ic_media_next,
+                "下一个",
+                actionPendingIntent(ACTION_NEXT, 3)
+            ).build()
+        )
         builder.addAction(
             Notification.Action.Builder(
                 android.R.drawable.ic_menu_close_clear_cancel,
@@ -284,9 +285,7 @@ class PlaybackForegroundService : Service() {
 
         val style = Notification.MediaStyle()
             .setMediaSession(mediaSession?.sessionToken)
-        if (compactIndices.isNotEmpty()) {
-            style.setShowActionsInCompactView(*compactIndices.take(3).toIntArray())
-        }
+            .setShowActionsInCompactView(0, 1, 2)
         builder.setStyle(style)
 
         return builder.build()

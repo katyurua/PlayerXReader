@@ -31,8 +31,9 @@ class MainActivity : FlutterActivity() {
                     val title = args?.get("title") as? String ?: "PlayerXReader"
                     val subtitle = args?.get("subtitle") as? String ?: "正在播放"
                     val isPlaying = args?.get("isPlaying") as? Boolean ?: false
-                    val canPrev = args?.get("canPrev") as? Boolean ?: false
-                    val canNext = args?.get("canNext") as? Boolean ?: false
+                    val positionMs = (args?.get("positionMs") as? Number)?.toLong() ?: 0L
+                    val durationMs = (args?.get("durationMs") as? Number)?.toLong() ?: 0L
+                    val hasArtwork = args?.containsKey("artwork") == true
                     val artwork = args?.get("artwork") as? ByteArray
 
                     val intent = Intent(this, PlaybackForegroundService::class.java).apply {
@@ -40,9 +41,11 @@ class MainActivity : FlutterActivity() {
                         putExtra(PlaybackForegroundService.EXTRA_TITLE, title)
                         putExtra(PlaybackForegroundService.EXTRA_SUBTITLE, subtitle)
                         putExtra(PlaybackForegroundService.EXTRA_IS_PLAYING, isPlaying)
-                        putExtra(PlaybackForegroundService.EXTRA_CAN_PREV, canPrev)
-                        putExtra(PlaybackForegroundService.EXTRA_CAN_NEXT, canNext)
-                        putExtra(PlaybackForegroundService.EXTRA_ARTWORK, artwork)
+                        putExtra(PlaybackForegroundService.EXTRA_POSITION_MS, positionMs)
+                        putExtra(PlaybackForegroundService.EXTRA_DURATION_MS, durationMs)
+                        if (hasArtwork) {
+                            putExtra(PlaybackForegroundService.EXTRA_ARTWORK, artwork)
+                        }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         startForegroundService(intent)
