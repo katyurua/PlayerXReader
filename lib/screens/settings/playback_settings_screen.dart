@@ -230,6 +230,15 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                             _update(_settings.copyWith(backgroundPlayback: v)),
                       ),
                       const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.audiotrack_rounded),
+                        title: const Text('记忆音频播放位置'),
+                        subtitle: const Text('关闭时每次播放音频都从头开始；开启则断点续播'),
+                        value: _settings.rememberAudioPosition,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(rememberAudioPosition: v)),
+                      ),
+                      const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.photo_library_outlined),
                         title: const Text('缩略图提取并发数'),

@@ -12,6 +12,7 @@ class PlaybackSettings {
   final bool stopBufferOnExit;
   final int thumbnailConcurrency;
   final bool backgroundPlayback;
+  final bool rememberAudioPosition;
 
   /// 偏好音频语言（MKVToolNix / ISO 639-2 标准代码，逗号分隔按优先级排列，如 `jpn,chi,eng`）。
   final String preferredAudioLangs;
@@ -25,6 +26,7 @@ class PlaybackSettings {
     this.stopBufferOnExit = true,
     this.thumbnailConcurrency = 1,
     this.backgroundPlayback = true,
+    this.rememberAudioPosition = false,
     this.preferredAudioLangs = '',
     this.preferredSubtitleLangs = '',
   });
@@ -35,6 +37,7 @@ class PlaybackSettings {
     bool? stopBufferOnExit,
     int? thumbnailConcurrency,
     bool? backgroundPlayback,
+    bool? rememberAudioPosition,
     String? preferredAudioLangs,
     String? preferredSubtitleLangs,
   }) {
@@ -45,6 +48,8 @@ class PlaybackSettings {
       thumbnailConcurrency:
           (thumbnailConcurrency ?? this.thumbnailConcurrency).clamp(1, 3),
       backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
+      rememberAudioPosition:
+          rememberAudioPosition ?? this.rememberAudioPosition,
       preferredAudioLangs: preferredAudioLangs ?? this.preferredAudioLangs,
       preferredSubtitleLangs:
           preferredSubtitleLangs ?? this.preferredSubtitleLangs,
@@ -57,6 +62,7 @@ class PlaybackSettings {
         'stopBufferOnExit': stopBufferOnExit,
         'thumbnailConcurrency': thumbnailConcurrency,
         'backgroundPlayback': backgroundPlayback,
+        'rememberAudioPosition': rememberAudioPosition,
         'preferredAudioLangs': preferredAudioLangs,
         'preferredSubtitleLangs': preferredSubtitleLangs,
       };
@@ -69,6 +75,7 @@ class PlaybackSettings {
       thumbnailConcurrency:
           ((json['thumbnailConcurrency'] as num?)?.toInt() ?? 1).clamp(1, 3),
       backgroundPlayback: json['backgroundPlayback'] as bool? ?? true,
+      rememberAudioPosition: json['rememberAudioPosition'] as bool? ?? false,
       preferredAudioLangs: json['preferredAudioLangs'] as String? ?? '',
       preferredSubtitleLangs: json['preferredSubtitleLangs'] as String? ?? '',
     );

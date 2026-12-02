@@ -480,7 +480,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       final progress = await MediaHistoryService.instance.getProgress(item.cacheKey);
       final isNearEnd = progress.durationMs > 5000 &&
           progress.positionMs >= progress.durationMs - 3000;
-      final savedMs = isNearEnd ? 0 : progress.positionMs;
+      final savedMs = (item.isAudio && !_playbackSettings.rememberAudioPosition) ||
+              isNearEnd
+          ? 0
+          : progress.positionMs;
       AppLogger.instance.log(
         'PLAYER',
         '开始播放: ${item.name} (历史进度=${savedMs}ms / 总时长=${progress.durationMs}ms)',
@@ -681,9 +684,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _currentItem.sourceType,
       _currentItem.smbServerId,
     );
+    final posToSave =
+        (_currentItem.isAudio && !_playbackSettings.rememberAudioPosition)
+            ? 0
+            : _position.inMilliseconds;
     await MediaHistoryService.instance.savePosition(
       _currentItem.cacheKey,
-      _position.inMilliseconds,
+      posToSave,
       itemName: _currentItem.name,
       sourceType: _currentItem.sourceType.name,
       smbServerId: _currentItem.smbServerId,
