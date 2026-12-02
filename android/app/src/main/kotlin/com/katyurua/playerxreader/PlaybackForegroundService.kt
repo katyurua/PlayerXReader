@@ -5,16 +5,23 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 
 class PlaybackForegroundService : Service() {
@@ -39,8 +46,11 @@ class PlaybackForegroundService : Service() {
         var onMediaCommand: ((String) -> Unit)? = null
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaSession: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var currentTitle: String = "PlayerXReader"
     private var currentSubtitle: String = "正在播放"
     private var isPlaying: Boolean = false
@@ -48,13 +58,47 @@ class PlaybackForegroundService : Service() {
     private var durationMs: Long = 0L
     private var currentArtwork: Bitmap? = null
 
+    private val actionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_PLAY_PAUSE -> dispatchCommand("playPause")
+                ACTION_PREV -> dispatchCommand("previous")
+                ACTION_NEXT -> dispatchCommand("next")
+                ACTION_STOP -> {
+                    dispatchCommand("stop")
+                    stopForegroundCompat()
+                    stopSelf()
+                }
+            }
+        }
+    }
+
+    private fun dispatchCommand(cmd: String) {
+        mainHandler.post {
+            onMediaCommand?.invoke(cmd)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         initMediaSession()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PlayerXReader::BgPlayback")
         wakeLock?.setReferenceCounted(false)
+
+        val filter = IntentFilter().apply {
+            addAction(ACTION_PLAY_PAUSE)
+            addAction(ACTION_PREV)
+            addAction(ACTION_NEXT)
+            addAction(ACTION_STOP)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(actionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(actionReceiver, filter)
+        }
     }
 
     private fun createNotificationChannel() {
@@ -75,56 +119,86 @@ class PlaybackForegroundService : Service() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun initMediaSession() {
         val session = MediaSession(this, "PlayerXReaderSession")
+        session.setFlags(
+            MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+        )
         session.setCallback(object : MediaSession.Callback() {
             override fun onPlay() {
-                onMediaCommand?.invoke("play")
+                dispatchCommand("play")
             }
 
             override fun onPause() {
-                onMediaCommand?.invoke("pause")
+                dispatchCommand("pause")
             }
 
             override fun onSkipToNext() {
-                onMediaCommand?.invoke("next")
+                dispatchCommand("next")
             }
 
             override fun onSkipToPrevious() {
-                onMediaCommand?.invoke("previous")
+                dispatchCommand("previous")
             }
 
             override fun onSeekTo(pos: Long) {
                 positionMs = pos.coerceAtLeast(0L)
                 updateMediaSessionState()
-                onMediaCommand?.invoke("seek:$pos")
+                dispatchCommand("seek:$pos")
             }
 
             override fun onStop() {
-                onMediaCommand?.invoke("stop")
+                dispatchCommand("stop")
+                stopForegroundCompat()
                 stopSelf()
             }
-        })
+        }, mainHandler)
         session.isActive = true
         mediaSession = session
+    }
+
+    private fun updateAudioFocus(playing: Boolean) {
+        val am = audioManager ?: return
+        if (playing) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                    audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener { focusChange ->
+                            if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+                                focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                                dispatchCommand("pause")
+                            }
+                        }
+                        .build()
+                }
+                audioFocusRequest?.let { am.requestAudioFocus(it) }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PLAY_PAUSE -> {
-                onMediaCommand?.invoke("playPause")
+                dispatchCommand("playPause")
                 return START_NOT_STICKY
             }
             ACTION_PREV -> {
-                onMediaCommand?.invoke("previous")
+                dispatchCommand("previous")
                 return START_NOT_STICKY
             }
             ACTION_NEXT -> {
-                onMediaCommand?.invoke("next")
+                dispatchCommand("next")
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
-                onMediaCommand?.invoke("stop")
+                dispatchCommand("stop")
                 stopForegroundCompat()
                 stopSelf()
                 return START_NOT_STICKY
@@ -150,6 +224,7 @@ class PlaybackForegroundService : Service() {
                     }
                 }
                 updateWakeLock()
+                updateAudioFocus(isPlaying)
                 updateMediaSessionState()
                 val notification = buildNotification()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -213,16 +288,16 @@ class PlaybackForegroundService : Service() {
         session.setMetadata(metaBuilder.build())
     }
 
-    private fun actionPendingIntent(action: String, requestCode: Int): PendingIntent {
-        val i = Intent(this, PlaybackForegroundService::class.java).apply {
-            this.action = action
+    private fun broadcastPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val i = Intent(action).apply {
+            setPackage(packageName)
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         } else {
             PendingIntent.FLAG_UPDATE_CURRENT
         }
-        return PendingIntent.getService(this, requestCode, i, flags)
+        return PendingIntent.getBroadcast(this, requestCode, i, flags)
     }
 
     private fun buildNotification(): Notification {
@@ -248,6 +323,7 @@ class PlaybackForegroundService : Service() {
             .setContentTitle(currentTitle)
             .setContentText(currentSubtitle)
             .setContentIntent(contentPi)
+            .setDeleteIntent(broadcastPendingIntent(ACTION_STOP, 5))
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -258,28 +334,28 @@ class PlaybackForegroundService : Service() {
             Notification.Action.Builder(
                 android.R.drawable.ic_media_previous,
                 "上一个",
-                actionPendingIntent(ACTION_PREV, 1)
+                broadcastPendingIntent(ACTION_PREV, 1)
             ).build()
         )
         builder.addAction(
             Notification.Action.Builder(
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 if (isPlaying) "暂停" else "播放",
-                actionPendingIntent(ACTION_PLAY_PAUSE, 2)
+                broadcastPendingIntent(ACTION_PLAY_PAUSE, 2)
             ).build()
         )
         builder.addAction(
             Notification.Action.Builder(
                 android.R.drawable.ic_media_next,
                 "下一个",
-                actionPendingIntent(ACTION_NEXT, 3)
+                broadcastPendingIntent(ACTION_NEXT, 3)
             ).build()
         )
         builder.addAction(
             Notification.Action.Builder(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 "关闭",
-                actionPendingIntent(ACTION_STOP, 4)
+                broadcastPendingIntent(ACTION_STOP, 4)
             ).build()
         )
 
@@ -301,6 +377,16 @@ class PlaybackForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(actionReceiver)
+        } catch (_: Throwable) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+            }
+        } catch (_: Throwable) {
+        }
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()

@@ -136,6 +136,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   void _bindBackgroundCommands() {
     BackgroundPlaybackService.instance.setCommandHandler((cmd) {
+      AppLogger.instance.log('BG', '收到通知栏控制指令: $cmd');
       if (!mounted || _isExiting) return;
       if (cmd.startsWith('seek:')) {
         final posMs = int.tryParse(cmd.substring(5));
@@ -463,7 +464,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _subs.add(_player.stream.duration.listen((d) {
       if (mounted) {
         setState(() => _duration = d);
-        if (_isInBackground && _isPlaying && _playbackSettings.backgroundPlayback) {
+        if (_isPlaying && _playbackSettings.backgroundPlayback) {
           _syncBackgroundNotification(includeArtwork: false);
         }
       }
