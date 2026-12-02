@@ -329,8 +329,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }));
 
     _subs.add(_player.stream.completed.listen((done) {
-      if (done && _currentIndex < widget.playlist.length - 1) {
-        _playIndex(_currentIndex + 1);
+      if (done && !_openingMedia) {
+        // 播放自然结束时重置当前条目进度为 0，避免下次点击直接秒播结束跳下一首
+        _position = Duration.zero;
+        if (_currentIndex < widget.playlist.length - 1) {
+          _playIndex(_currentIndex + 1);
+        }
       }
     }));
 
@@ -382,7 +386,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             );
 
       final progress = await MediaHistoryService.instance.getProgress(item.cacheKey);
-      final savedMs = progress.positionMs;
+      final isNearEnd = progress.durationMs > 5000 &&
+          progress.positionMs >= progress.durationMs - 3000;
+      final savedMs = isNearEnd ? 0 : progress.positionMs;
       AppLogger.instance.log(
         'PLAYER',
         '开始播放: ${item.name} (历史进度=${savedMs}ms / 总时长=${progress.durationMs}ms)',
@@ -408,7 +414,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           await _player.stream.duration
               .firstWhere((d) => d > Duration.zero)
               .timeout(const Duration(seconds: 6));
-          if (!mounted) return;
+          if (!mounted || _currentItem.cacheKey != item.cacheKey) return;
           if (savedMs > 3000) {
             await Future.delayed(const Duration(milliseconds: 120));
             if (mounted && _player.state.position.inMilliseconds < 2000) {

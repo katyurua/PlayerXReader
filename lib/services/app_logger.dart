@@ -51,7 +51,7 @@ class AppLogger {
     final now = DateTime.now();
     final stamp =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
-    final fileName = 'smb_player_log_$stamp.txt';
+    final fileName = 'playerxreader_log_$stamp.txt';
     final content = _lines.isEmpty ? '(当前无日志记录)' : fullText;
 
     // Prefer Android public Download folder if writable; fallback to app external/temp dir.
