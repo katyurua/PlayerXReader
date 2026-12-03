@@ -636,6 +636,137 @@ class SmbStreamProxy {
     }
   }
 
+  Future<void> _handleComicView(HttpRequest req) async {
+    final token = req.uri.queryParameters['token'];
+    final start = int.tryParse(req.uri.queryParameters['start'] ?? '0') ?? 0;
+    final div = int.tryParse(req.uri.queryParameters['div'] ?? '0') ?? 0;
+    final source = token != null ? _comicSources[token] : null;
+    if (source == null) {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+      return;
+    }
+
+    final count = source.pageCount;
+    final clampedStart = count > 0 ? start.clamp(0, count - 1) : 0;
+    final encToken = Uri.encodeComponent(token!);
+    final buf = StringBuffer();
+    buf.writeln('<!DOCTYPE html>');
+    buf.writeln('<html><head><meta charset="utf-8">');
+    buf.writeln('<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">');
+    buf.writeln('<style>');
+    buf.writeln('html, body { margin: 0; padding: 0; background: #000; -webkit-tap-highlight-color: transparent; }');
+    buf.writeln('.strip { display: flex; flex-direction: column; width: 100%; }');
+    buf.writeln('.page { display: block; width: 100%; height: auto; min-height: 160px; background: #111; margin-bottom: ${div}px; }');
+    buf.writeln('.page:last-child { margin-bottom: 0; }');
+    buf.writeln('</style></head><body><div class="strip">');
+    for (int i = 0; i < count; i++) {
+      final eager = (i >= clampedStart - 1 && i <= clampedStart + 3);
+      final lazyAttr = eager ? '' : ' loading="lazy"';
+      final ratio = source.pageRatios[i];
+      final styleAttr = ratio != null && ratio > 0
+          ? ' style="aspect-ratio: ${ratio.toStringAsFixed(4)};"'
+          : '';
+      buf.writeln('<img class="page" data-idx="$i" src="/comic_page?token=$encToken&idx=$i"$lazyAttr decoding="async"$styleAttr>');
+    }
+    buf.writeln('</div><script>');
+    buf.writeln('(function(){');
+    buf.writeln('  var pages = document.querySelectorAll(".page");');
+    buf.writeln('  var currentPage = $clampedStart;');
+    buf.writeln('  var userScrolled = false;');
+    buf.writeln('  var rafPending = false;');
+    buf.writeln('  window.scrollToPage = function(idx) {');
+    buf.writeln('    var el = document.querySelector('.page[data-idx="' + idx + '"]');');
+    buf.writeln('    if (el) { currentPage = idx; el.scrollIntoView({ behavior: "auto", block: "start" }); }');
+    buf.writeln('  };');
+    buf.writeln('  if ($clampedStart > 0) {');
+    buf.writeln('    window.scrollToPage($clampedStart);');
+    buf.writeln('    window.addEventListener("touchstart", function(){ userScrolled = true; }, { passive: true, once: true });');
+    buf.writeln('    for (var i = 0; i < pages.length && i <= $clampedStart; i++) {');
+    buf.writeln('      pages[i].addEventListener("load", function(){ if (!userScrolled) window.scrollToPage($clampedStart); });');
+    buf.writeln('    }');
+    buf.writeln('  }');
+    buf.writeln('  function updateCurrentPage() {');
+    buf.writeln('    rafPending = false;');
+    buf.writeln('    var mid = window.innerHeight / 2;');
+    buf.writeln('    var bestIdx = currentPage;');
+    buf.writeln('    var bestDist = Infinity;');
+    buf.writeln('    for (var i = 0; i < pages.length; i++) {');
+    buf.writeln('      var r = pages[i].getBoundingClientRect();');
+    buf.writeln('      if (r.bottom < -window.innerHeight || r.top > window.innerHeight * 2) continue;');
+    buf.writeln('      var c = (r.top + r.bottom) / 2;');
+    buf.writeln('      var d = Math.abs(c - mid);');
+    buf.writeln('      if (d < bestDist) { bestDist = d; bestIdx = i; }');
+    buf.writeln('    }');
+    buf.writeln('    if (bestIdx !== currentPage) {');
+    buf.writeln('      currentPage = bestIdx;');
+    buf.writeln('      if (window.PxrComic) PxrComic.postMessage(JSON.stringify({ type: "page", page: bestIdx }));');
+    buf.writeln('    }');
+    buf.writeln('  }');
+    buf.writeln('  window.addEventListener("scroll", function() {');
+    buf.writeln('    if (!rafPending) { rafPending = true; requestAnimationFrame(updateCurrentPage); }');
+    buf.writeln('  }, { passive: true });');
+    buf.writeln('  document.addEventListener("click", function(e) {');
+    buf.writeln('    var ny = window.innerHeight > 0 ? (e.clientY / window.innerHeight) : 0.5;');
+    buf.writeln('    if (window.PxrComic) PxrComic.postMessage(JSON.stringify({ type: "tap", ny: ny }));');
+    buf.writeln('  });');
+    buf.writeln('})();');
+    buf.writeln('</script></body></html>');
+
+    final htmlBytes = utf8.encode(buf.toString());
+    req.response.statusCode = HttpStatus.ok;
+    req.response.headers.contentType = ContentType.html;
+    req.response.headers.contentLength = htmlBytes.length;
+    req.response.add(htmlBytes);
+    await req.response.close();
+  }
+
+  Future<void> _handleComicPage(HttpRequest req) async {
+    final token = req.uri.queryParameters['token'];
+    final idx = int.tryParse(req.uri.queryParameters['idx'] ?? '');
+    final source = token != null ? _comicSources[token] : null;
+    if (source == null || idx == null || idx < 0 || idx >= source.pageCount) {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+      return;
+    }
+
+    final bytes = await source.getPage(idx);
+    if (bytes == null || bytes.isEmpty) {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+      return;
+    }
+
+    final mime = _guessImageMimeType(bytes);
+    req.response.statusCode = HttpStatus.ok;
+    req.response.headers.contentType = ContentType.parse(mime);
+    req.response.headers.set(HttpHeaders.cacheControlHeader, 'public, max-age=3600');
+    req.response.headers.contentLength = bytes.length;
+    req.response.add(bytes);
+    await req.response.close();
+  }
+
+  String _guessImageMimeType(Uint8List bytes) {
+    if (bytes.length >= 4) {
+      if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+        return 'image/jpeg';
+      }
+      if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) {
+        return 'image/png';
+      }
+      if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38) {
+        return 'image/gif';
+      }
+      if (bytes.length >= 12 &&
+          bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+          bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50) {
+        return 'image/webp';
+      }
+    }
+    return 'image/jpeg';
+  }
+
   String _guessMimeType(String filePath) {
     final lower = filePath.toLowerCase();
     if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
