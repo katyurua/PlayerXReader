@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: '发布版本号（如 v1.0.1，留空则仅编译不发布 Release）'
+        description: '正式发布版本号（如 v1.0.2；留空则自动发布带时间戳的 Alpha 预发布版）'
         required: false
         default: ''
         type: string
@@ -30,29 +30,39 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build apk --release --split-per-abi --android-skip-build-dependency-validation
-      - name: Rename APKs with App Name & Version
+      - name: Prepare Release Metadata & Rename APKs
+        id: meta
         run: |
-          TAG="${{ inputs.release_tag }}"
-          if [ -z "$TAG" ] && [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${{ github.ref_name }}"
+          STAMP=$(TZ='Asia/Shanghai' date +'%Y%m%d_%H%M')
+          FORMAL_TAG="${{ inputs.release_tag }}"
+          IS_PRERELEASE="false"
+          if [ -z "$FORMAL_TAG" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            FORMAL_TAG="${{ github.ref_name }}"
           fi
-          if [ -z "$TAG" ]; then
-            TAG="v$(grep '^version:' pubspec.yaml | sed -E 's/version:[[:space:]]*([^+]+).*/\1/')"
+          if [ -n "$FORMAL_TAG" ]; then
+            TAG="$FORMAL_TAG"
+            FILE_TAG="$FORMAL_TAG"
+          else
+            TAG="alpha-${STAMP}"
+            FILE_TAG="alpha-${STAMP}"
+            IS_PRERELEASE="true"
           fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
           mkdir -p release_apks
           for f in build/app/outputs/flutter-apk/app-*-release.apk; do
             abi=$(basename "$f" | sed -E 's/^app-(.*)-release\.apk$/\1/')
-            cp "$f" "release_apks/PlayerXReader-${TAG}-${abi}.apk"
+            cp "$f" "release_apks/PlayerXReader-${FILE_TAG}-${abi}.apk"
           done
       - uses: actions/upload-artifact@v4
         with:
           name: playerxreader-apk
           path: release_apks/*.apk
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
-          name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           files: release_apks/*.apk
           generate_release_notes: true
