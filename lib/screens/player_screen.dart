@@ -76,7 +76,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _wasPlayingBeforeSlider = false;
   Uint8List? _seekPreviewBytes;
   bool _seekPreviewLoading = false;
-  DateTime _lastLiveSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _liveSeekInFlight = false;
+  int? _pendingLiveSeekMs;
   DateTime _lastFloatThumbAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _seekPreviewReqId = 0;
   bool _showStats = false;
@@ -989,10 +990,37 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
   }
 
+  Future<void> _dispatchSerialLiveSeek(int targetMs) async {
+    if (_liveSeekInFlight) {
+      _pendingLiveSeekMs = targetMs;
+      return;
+    }
+    _liveSeekInFlight = true;
+    int? currentTarget = targetMs;
+    try {
+      while (currentTarget != null && mounted && _isSliderDragging) {
+        final seekDur = Duration(milliseconds: currentTarget);
+        currentTarget = null;
+        await _player.seek(seekDur);
+        try {
+          await _player.stream.buffering
+              .firstWhere((b) => !b)
+              .timeout(const Duration(milliseconds: 350));
+        } catch (_) {}
+        if (_pendingLiveSeekMs != null && mounted && _isSliderDragging) {
+          currentTarget = _pendingLiveSeekMs;
+          _pendingLiveSeekMs = null;
+        }
+      }
+    } finally {
+      _liveSeekInFlight = false;
+    }
+  }
+
   void _triggerFloatingSeekPreview(int targetMs) {
     if (!_currentItem.isVideo) return;
     final now = DateTime.now();
-    if (now.difference(_lastFloatThumbAt).inMilliseconds < 260) return;
+    if (now.difference(_lastFloatThumbAt).inMilliseconds < 150) return;
     _lastFloatThumbAt = now;
     final reqId = ++_seekPreviewReqId;
     if (mounted) setState(() => _seekPreviewLoading = true);
@@ -1547,11 +1575,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                     setState(() => _sliderValueMs = v);
                                     final mode = _playbackSettings.seekPreviewMode;
                                     if (mode == SeekPreviewMode.liveKeyframe) {
-                                      final now = DateTime.now();
-                                      if (now.difference(_lastLiveSeekAt).inMilliseconds >= 120) {
-                                        _lastLiveSeekAt = now;
-                                        _player.seek(Duration(milliseconds: v.round()));
-                                      }
+                                      _dispatchSerialLiveSeek(v.round());
                                     } else if (mode == SeekPreviewMode.floatingThumb &&
                                         _currentItem.isVideo) {
                                       _triggerFloatingSeekPreview(v.round());
@@ -1561,6 +1585,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                   onChangeEnd: (v) {
                                     final mode = _playbackSettings.seekPreviewMode;
                                     final target = Duration(milliseconds: v.round());
+                                    _pendingLiveSeekMs = null;
                                     _seekPreviewReqId++;
                                     setState(() {
                                       _isSliderDragging = false;

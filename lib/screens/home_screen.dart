@@ -25,6 +25,93 @@ class _HomeScreenState extends State<HomeScreen> {
     4,
     (_) => GlobalKey<NavigatorState>(),
   );
+
+  Widget _buildTabNavigator(int index, Widget root) {
+    return Navigator(
+      key: _tabNavKeys[index],
+      onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => root),
+    );
+  }
+
+  Future<void> _handleSystemBack() async {
+    final nav = _tabNavKeys[_tabIndex].currentState;
+    if (nav != null && nav.canPop()) {
+      await nav.maybePop();
+      return;
+    }
+    await SystemNavigator.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _handleSystemBack();
+        }
+      },
+      child: Scaffold(
+        body: IndexedStack(
+          index: _tabIndex,
+          children: [
+            _buildTabNavigator(0, const _NetworkStorageTab()),
+            _buildTabNavigator(1, const _LocalStorageTab()),
+            _buildTabNavigator(2, const _HistoryTab()),
+            _buildTabNavigator(3, const SettingsScreen(embedded: true)),
+          ],
+        ),
+        bottomNavigationBar: NavigationBar(
+          height: 56,
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+          selectedIndex: _tabIndex,
+          onDestinationSelected: (idx) {
+            if (idx == _tabIndex) {
+              _tabNavKeys[idx].currentState?.popUntil((r) => r.isFirst);
+            } else {
+              setState(() => _tabIndex = idx);
+            }
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.dns_outlined, size: 28),
+              selectedIcon: Icon(Icons.dns_rounded, size: 28),
+              label: '网络存储',
+              tooltip: '网络存储',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.smartphone_outlined, size: 28),
+              selectedIcon: Icon(Icons.smartphone_rounded, size: 28),
+              label: '本地存储',
+              tooltip: '本地存储',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.history_outlined, size: 28),
+              selectedIcon: Icon(Icons.history_rounded, size: 28),
+              label: '快捷记录',
+              tooltip: '快捷记录',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.settings_outlined, size: 28),
+              selectedIcon: Icon(Icons.settings_rounded, size: 28),
+              label: '设置',
+              tooltip: '设置',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NetworkStorageTab extends StatefulWidget {
+  const _NetworkStorageTab();
+
+  @override
+  State<_NetworkStorageTab> createState() => _NetworkStorageTabState();
+}
+
+class _NetworkStorageTabState extends State<_NetworkStorageTab> {
   List<SmbServerConfig> _servers = [];
   bool _loading = true;
 
@@ -48,38 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
     await RemoteServerRepository.instance.saveServers(_servers);
   }
 
-  Future<void> _openLocalBrowser() async {
-    if (Platform.isAndroid) {
-      var status = await Permission.videos.status;
-      if (!status.isGranted) {
-        status = await Permission.videos.request();
-      }
-      if (!status.isGranted) {
-        final storage = await Permission.storage.request();
-        if (!storage.isGranted && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('需要存储/视频权限才能浏览本地文件')),
-          );
-          return;
-        }
-      }
-    }
-
-    if (!mounted) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const BrowserScreen(
-          title: '本地文件',
-          sourceType: MediaSourceType.local,
-          initialPath: '/storage/emulated/0',
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openSmbServer(SmbServerConfig server) async {
-    if (!mounted) return;
+  void _openSmbServer(SmbServerConfig server) {
     RemoteServerRepository.instance.prepareForUse(server);
     final hasShare = server.share.trim().isNotEmpty;
     Navigator.push(
@@ -119,7 +175,8 @@ class _HomeScreenState extends State<HomeScreen> {
     await _saveServers();
   }
 
-  Widget _buildNetworkTab() {
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('PlayerXReader · 网络存储'),
@@ -231,8 +288,43 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
     );
   }
+}
 
-  Widget _buildLocalTab() {
+class _LocalStorageTab extends StatelessWidget {
+  const _LocalStorageTab();
+
+  Future<void> _openLocalBrowser(BuildContext context) async {
+    if (Platform.isAndroid) {
+      var status = await Permission.videos.status;
+      if (!status.isGranted) {
+        status = await Permission.videos.request();
+      }
+      if (!status.isGranted) {
+        final storage = await Permission.storage.request();
+        if (!storage.isGranted && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('需要存储/视频权限才能浏览本地文件')),
+          );
+          return;
+        }
+      }
+    }
+
+    if (!context.mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const BrowserScreen(
+          title: '本地文件',
+          sourceType: MediaSourceType.local,
+          initialPath: '/storage/emulated/0',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('本地存储')),
       body: ListView(
@@ -246,7 +338,7 @@ class _HomeScreenState extends State<HomeScreen> {
               title: const Text('浏览手机内部存储'),
               subtitle: const Text('/storage/emulated/0'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: _openLocalBrowser,
+              onTap: () => _openLocalBrowser(context),
             ),
           ),
           const SizedBox(height: 12),
@@ -261,8 +353,13 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+}
 
-  Widget _buildHistoryTab() {
+class _HistoryTab extends StatelessWidget {
+  const _HistoryTab();
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('快捷记录')),
       body: ListView(
@@ -301,83 +398,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildTabNavigator(int index, Widget root) {
-    return Navigator(
-      key: _tabNavKeys[index],
-      onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => root),
-    );
-  }
-
-  Future<void> _handleSystemBack() async {
-    final nav = _tabNavKeys[_tabIndex].currentState;
-    if (nav != null && nav.canPop()) {
-      await nav.maybePop();
-      return;
-    }
-    await SystemNavigator.pop();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          _handleSystemBack();
-        }
-      },
-      child: Scaffold(
-        body: IndexedStack(
-          index: _tabIndex,
-          children: [
-            _buildTabNavigator(0, _buildNetworkTab()),
-            _buildTabNavigator(1, _buildLocalTab()),
-            _buildTabNavigator(2, _buildHistoryTab()),
-            _buildTabNavigator(3, const SettingsScreen(embedded: true)),
-          ],
-        ),
-        bottomNavigationBar: NavigationBar(
-          height: 56,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-          selectedIndex: _tabIndex,
-          onDestinationSelected: (idx) {
-            if (idx == _tabIndex) {
-              _tabNavKeys[idx].currentState?.popUntil((r) => r.isFirst);
-            } else {
-              setState(() => _tabIndex = idx);
-            }
-          },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dns_outlined, size: 28),
-            selectedIcon: Icon(Icons.dns_rounded, size: 28),
-            label: '网络存储',
-            tooltip: '网络存储',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.smartphone_outlined, size: 28),
-            selectedIcon: Icon(Icons.smartphone_rounded, size: 28),
-            label: '本地存储',
-            tooltip: '本地存储',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.history_outlined, size: 28),
-            selectedIcon: Icon(Icons.history_rounded, size: 28),
-            label: '快捷记录',
-            tooltip: '快捷记录',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined, size: 28),
-            selectedIcon: Icon(Icons.settings_rounded, size: 28),
-            label: '设置',
-            tooltip: '设置',
-          ),
-        ],
-      ),
       ),
     );
   }

@@ -164,7 +164,7 @@ class ThumbnailService {
               serverId: item.smbServerId!,
               smbPath: item.path,
               size: item.size,
-              isThumbnail: true,
+              isPreview: true,
               isWebDav: item.sourceType == MediaSourceType.webdav,
             );
       final dir = await _thumbDir();
@@ -175,8 +175,8 @@ class ThumbnailService {
       final args = <String>[
         '-hide_banner',
         '-loglevel', 'warning',
-        '-probesize', '131072',
-        '-analyzeduration', '200000',
+        '-probesize', '524288',
+        '-analyzeduration', '500000',
         '-reinit_filter', '0',
         '-skip_frame', 'nokey',
         if (sec > 0) ...['-ss', sec.toStringAsFixed(2)],

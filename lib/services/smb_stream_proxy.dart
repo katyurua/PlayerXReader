@@ -64,13 +64,15 @@ class SmbStreamProxy {
     required String smbPath,
     required int size,
     bool isThumbnail = false,
+    bool isPreview = false,
     bool isWebDav = false,
   }) {
     final encodedPath = Uri.encodeComponent(smbPath);
     final encodedId = Uri.encodeComponent(serverId);
     final thumbParam = isThumbnail ? '&thumb=1' : '';
+    final previewParam = isPreview ? '&preview=1' : '';
     final protoParam = isWebDav ? '&proto=webdav' : '';
-    return 'http://127.0.0.1:$port/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$protoParam';
+    return 'http://127.0.0.1:$port/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$previewParam$protoParam';
   }
 
   Future<Uint8List> _readBlock(
@@ -446,7 +448,8 @@ class SmbStreamProxy {
       final serverId = req.uri.queryParameters['serverId'];
       final smbPath = req.uri.queryParameters['path'];
       final sizeParam = int.tryParse(req.uri.queryParameters['size'] ?? '');
-      final isThumb = req.uri.queryParameters['thumb'] == '1';
+      final isPreview = req.uri.queryParameters['preview'] == '1';
+      final isThumb = req.uri.queryParameters['thumb'] == '1' || isPreview;
       final isWebDav = req.uri.queryParameters['proto'] == 'webdav';
 
       if (serverId == null || smbPath == null) {
@@ -541,7 +544,7 @@ class SmbStreamProxy {
         AppLogger.instance.log('PROXY', 'Thumb Range $start-$end/$totalSize (${end - start + 1} B) $smbPath');
         // Exact-range read with strict backpressure & instant abort on close.
         while (offset <= end && !clientClosed) {
-          if (ThumbnailService.instance.isPausedForPlayback) break;
+          if (!isPreview && ThumbnailService.instance.isPausedForPlayback) break;
           final toRead = min(32 * 1024, end - offset + 1);
           final chunk = await _readSlice(
             pool,
