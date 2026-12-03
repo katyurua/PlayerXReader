@@ -20,7 +20,7 @@ class SmbStreamProxy {
 
   int _blockSize = 128 * 1024;
   int _readAheadBlocks = 2;
-  static const int _maxCachedBlocks = 96; // ~12 MB
+  static const int _maxCachedBlocks = 256; // ~32 MB
   final _blockCache = LinkedHashMap<String, Uint8List>();
   final _inFlightBlocks = <String, Future<Uint8List>>{};
   int _playbackGeneration = 0;

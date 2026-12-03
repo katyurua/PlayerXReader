@@ -148,61 +148,6 @@ class ThumbnailService {
   }
 
 
-  bool _seekPreviewBusy = false;
-
-  /// 供播放器模式 2 拖动进度条时抽取单帧缩略图（不干扰播放队列，最多同时执行 1 次）。
-  Future<Uint8List?> extractSeekPreviewFrame(
-    BrowserItem item,
-    int positionMs,
-  ) async {
-    if (!item.isVideo || _seekPreviewBusy) return null;
-    _seekPreviewBusy = true;
-    try {
-      final String src = item.sourceType == MediaSourceType.local
-          ? item.path
-          : SmbStreamProxy.instance.buildUrl(
-              serverId: item.smbServerId!,
-              smbPath: item.path,
-              size: item.size,
-              isPreview: true,
-              isWebDav: item.sourceType == MediaSourceType.webdav,
-            );
-      final dir = await _thumbDir();
-      final outPath = p.join(dir.path, '_seek_preview.jpg');
-      final outFile = File(outPath);
-      if (await outFile.exists()) await outFile.delete();
-      final sec = (positionMs / 1000.0).clamp(0.0, 86400.0);
-      final args = <String>[
-        '-hide_banner',
-        '-loglevel', 'warning',
-        '-probesize', '524288',
-        '-analyzeduration', '500000',
-        '-reinit_filter', '0',
-        '-skip_frame', 'nokey',
-        if (sec > 0) ...['-ss', sec.toStringAsFixed(2)],
-        '-i', src,
-        '-an', '-sn', '-dn',
-        '-frames:v', '1',
-        '-vf', 'scale=240:-2,format=yuv420p',
-        '-strict', 'unofficial',
-        '-q:v', '5',
-        '-y',
-        outPath,
-      ];
-      final session = await FFmpegKit.executeWithArguments(args);
-      final rc = await session.getReturnCode();
-      if (ReturnCode.isSuccess(rc) && await outFile.exists()) {
-        final bytes = await outFile.readAsBytes();
-        if (bytes.length > 500) return bytes;
-      }
-      return null;
-    } catch (_) {
-      return null;
-    } finally {
-      _seekPreviewBusy = false;
-    }
-  }
-
   Future<void> updateThumbnailAtPosition(BrowserItem item, int positionMs) async {
     if (!item.isVideo || positionMs < 3000 || _pausedForPlayback) return;
     final key = item.cacheKey;

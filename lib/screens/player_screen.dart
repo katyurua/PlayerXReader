@@ -18,6 +18,7 @@ import '../services/background_playback_service.dart';
 import '../services/media_history_service.dart';
 import '../services/playlist_controller.dart';
 import '../services/remote_server_repository.dart';
+import '../services/seek_preview_service.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/audio_player_view.dart';
@@ -75,11 +76,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   double _sliderValueMs = 0;
   bool _wasPlayingBeforeSlider = false;
   Uint8List? _seekPreviewBytes;
-  bool _seekPreviewLoading = false;
   bool _liveSeekInFlight = false;
   int? _pendingLiveSeekMs;
-  DateTime _lastFloatThumbAt = DateTime.fromMillisecondsSinceEpoch(0);
-  int _seekPreviewReqId = 0;
   bool _showStats = false;
   bool _useHardwareDecode = true;
   String _statsText = '';
@@ -429,6 +427,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       }
     }));
     _subs.add(_player.stream.buffering.listen((b) {
+      SeekPreviewService.instance.setBufferingPaused(b || _isSliderDragging);
       if (mounted) setState(() => _isBuffering = b);
     }));
 
@@ -475,6 +474,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       unawaited(_loadAudioCover(item));
     }
     try {
+      unawaited(SeekPreviewService.instance.stopAndClear());
       SmbStreamProxy.instance.cancelPlaybackStreams();
       final String uri = item.sourceType == MediaSourceType.local
           ? item.path
@@ -528,6 +528,26 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           await _restoreSavedTracks(item, savedAudio, savedSub);
         } catch (e) {
           AppLogger.instance.log('PLAYER', '等待视频轨道/时长就绪超时: ${item.name} ($e)');
+        }
+      }
+      if (mounted &&
+          _currentItem.cacheKey == item.cacheKey &&
+          item.isVideo &&
+          _playbackSettings.seekPreviewMode != SeekPreviewMode.off) {
+        final dur = _player.state.duration;
+        final durMs = dur.inMilliseconds > 0
+            ? dur.inMilliseconds
+            : progress.durationMs;
+        if (durMs > 2000) {
+          unawaited(
+            SeekPreviewService.instance.startForVideo(
+              item: item,
+              uri: uri,
+              durationMs: durMs,
+              mode: _playbackSettings.seekPreviewMode,
+              startPositionMs: savedMs,
+            ),
+          );
         }
       }
     } finally {
@@ -1017,23 +1037,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
   }
 
-  void _triggerFloatingSeekPreview(int targetMs) {
-    if (!_currentItem.isVideo) return;
-    final now = DateTime.now();
-    if (now.difference(_lastFloatThumbAt).inMilliseconds < 150) return;
-    _lastFloatThumbAt = now;
-    final reqId = ++_seekPreviewReqId;
-    if (mounted) setState(() => _seekPreviewLoading = true);
-    ThumbnailService.instance
-        .extractSeekPreviewFrame(_currentItem, targetMs)
-        .then((bytes) {
-      if (!mounted || !_isSliderDragging || reqId != _seekPreviewReqId) return;
-      setState(() {
-        if (bytes != null) _seekPreviewBytes = bytes;
-        _seekPreviewLoading = false;
-      });
-    });
-  }
+
 
   String _fmt(Duration d) {
     final h = d.inHours;
@@ -1058,6 +1062,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _hintClearTimer?.cancel();
 
     await _saveProgress(updateThumb: true);
+    unawaited(SeekPreviewService.instance.stopAndClear());
     BackgroundPlaybackService.instance.setCommandHandler(null);
     unawaited(BackgroundPlaybackService.instance.stop());
     SmbStreamProxy.instance.cancelPlaybackStreams();
@@ -1083,6 +1088,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(SeekPreviewService.instance.stopAndClear());
     BackgroundPlaybackService.instance.setCommandHandler(null);
     unawaited(BackgroundPlaybackService.instance.stop());
     _hideTimer?.cancel();
@@ -1393,7 +1399,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             SeekPreviewOverlay(
               timeLabel: _fmt(Duration(milliseconds: _sliderValueMs.round())),
               imageBytes: _seekPreviewBytes,
-              loading: _seekPreviewLoading,
             ),
 
           if (_gestureHint != null)
@@ -1559,26 +1564,46 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                       : 1,
                                   onChangeStart: (v) {
                                     final mode = _playbackSettings.seekPreviewMode;
+                                    SeekPreviewService.instance.setBufferingPaused(true);
                                     if (mode == SeekPreviewMode.liveKeyframe) {
                                       _wasPlayingBeforeSlider = _isPlaying;
                                       if (_isPlaying) _player.pause();
                                     }
+                                    final initBytes = mode == SeekPreviewMode.floatingThumb
+                                        ? SeekPreviewService.instance
+                                            .getFrameForPositionMs(v.round())
+                                        : null;
                                     setState(() {
                                       _isSliderDragging = true;
                                       _sliderValueMs = v;
-                                      _seekPreviewBytes = null;
-                                      _seekPreviewLoading = false;
+                                      _seekPreviewBytes = initBytes;
                                     });
                                     _resetHideTimer();
                                   },
                                   onChanged: (v) {
-                                    setState(() => _sliderValueMs = v);
                                     final mode = _playbackSettings.seekPreviewMode;
-                                    if (mode == SeekPreviewMode.liveKeyframe) {
-                                      _dispatchSerialLiveSeek(v.round());
-                                    } else if (mode == SeekPreviewMode.floatingThumb &&
+                                    Uint8List? memFrame;
+                                    if (mode == SeekPreviewMode.floatingThumb &&
                                         _currentItem.isVideo) {
-                                      _triggerFloatingSeekPreview(v.round());
+                                      memFrame = SeekPreviewService.instance
+                                          .getFrameForPositionMs(v.round());
+                                    }
+                                    setState(() {
+                                      _sliderValueMs = v;
+                                      if (memFrame != null) {
+                                        _seekPreviewBytes = memFrame;
+                                      }
+                                    });
+                                    if (mode == SeekPreviewMode.liveKeyframe) {
+                                      final idx = SeekPreviewService.instance
+                                          .indexForPositionMs(v.round());
+                                      final snappedMs = SeekPreviewService
+                                                  .instance.totalFrames >
+                                              0
+                                          ? SeekPreviewService.instance
+                                              .timestampMsForIndex(idx)
+                                          : v.round();
+                                      _dispatchSerialLiveSeek(snappedMs);
                                     }
                                     _resetHideTimer();
                                   },
@@ -1586,12 +1611,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                     final mode = _playbackSettings.seekPreviewMode;
                                     final target = Duration(milliseconds: v.round());
                                     _pendingLiveSeekMs = null;
-                                    _seekPreviewReqId++;
+                                    SeekPreviewService.instance.setBufferingPaused(false);
                                     setState(() {
                                       _isSliderDragging = false;
                                       _position = target;
                                       _seekPreviewBytes = null;
-                                      _seekPreviewLoading = false;
                                     });
                                     _player.seek(target);
                                     if (mode == SeekPreviewMode.liveKeyframe &&
