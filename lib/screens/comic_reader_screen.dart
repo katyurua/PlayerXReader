@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:flutter/services.dart';
@@ -49,6 +50,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Timer? _slideshowTimer;
 
   bool _isZoomed = false;
+  bool _verticalScrolling = false;
+  int _lastVerticalScrollMs = 0;
+  Offset? _pointerDownPos;
+  bool _pointerMovedTooMuch = false;
   final TransformationController _transformCtrl = TransformationController();
   PageController? _pageController;
   final ScrollController _scrollController = ScrollController();
@@ -276,6 +281,26 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   void _handleTapUp(TapUpDetails details, Size size) {
     if (_isZoomed) return;
+    if (_mode == ComicReadingMode.vertical) {
+      final sinceScroll =
+          DateTime.now().millisecondsSinceEpoch - _lastVerticalScrollMs;
+      if (_verticalScrolling || _pointerMovedTooMuch || sinceScroll < 300) {
+        return;
+      }
+      final ny = details.localPosition.dy / size.height;
+      // 条漫模式下仅极上下边缘才触发翻页，避免与上下滑动冲突误触
+      if (ny > 0.85) {
+        _nextPage();
+        return;
+      }
+      if (ny < 0.15) {
+        _prevPage();
+        return;
+      }
+      setState(() => _showControls = !_showControls);
+      return;
+    }
+
     final nx = details.localPosition.dx / size.width;
     final ny = details.localPosition.dy / size.height;
 
@@ -423,6 +448,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _pageController?.dispose();
     _scrollController.dispose();
     _reader?.close();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    if (PaintingBinding.instance.imageCache.currentSizeBytes > 32 * 1024 * 1024) {
+      PaintingBinding.instance.imageCache.clear();
+    }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -462,113 +491,164 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
               child: Text('压缩包内未找到图片', style: TextStyle(color: Colors.white)),
             )
           else
-            GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTapUp: (d) => _handleTapUp(d, screenSize),
-              child: InteractiveViewer(
-                transformationController: _transformCtrl,
-                minScale: 1.0,
-                maxScale: 4.0,
-                panEnabled: _isZoomed,
-                child: _mode == ComicReadingMode.vertical
-                    ? CustomScrollView(
-                        controller: _scrollController,
-                        center: _verticalCenterKey,
-                        cacheExtent: 2500,
-                        physics: _isZoomed
-                            ? const NeverScrollableScrollPhysics()
-                            : const AlwaysScrollableScrollPhysics(),
-                        slivers: [
-                          if (_verticalAnchorPage > 0)
-                            SliverList(
-                              delegate: SliverChildBuilderDelegate(
-                                (ctx, idx) {
-                                  final pageIdx = _verticalAnchorPage - 1 - idx;
-                                  return Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      KeyedSubtree(
-                                        key: _verticalPageKeys.putIfAbsent(
-                                            pageIdx, () => GlobalKey()),
-                                        child: _StreamingComicPage(
-                                          reader: _reader!,
-                                          pageIndex: pageIdx,
-                                          fit: BoxFit.fitWidth,
-                                          filterQuality: _settings
-                                              .scaleAlgorithm.filterQuality,
-                                          settings: _settings,
-                                        ),
-                                      ),
-                                      Container(
-                                        height: _settings.verticalDividerPx
-                                            .toDouble(),
-                                        color: Colors.black,
-                                      ),
-                                    ],
-                                  );
-                                },
-                                childCount: _verticalAnchorPage,
-                              ),
-                            ),
-                          SliverList(
-                            key: _verticalCenterKey,
-                            delegate: SliverChildBuilderDelegate(
-                              (ctx, idx) {
-                                final pageIdx = _verticalAnchorPage + idx;
-                                return Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    KeyedSubtree(
-                                      key: _verticalPageKeys.putIfAbsent(
-                                          pageIdx, () => GlobalKey()),
-                                      child: _StreamingComicPage(
-                                        reader: _reader!,
-                                        pageIndex: pageIdx,
-                                        fit: BoxFit.fitWidth,
-                                        filterQuality: _settings
-                                            .scaleAlgorithm.filterQuality,
-                                        settings: _settings,
+            Builder(
+              builder: (ctx) {
+                final dpr = MediaQuery.of(ctx).devicePixelRatio;
+                final safeDecodeWidth = (screenSize.width * dpr * (_isZoomed ? 1.8 : 1.25))
+                    .round()
+                    .clamp(720, 1800);
+                return Listener(
+                  onPointerDown: (e) {
+                    _pointerDownPos = e.position;
+                    _pointerMovedTooMuch = false;
+                  },
+                  onPointerMove: (e) {
+                    final down = _pointerDownPos;
+                    if (down != null && (e.position - down).distance > 8.0) {
+                      _pointerMovedTooMuch = true;
+                    }
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapUp: (d) => _handleTapUp(d, screenSize),
+                    child: InteractiveViewer(
+                      transformationController: _transformCtrl,
+                      minScale: 1.0,
+                      maxScale: 4.0,
+                      panEnabled: _isZoomed,
+                      child: _mode == ComicReadingMode.vertical
+                          ? NotificationListener<ScrollNotification>(
+                              onNotification: (n) {
+                                if (n is ScrollStartNotification ||
+                                    n is ScrollUpdateNotification) {
+                                  _verticalScrolling = true;
+                                  _lastVerticalScrollMs =
+                                      DateTime.now().millisecondsSinceEpoch;
+                                } else if (n is ScrollEndNotification) {
+                                  _verticalScrolling = false;
+                                  _lastVerticalScrollMs =
+                                      DateTime.now().millisecondsSinceEpoch;
+                                }
+                                return false;
+                              },
+                              child: CustomScrollView(
+                                controller: _scrollController,
+                                center: _verticalCenterKey,
+                                cacheExtent: 800,
+                                physics: _isZoomed
+                                    ? const NeverScrollableScrollPhysics()
+                                    : const AlwaysScrollableScrollPhysics(),
+                                slivers: [
+                                  if (_verticalAnchorPage > 0)
+                                    SliverList(
+                                      delegate: SliverChildBuilderDelegate(
+                                        (ctx, idx) {
+                                          final pageIdx =
+                                              _verticalAnchorPage - 1 - idx;
+                                          return Column(
+                                            key: ValueKey(
+                                                'vpage_${_reader!.sourceKey}_$pageIdx'),
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              KeyedSubtree(
+                                                key: _verticalPageKeys
+                                                    .putIfAbsent(pageIdx,
+                                                        () => GlobalKey()),
+                                                child: _StreamingComicPage(
+                                                  reader: _reader!,
+                                                  pageIndex: pageIdx,
+                                                  fit: BoxFit.fitWidth,
+                                                  filterQuality: _settings
+                                                      .scaleAlgorithm
+                                                      .filterQuality,
+                                                  settings: _settings,
+                                                  decodeWidth: safeDecodeWidth,
+                                                ),
+                                              ),
+                                              Container(
+                                                height: _settings
+                                                    .verticalDividerPx
+                                                    .toDouble(),
+                                                color: Colors.black,
+                                              ),
+                                            ],
+                                          );
+                                        },
+                                        childCount: _verticalAnchorPage,
                                       ),
                                     ),
-                                    if (pageIdx < _totalPages - 1)
-                                      Container(
-                                        height: _settings.verticalDividerPx
-                                            .toDouble(),
-                                        color: Colors.black,
-                                      ),
-                                  ],
-                                );
+                                  SliverList(
+                                    key: _verticalCenterKey,
+                                    delegate: SliverChildBuilderDelegate(
+                                      (ctx, idx) {
+                                        final pageIdx =
+                                            _verticalAnchorPage + idx;
+                                        return Column(
+                                          key: ValueKey(
+                                              'vpage_${_reader!.sourceKey}_$pageIdx'),
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            KeyedSubtree(
+                                              key: _verticalPageKeys.putIfAbsent(
+                                                  pageIdx, () => GlobalKey()),
+                                              child: _StreamingComicPage(
+                                                reader: _reader!,
+                                                pageIndex: pageIdx,
+                                                fit: BoxFit.fitWidth,
+                                                filterQuality: _settings
+                                                    .scaleAlgorithm
+                                                    .filterQuality,
+                                                settings: _settings,
+                                                decodeWidth: safeDecodeWidth,
+                                              ),
+                                            ),
+                                            if (pageIdx < _totalPages - 1)
+                                              Container(
+                                                height: _settings
+                                                    .verticalDividerPx
+                                                    .toDouble(),
+                                                color: Colors.black,
+                                              ),
+                                          ],
+                                        );
+                                      },
+                                      childCount:
+                                          _totalPages - _verticalAnchorPage,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : PageView.builder(
+                              controller: _pageController,
+                              allowImplicitScrolling: true,
+                              physics: _isZoomed
+                                  ? const NeverScrollableScrollPhysics()
+                                  : const PageScrollPhysics(),
+                              reverse: _mode == ComicReadingMode.rtl,
+                              itemCount: _totalPages,
+                              onPageChanged: (i) {
+                                _currentPage = i;
+                                _pageNotifier.value = i;
+                                _savePage(i);
+                                _precacheNeighbors(i);
                               },
-                              childCount: _totalPages - _verticalAnchorPage,
+                              itemBuilder: (_, i) => Center(
+                                child: _StreamingComicPage(
+                                  reader: _reader!,
+                                  pageIndex: i,
+                                  fit: BoxFit.contain,
+                                  filterQuality:
+                                      _settings.scaleAlgorithm.filterQuality,
+                                  settings: _settings,
+                                  decodeWidth: safeDecodeWidth,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
-                      )
-                    : PageView.builder(
-                        controller: _pageController,
-                        allowImplicitScrolling: true,
-                        physics: _isZoomed
-                            ? const NeverScrollableScrollPhysics()
-                            : const PageScrollPhysics(),
-                        reverse: _mode == ComicReadingMode.rtl,
-                        itemCount: _totalPages,
-                        onPageChanged: (i) {
-                          _currentPage = i;
-                          _pageNotifier.value = i;
-                          _savePage(i);
-                          _precacheNeighbors(i);
-                        },
-                        itemBuilder: (_, i) => Center(
-                          child: _StreamingComicPage(
-                            reader: _reader!,
-                            pageIndex: i,
-                            fit: BoxFit.contain,
-                            filterQuality: _settings.scaleAlgorithm.filterQuality,
-                            settings: _settings,
-                          ),
-                        ),
-                      ),
-              ),
+                    ),
+                  ),
+                );
+              },
             ),
 
           if (_showControls)
@@ -712,6 +792,7 @@ class _StreamingComicPage extends StatefulWidget {
   final BoxFit fit;
   final FilterQuality filterQuality;
   final ComicSettings settings;
+  final int? decodeWidth;
 
   const _StreamingComicPage({
     required this.reader,
@@ -719,6 +800,7 @@ class _StreamingComicPage extends StatefulWidget {
     required this.fit,
     required this.filterQuality,
     required this.settings,
+    this.decodeWidth,
   });
 
   @override
@@ -776,12 +858,17 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
 
   void _recordRatio(Uint8List bytes) {
     if (_aspectRatios.containsKey(_ratioKey)) return;
-    decodeImageFromList(bytes).then((decoded) {
-      if (decoded.height > 0) {
-        _aspectRatios[_ratioKey] = decoded.width / decoded.height;
-      }
-      decoded.dispose();
-    }).catchError((_) {});
+    () async {
+      try {
+        final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
+        final desc = await ui.ImageDescriptor.encoded(buf);
+        if (desc.height > 0) {
+          _aspectRatios[_ratioKey] = desc.width / desc.height;
+        }
+        desc.dispose();
+        buf.dispose();
+      } catch (_) {}
+    }();
   }
 
   Future<Uint8List?> _loadProcessed() async {
@@ -828,6 +915,7 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
       return Image.memory(
         _syncBytes!,
         fit: widget.fit,
+        cacheWidth: widget.decodeWidth,
         filterQuality: widget.filterQuality,
         gaplessPlayback: true,
       );
@@ -840,6 +928,7 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
           return Image.memory(
             data,
             fit: widget.fit,
+            cacheWidth: widget.decodeWidth,
             filterQuality: widget.filterQuality,
             gaplessPlayback: true,
           );

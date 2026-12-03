@@ -168,6 +168,51 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     }
   }
 
+  String _seekPreviewLabel(SeekPreviewMode mode) {
+    switch (mode) {
+      case SeekPreviewMode.off:
+        return '关闭';
+      case SeekPreviewMode.liveKeyframe:
+        return '模式 1：实时画面预览（拖动暂停，仅定位关键帧）';
+      case SeekPreviewMode.floatingThumb:
+        return '模式 2：悬浮缩略图预览（不暂停播放）';
+    }
+  }
+
+  Future<void> _pickSeekPreviewMode() async {
+    final chosen = await showModalBottomSheet<SeekPreviewMode>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                '进度条拖动预览',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const Divider(height: 1),
+            ...SeekPreviewMode.values.map(
+              (m) => ListTile(
+                title: Text(_seekPreviewLabel(m)),
+                trailing: m == _settings.seekPreviewMode
+                    ? Icon(Icons.check,
+                        color: Theme.of(context).colorScheme.primary)
+                    : null,
+                onTap: () => Navigator.pop(ctx, m),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null) {
+      await _update(_settings.copyWith(seekPreviewMode: chosen));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -237,6 +282,14 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         value: _settings.rememberAudioPosition,
                         onChanged: (v) =>
                             _update(_settings.copyWith(rememberAudioPosition: v)),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.preview_rounded),
+                        title: const Text('进度条拖动预览'),
+                        subtitle: Text(_seekPreviewLabel(_settings.seekPreviewMode)),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _pickSeekPreviewMode,
                       ),
                       const Divider(height: 1),
                       ListTile(

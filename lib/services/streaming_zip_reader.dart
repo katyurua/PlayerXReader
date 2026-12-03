@@ -75,7 +75,7 @@ class StreamingZipReader implements ComicPageSource {
   final _memCache = LinkedHashMap<int, Uint8List>();
   final _inFlight = <int, Future<Uint8List?>>{};
   final Map<int, double> pageRatios = {};
-  static const int _maxMemPages = 40;
+  static const int _maxMemPages = 10;
 
   int prefetchCount = 1;
   int maxCacheBytes = 1024 * 1024 * 1024;

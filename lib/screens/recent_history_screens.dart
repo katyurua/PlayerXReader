@@ -300,8 +300,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
       sourceType: srcType,
       smbServerId: activeServerId,
     );
-    await Navigator.push(
-      context,
+    await Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(
         builder: (_) => PlayerScreen(playlist: [item], initialIndex: 0),
       ),

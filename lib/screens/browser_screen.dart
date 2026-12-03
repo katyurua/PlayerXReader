@@ -349,8 +349,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (item.isComic) {
       final comics = _items.where((e) => e.isComic).toList();
       final idx = comics.indexWhere((e) => e.path == item.path);
-      await Navigator.push(
-        context,
+      await Navigator.of(context, rootNavigator: true).push(
         MaterialPageRoute(
           builder: (_) => ComicReaderScreen(
             comics: comics,
@@ -364,8 +363,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (item.isImage) {
       final images = _items.where((e) => e.isImage).toList();
       final idx = images.indexWhere((e) => e.path == item.path);
-      await Navigator.push(
-        context,
+      await Navigator.of(context, rootNavigator: true).push(
         MaterialPageRoute(
           builder: (_) => ComicReaderScreen(
             comics: images,
@@ -385,8 +383,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     unawaited(_recordCurrentDirVisit());
     final playlist = _items.where((e) => e.isPlayableMedia).toList();
     final idx = playlist.indexWhere((e) => e.path == item.path);
-    await Navigator.push(
-      context,
+    await Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(
         builder: (_) => PlayerScreen(
           playlist: playlist,

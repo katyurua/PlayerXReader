@@ -22,6 +22,7 @@ import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/audio_player_view.dart';
 import '../widgets/player_sheets.dart';
+import '../widgets/seek_preview_overlay.dart';
 
 class PlayerScreen extends StatefulWidget {
   final List<BrowserItem> playlist;
@@ -72,6 +73,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   PlaybackSettings _playbackSettings = const PlaybackSettings();
   bool _isSliderDragging = false;
   double _sliderValueMs = 0;
+  bool _wasPlayingBeforeSlider = false;
+  Uint8List? _seekPreviewBytes;
+  bool _seekPreviewLoading = false;
+  DateTime _lastLiveSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastFloatThumbAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _seekPreviewReqId = 0;
   bool _showStats = false;
   bool _useHardwareDecode = true;
   String _statsText = '';
@@ -982,6 +989,24 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
   }
 
+  void _triggerFloatingSeekPreview(int targetMs) {
+    if (!_currentItem.isVideo) return;
+    final now = DateTime.now();
+    if (now.difference(_lastFloatThumbAt).inMilliseconds < 260) return;
+    _lastFloatThumbAt = now;
+    final reqId = ++_seekPreviewReqId;
+    if (mounted) setState(() => _seekPreviewLoading = true);
+    ThumbnailService.instance
+        .extractSeekPreviewFrame(_currentItem, targetMs)
+        .then((bytes) {
+      if (!mounted || !_isSliderDragging || reqId != _seekPreviewReqId) return;
+      setState(() {
+        if (bytes != null) _seekPreviewBytes = bytes;
+        _seekPreviewLoading = false;
+      });
+    });
+  }
+
   String _fmt(Duration d) {
     final h = d.inHours;
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -1334,6 +1359,15 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               ),
             ),
 
+          if (_isSliderDragging &&
+              _playbackSettings.seekPreviewMode == SeekPreviewMode.floatingThumb &&
+              _currentItem.isVideo)
+            SeekPreviewOverlay(
+              timeLabel: _fmt(Duration(milliseconds: _sliderValueMs.round())),
+              imageBytes: _seekPreviewBytes,
+              loading: _seekPreviewLoading,
+            ),
+
           if (_gestureHint != null)
             IgnorePointer(
               child: Center(
@@ -1496,22 +1530,50 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                       ? _duration.inMilliseconds.toDouble()
                                       : 1,
                                   onChangeStart: (v) {
+                                    final mode = _playbackSettings.seekPreviewMode;
+                                    if (mode == SeekPreviewMode.liveKeyframe) {
+                                      _wasPlayingBeforeSlider = _isPlaying;
+                                      if (_isPlaying) _player.pause();
+                                    }
                                     setState(() {
                                       _isSliderDragging = true;
                                       _sliderValueMs = v;
+                                      _seekPreviewBytes = null;
+                                      _seekPreviewLoading = false;
                                     });
                                     _resetHideTimer();
                                   },
                                   onChanged: (v) {
                                     setState(() => _sliderValueMs = v);
+                                    final mode = _playbackSettings.seekPreviewMode;
+                                    if (mode == SeekPreviewMode.liveKeyframe) {
+                                      final now = DateTime.now();
+                                      if (now.difference(_lastLiveSeekAt).inMilliseconds >= 120) {
+                                        _lastLiveSeekAt = now;
+                                        _player.seek(Duration(milliseconds: v.round()));
+                                      }
+                                    } else if (mode == SeekPreviewMode.floatingThumb &&
+                                        _currentItem.isVideo) {
+                                      _triggerFloatingSeekPreview(v.round());
+                                    }
                                     _resetHideTimer();
                                   },
                                   onChangeEnd: (v) {
+                                    final mode = _playbackSettings.seekPreviewMode;
+                                    final target = Duration(milliseconds: v.round());
+                                    _seekPreviewReqId++;
                                     setState(() {
                                       _isSliderDragging = false;
-                                      _position = Duration(milliseconds: v.round());
+                                      _position = target;
+                                      _seekPreviewBytes = null;
+                                      _seekPreviewLoading = false;
                                     });
-                                    _player.seek(Duration(milliseconds: v.round()));
+                                    _player.seek(target);
+                                    if (mode == SeekPreviewMode.liveKeyframe &&
+                                        _wasPlayingBeforeSlider) {
+                                      _wasPlayingBeforeSlider = false;
+                                      _player.play();
+                                    }
                                     _resetHideTimer();
                                   },
                                 ),

@@ -227,7 +227,20 @@ class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
   @override
   Widget build(BuildContext context) {
     if (widget.item.isDirectory) {
-      return const Text('文件夹', style: TextStyle(fontSize: 12));
+      return Row(
+        children: [
+          const Text('文件夹', style: TextStyle(fontSize: 12)),
+          const Spacer(),
+          if (widget.item.modified != null)
+            Text(
+              _fmtModified(widget.item.modified!),
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+            ),
+        ],
+      );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import '../services/app_database.dart';
 
+enum SeekPreviewMode { off, liveKeyframe, floatingThumb }
+
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';
   static const List<int> bufferSizeOptionsMb = [
@@ -13,6 +15,7 @@ class PlaybackSettings {
   final int thumbnailConcurrency;
   final bool backgroundPlayback;
   final bool rememberAudioPosition;
+  final SeekPreviewMode seekPreviewMode;
 
   /// 偏好音频语言（MKVToolNix / ISO 639-2 标准代码，逗号分隔按优先级排列，如 `jpn,chi,eng`）。
   final String preferredAudioLangs;
@@ -27,6 +30,7 @@ class PlaybackSettings {
     this.thumbnailConcurrency = 1,
     this.backgroundPlayback = true,
     this.rememberAudioPosition = false,
+    this.seekPreviewMode = SeekPreviewMode.off,
     this.preferredAudioLangs = '',
     this.preferredSubtitleLangs = '',
   });
@@ -38,6 +42,7 @@ class PlaybackSettings {
     int? thumbnailConcurrency,
     bool? backgroundPlayback,
     bool? rememberAudioPosition,
+    SeekPreviewMode? seekPreviewMode,
     String? preferredAudioLangs,
     String? preferredSubtitleLangs,
   }) {
@@ -50,6 +55,7 @@ class PlaybackSettings {
       backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
       rememberAudioPosition:
           rememberAudioPosition ?? this.rememberAudioPosition,
+      seekPreviewMode: seekPreviewMode ?? this.seekPreviewMode,
       preferredAudioLangs: preferredAudioLangs ?? this.preferredAudioLangs,
       preferredSubtitleLangs:
           preferredSubtitleLangs ?? this.preferredSubtitleLangs,
@@ -63,6 +69,7 @@ class PlaybackSettings {
         'thumbnailConcurrency': thumbnailConcurrency,
         'backgroundPlayback': backgroundPlayback,
         'rememberAudioPosition': rememberAudioPosition,
+        'seekPreviewMode': seekPreviewMode.name,
         'preferredAudioLangs': preferredAudioLangs,
         'preferredSubtitleLangs': preferredSubtitleLangs,
       };
@@ -76,6 +83,10 @@ class PlaybackSettings {
           ((json['thumbnailConcurrency'] as num?)?.toInt() ?? 1).clamp(1, 3),
       backgroundPlayback: json['backgroundPlayback'] as bool? ?? true,
       rememberAudioPosition: json['rememberAudioPosition'] as bool? ?? false,
+      seekPreviewMode: SeekPreviewMode.values.firstWhere(
+        (m) => m.name == (json['seekPreviewMode'] as String?),
+        orElse: () => SeekPreviewMode.off,
+      ),
       preferredAudioLangs: json['preferredAudioLangs'] as String? ?? '',
       preferredSubtitleLangs: json['preferredSubtitleLangs'] as String? ?? '',
     );

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../models/browser_item.dart';
@@ -20,6 +21,10 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _tabIndex = 0;
+  final List<GlobalKey<NavigatorState>> _tabNavKeys = List.generate(
+    4,
+    (_) => GlobalKey<NavigatorState>(),
+  );
   List<SmbServerConfig> _servers = [];
   bool _loading = true;
 
@@ -300,23 +305,52 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildTabNavigator(int index, Widget root) {
+    return Navigator(
+      key: _tabNavKeys[index],
+      onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => root),
+    );
+  }
+
+  Future<void> _handleSystemBack() async {
+    final nav = _tabNavKeys[_tabIndex].currentState;
+    if (nav != null && nav.canPop()) {
+      await nav.maybePop();
+      return;
+    }
+    await SystemNavigator.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: IndexedStack(
-        index: _tabIndex,
-        children: [
-          _buildNetworkTab(),
-          _buildLocalTab(),
-          _buildHistoryTab(),
-          const SettingsScreen(embedded: true),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        height: 56,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _handleSystemBack();
+        }
+      },
+      child: Scaffold(
+        body: IndexedStack(
+          index: _tabIndex,
+          children: [
+            _buildTabNavigator(0, _buildNetworkTab()),
+            _buildTabNavigator(1, _buildLocalTab()),
+            _buildTabNavigator(2, _buildHistoryTab()),
+            _buildTabNavigator(3, const SettingsScreen(embedded: true)),
+          ],
+        ),
+        bottomNavigationBar: NavigationBar(
+          height: 56,
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+          selectedIndex: _tabIndex,
+          onDestinationSelected: (idx) {
+            if (idx == _tabIndex) {
+              _tabNavKeys[idx].currentState?.popUntil((r) => r.isFirst);
+            } else {
+              setState(() => _tabIndex = idx);
+            }
+          },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.dns_outlined, size: 28),
@@ -343,6 +377,7 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: '设置',
           ),
         ],
+      ),
       ),
     );
   }
