@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -8,6 +9,7 @@ import '../models/smb_server.dart';
 import '../models/smb_settings.dart';
 import 'app_logger.dart';
 import 'smb_service.dart';
+import 'streaming_zip_reader.dart';
 import 'webdav_service.dart';
 import 'thumbnail_service.dart';
 
@@ -57,6 +59,25 @@ class SmbStreamProxy {
 
   void clearVideoCache() {
     _blockCache.clear();
+  }
+
+  final Map<String, ComicPageSource> _comicSources = {};
+
+  void registerComicSource(String token, ComicPageSource source) {
+    _comicSources[token] = source;
+  }
+
+  void unregisterComicSource(String token) {
+    _comicSources.remove(token);
+  }
+
+  String buildComicViewUrl({
+    required String token,
+    required int startPage,
+    required int dividerPx,
+  }) {
+    final enc = Uri.encodeComponent(token);
+    return 'http://127.0.0.1:$port/comic_view?token=$enc&start=$startPage&div=$dividerPx';
   }
 
   String buildUrl({
@@ -439,6 +460,14 @@ class SmbStreamProxy {
 
   Future<void> _handleRequest(HttpRequest req) async {
     try {
+      if (req.uri.path == '/comic_view') {
+        await _handleComicView(req);
+        return;
+      }
+      if (req.uri.path == '/comic_page') {
+        await _handleComicPage(req);
+        return;
+      }
       if (req.uri.path != '/stream') {
         req.response.statusCode = HttpStatus.notFound;
         await req.response.close();

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:path/path.dart' as p;
@@ -495,8 +496,15 @@ class StreamingZipReader implements ComicPageSource {
         if (entry.compressionMethod == 0) {
           decoded = compData;
         } else if (entry.compressionMethod == 8) {
-          final raw = ZLibDecoder(raw: true).convert(compData);
-          decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
+          if (compData.length > 64 * 1024) {
+            decoded = await Isolate.run(() {
+              final raw = ZLibDecoder(raw: true).convert(compData);
+              return raw is Uint8List ? raw : Uint8List.fromList(raw);
+            });
+          } else {
+            final raw = ZLibDecoder(raw: true).convert(compData);
+            decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
+          }
         } else {
           throw UnsupportedError('不支持的 ZIP 压缩方式: ${entry.compressionMethod}');
         }

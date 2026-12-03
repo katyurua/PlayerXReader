@@ -25,6 +25,7 @@ dependencies:
   volume_controller: ^3.7.1
   archive: ^4.0.0
   image: ^4.5.0
+  webview_flutter: ^4.10.0
 
 dev_dependencies:
   flutter_test:

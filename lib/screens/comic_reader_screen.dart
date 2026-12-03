@@ -9,7 +9,9 @@ import '../services/app_database.dart';
 import '../models/browser_item.dart';
 import '../models/comic_settings.dart';
 import '../services/image_folder_reader.dart';
+import '../services/smb_stream_proxy.dart';
 import '../services/streaming_zip_reader.dart';
+import '../widgets/web_comic_strip_view.dart';
 
 enum ComicReadingMode { ltr, rtl, vertical }
 
@@ -43,7 +45,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   final Map<int, GlobalKey> _verticalPageKeys = {};
   bool _programmaticScroll = false;
   int _verticalAnchorPage = 0;
-  final GlobalKey _verticalCenterKey = GlobalKey();
+  final GlobalKey<WebComicStripViewState> _webStripKey = GlobalKey<WebComicStripViewState>();
+  String? _webSessionToken;
+  String? _webViewUrl;
   ComicSettings _settings = const ComicSettings();
 
   bool _slideshowActive = false;
@@ -167,8 +171,20 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         await reader.close();
         return;
       }
+      if (_webSessionToken != null) {
+        SmbStreamProxy.instance.unregisterComicSource(_webSessionToken!);
+      }
+      final token = '${DateTime.now().microsecondsSinceEpoch}_${reader.sourceKey.hashCode}';
+      SmbStreamProxy.instance.registerComicSource(token, reader);
+      final webUrl = SmbStreamProxy.instance.buildComicViewUrl(
+        token: token,
+        startPage: savedPage,
+        dividerPx: _settings.verticalDividerPx,
+      );
       setState(() {
         _reader = reader;
+        _webSessionToken = token;
+        _webViewUrl = webUrl;
         _totalPages = reader.pageCount;
         _currentPage = savedPage;
         _pageNotifier.value = savedPage;
@@ -222,16 +238,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         _pageController!.hasClients) {
       _pageController!.jumpToPage(target);
     } else if (_mode == ComicReadingMode.vertical) {
-      _programmaticScroll = true;
-      setState(() {
-        _verticalAnchorPage = target;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scrollController.hasClients) {
-          _scrollController.jumpTo(0.0);
-        }
-        _programmaticScroll = false;
-      });
+      _webStripKey.currentState?.scrollToPage(target);
     }
   }
 
@@ -447,6 +454,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _transformCtrl.dispose();
     _pageController?.dispose();
     _scrollController.dispose();
+    if (_webSessionToken != null) {
+      SmbStreamProxy.instance.unregisterComicSource(_webSessionToken!);
+    }
     _reader?.close();
     PaintingBinding.instance.imageCache.clearLiveImages();
     if (PaintingBinding.instance.imageCache.currentSizeBytes > 32 * 1024 * 1024) {
@@ -517,108 +527,31 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       maxScale: 4.0,
                       panEnabled: _isZoomed,
                       child: _mode == ComicReadingMode.vertical
-                          ? NotificationListener<ScrollNotification>(
-                              onNotification: (n) {
-                                if (n is ScrollStartNotification ||
-                                    n is ScrollUpdateNotification) {
-                                  _verticalScrolling = true;
-                                  _lastVerticalScrollMs =
-                                      DateTime.now().millisecondsSinceEpoch;
-                                } else if (n is ScrollEndNotification) {
-                                  _verticalScrolling = false;
-                                  _lastVerticalScrollMs =
-                                      DateTime.now().millisecondsSinceEpoch;
-                                }
-                                return false;
-                              },
-                              child: CustomScrollView(
-                                controller: _scrollController,
-                                center: _verticalCenterKey,
-                                cacheExtent: 800,
-                                physics: _isZoomed
-                                    ? const NeverScrollableScrollPhysics()
-                                    : const AlwaysScrollableScrollPhysics(),
-                                slivers: [
-                                  if (_verticalAnchorPage > 0)
-                                    SliverList(
-                                      delegate: SliverChildBuilderDelegate(
-                                        (ctx, idx) {
-                                          final pageIdx =
-                                              _verticalAnchorPage - 1 - idx;
-                                          return Column(
-                                            key: ValueKey(
-                                                'vpage_${_reader!.sourceKey}_$pageIdx'),
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              KeyedSubtree(
-                                                key: _verticalPageKeys
-                                                    .putIfAbsent(pageIdx,
-                                                        () => GlobalKey()),
-                                                child: _StreamingComicPage(
-                                                  reader: _reader!,
-                                                  pageIndex: pageIdx,
-                                                  fit: BoxFit.fitWidth,
-                                                  filterQuality: _settings
-                                                      .scaleAlgorithm
-                                                      .filterQuality,
-                                                  settings: _settings,
-                                                  decodeWidth: safeDecodeWidth,
-                                                ),
-                                              ),
-                                              Container(
-                                                height: _settings
-                                                    .verticalDividerPx
-                                                    .toDouble(),
-                                                color: Colors.black,
-                                              ),
-                                            ],
-                                          );
-                                        },
-                                        childCount: _verticalAnchorPage,
-                                      ),
-                                    ),
-                                  SliverList(
-                                    key: _verticalCenterKey,
-                                    delegate: SliverChildBuilderDelegate(
-                                      (ctx, idx) {
-                                        final pageIdx =
-                                            _verticalAnchorPage + idx;
-                                        return Column(
-                                          key: ValueKey(
-                                              'vpage_${_reader!.sourceKey}_$pageIdx'),
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            KeyedSubtree(
-                                              key: _verticalPageKeys.putIfAbsent(
-                                                  pageIdx, () => GlobalKey()),
-                                              child: _StreamingComicPage(
-                                                reader: _reader!,
-                                                pageIndex: pageIdx,
-                                                fit: BoxFit.fitWidth,
-                                                filterQuality: _settings
-                                                    .scaleAlgorithm
-                                                    .filterQuality,
-                                                settings: _settings,
-                                                decodeWidth: safeDecodeWidth,
-                                              ),
-                                            ),
-                                            if (pageIdx < _totalPages - 1)
-                                              Container(
-                                                height: _settings
-                                                    .verticalDividerPx
-                                                    .toDouble(),
-                                                color: Colors.black,
-                                              ),
-                                          ],
-                                        );
-                                      },
-                                      childCount:
-                                          _totalPages - _verticalAnchorPage,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
+                          ? (_webViewUrl == null
+                              ? const SizedBox.shrink()
+                              : WebComicStripView(
+                                  key: _webStripKey,
+                                  url: _webViewUrl!,
+                                  onPageChanged: (page) {
+                                    if (!mounted || page == _currentPage) return;
+                                    _currentPage = page;
+                                    _pageNotifier.value = page;
+                                    _savePage(page);
+                                    if (widget.isImageGallery) {
+                                      setState(() {});
+                                    }
+                                  },
+                                  onTapVerticalFraction: (ny) {
+                                    if (!mounted) return;
+                                    if (ny > 0.85) {
+                                      _nextPage();
+                                    } else if (ny < 0.15) {
+                                      _prevPage();
+                                    } else {
+                                      setState(() => _showControls = !_showControls);
+                                    }
+                                  },
+                                ))
                           : PageView.builder(
                               controller: _pageController,
                               allowImplicitScrolling: true,

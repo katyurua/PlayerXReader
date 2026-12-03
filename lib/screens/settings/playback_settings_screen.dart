@@ -168,19 +168,34 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     }
   }
 
-  String _seekPreviewLabel(SeekPreviewMode mode) {
-    switch (mode) {
-      case SeekPreviewMode.off:
+  String _seekPreviewTitle(SeekPreviewLevel level) {
+    switch (level) {
+      case SeekPreviewLevel.off:
         return '关闭';
-      case SeekPreviewMode.liveKeyframe:
-        return '模式 1：实时画面预览（拖动暂停，仅定位关键帧）';
-      case SeekPreviewMode.floatingThumb:
-        return '模式 2：悬浮缩略图预览（不暂停播放）';
+      case SeekPreviewLevel.conservative:
+        return '保守（1 路低速）';
+      case SeekPreviewLevel.balanced:
+        return '均衡（2 路并发，推荐）';
+      case SeekPreviewLevel.aggressive:
+        return '激进（3 路极速）';
     }
   }
 
-  Future<void> _pickSeekPreviewMode() async {
-    final chosen = await showModalBottomSheet<SeekPreviewMode>(
+  String _seekPreviewDesc(SeekPreviewLevel level) {
+    switch (level) {
+      case SeekPreviewLevel.off:
+        return '不后台生成缩略图，拖动仅显示时间点';
+      case SeekPreviewLevel.conservative:
+        return '1 路串行抽帧并每帧间隔 120ms，缓冲时自动暂停，几乎不占带宽与 CPU';
+      case SeekPreviewLevel.balanced:
+        return '2 路并发抽帧、间隔 30ms，主播放器缓冲时让路，兼顾速度与流畅度';
+      case SeekPreviewLevel.aggressive:
+        return '3 路全速并发抽帧且无间隔休眠，适合本地或千兆局域网快速铺满全片预览';
+    }
+  }
+
+  Future<void> _pickSeekPreviewLevel() async {
+    final chosen = await showModalBottomSheet<SeekPreviewLevel>(
       context: context,
       builder: (ctx) => SafeArea(
         child: ListView(
@@ -189,19 +204,24 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
             Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                '进度条拖动预览',
+                '进度条拖动预览（240p 内存预生成）',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
             const Divider(height: 1),
-            ...SeekPreviewMode.values.map(
-              (m) => ListTile(
-                title: Text(_seekPreviewLabel(m)),
-                trailing: m == _settings.seekPreviewMode
+            ...SeekPreviewLevel.values.map(
+              (lv) => ListTile(
+                title: Text(_seekPreviewTitle(lv)),
+                subtitle: Text(
+                  _seekPreviewDesc(lv),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                isThreeLine: true,
+                trailing: lv == _settings.seekPreviewLevel
                     ? Icon(Icons.check,
                         color: Theme.of(context).colorScheme.primary)
                     : null,
-                onTap: () => Navigator.pop(ctx, m),
+                onTap: () => Navigator.pop(ctx, lv),
               ),
             ),
           ],
@@ -209,7 +229,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
       ),
     );
     if (chosen != null) {
-      await _update(_settings.copyWith(seekPreviewMode: chosen));
+      await _update(_settings.copyWith(seekPreviewLevel: chosen));
     }
   }
 
@@ -287,9 +307,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.preview_rounded),
                         title: const Text('进度条拖动预览'),
-                        subtitle: Text(_seekPreviewLabel(_settings.seekPreviewMode)),
+                        subtitle: Text(_seekPreviewTitle(_settings.seekPreviewLevel)),
                         trailing: const Icon(Icons.chevron_right),
-                        onTap: _pickSeekPreviewMode,
+                        onTap: _pickSeekPreviewLevel,
                       ),
                       const Divider(height: 1),
                       ListTile(
