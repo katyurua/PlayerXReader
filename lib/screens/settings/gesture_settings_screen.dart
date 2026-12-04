@@ -77,7 +77,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
         actions: [
           TextButton(
             onPressed: () => _update(const GestureSettings()),
-            child: const Text('恢复默认'),
+            child: Text(context.l10n.resetDefaultsBtn),
           ),
         ],
       ),
@@ -86,7 +86,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text('点击与长按手势',
+                Text(context.l10n.gestureTapSection,
                     style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 8),
                 Card(
@@ -218,7 +218,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                         subtitle: Text(_settings.horizontalDrag.label),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
-                          title: '任意位置左右滑动',
+                          title: context.l10n.gestureHorizAny,
                           current: _settings.horizontalDrag,
                           options: const [
                             GestureAction.seekTimeline,

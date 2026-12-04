@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../l10n/l10n_ext.dart';
 
 class LicensesScreen extends StatelessWidget {
   const LicensesScreen({super.key});
@@ -39,7 +40,7 @@ class LicensesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('开源许可')),
+      appBar: AppBar(title: Text(context.l10n.licensesTitle)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -70,7 +71,7 @@ class LicensesScreen extends StatelessWidget {
               applicationVersion: '1.0.2',
             ),
             icon: const Icon(Icons.list_alt_rounded),
-            label: const Text('查看全部依赖完整开源许可'),
+            label: Text(context.l10n.viewAllLicensesBtn),
           ),
         ],
       ),
@@ -86,7 +87,7 @@ class AboutScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('关于')),
+      appBar: AppBar(title: Text(context.l10n.aboutTitle)),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: const [

@@ -97,7 +97,7 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                           title: context.l10n.smbWorkersTitle,
                           options: const [2, 4, 6, 8],
                           current: _settings.workers,
-                          unit: '个',
+                          unit: context.l10n.unitCountSuffix,
                           onSelected: (v) => _update(
                             _settings.copyWith(workers: v),
                             reconnect: true,
@@ -107,14 +107,14 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.hourglass_bottom_rounded),
-                        title: const Text('请求超时时间'),
-                        subtitle: Text('${_settings.timeoutSeconds} 秒'),
+                        title: Text(context.l10n.smbTimeoutTitle2),
+                        subtitle: Text(context.l10n.smbTimeoutSub(_settings.timeoutSeconds)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickInt(
-                          title: '请求超时时间',
+                          title: context.l10n.smbTimeoutTitle2,
                           options: const [10, 20, 30, 60],
                           current: _settings.timeoutSeconds,
-                          unit: '秒',
+                          unit: context.l10n.unitSecSuffix,
                           onSelected: (v) => _update(
                             _settings.copyWith(timeoutSeconds: v),
                             reconnect: true,
@@ -124,8 +124,8 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.lock_outline_rounded),
-                        title: const Text('默认强制 SMB3 加密 (Seal)'),
-                        subtitle: const Text('全局启用 AES-GCM 传输加密'),
+                        title: Text(context.l10n.smbSealTitle),
+                        subtitle: Text(context.l10n.smbSealSub),
                         value: _settings.defaultSeal,
                         onChanged: (v) => _update(
                           _settings.copyWith(defaultSeal: v),
@@ -135,11 +135,11 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.view_module_outlined),
-                        title: const Text('代理读取分块大小'),
+                        title: Text(context.l10n.smbChunkTitle),
                         subtitle: Text('${_settings.blockSizeKb} KB'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickInt(
-                          title: '代理读取分块大小',
+                          title: context.l10n.smbChunkTitle,
                           options: const [64, 128, 256, 512],
                           current: _settings.blockSizeKb,
                           unit: 'KB',
@@ -150,14 +150,14 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.fast_forward_outlined),
-                        title: const Text('按需预读块数 (Read-ahead)'),
-                        subtitle: Text('${_settings.readAheadBlocks} 块'),
+                        title: Text(context.l10n.smbReadAheadBlocksTitle),
+                        subtitle: Text(context.l10n.smbReadAheadBlocksSub(_settings.readAheadBlocks)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickInt(
-                          title: '按需预读块数',
+                          title: context.l10n.smbReadAheadDialogTitle,
                           options: const [0, 1, 2, 4],
                           current: _settings.readAheadBlocks,
-                          unit: '块',
+                          unit: context.l10n.unitBlockSuffix,
                           onSelected: (v) =>
                               _update(_settings.copyWith(readAheadBlocks: v)),
                         ),

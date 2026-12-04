@@ -727,5 +727,100 @@
   "langKorean": "Korean",
   "langFrench": "French",
   "gestureActSpeed2x": "2.0x Speed Hold",
-  "gestureActSpeed15x": "1.5x Speed Hold"
+  "gestureActSpeed15x": "1.5x Speed Hold",
+  "langGerman": "German",
+  "langRussian": "Russian",
+  "langSpanish": "Spanish",
+  "langPrefCodeHint": "Supports MKVToolNix / ISO 639-2 codes (e.g. eng, chi, jpn), comma-separated by priority:",
+  "langExampleAudio": "e.g. jpn,chi,eng",
+  "langExampleSub": "e.g. chi,zho,eng",
+  "seekPreviewLimitSub": "{mb} MB (default 1024 MB, auto-LRU evicted when full)",
+  "@seekPreviewLimitSub": {
+    "placeholders": {
+      "mb": {
+        "type": "int"
+      }
+    }
+  },
+  "seekPreviewLimitDialogTitle": "Seek Preview Cache Limit (MB)",
+  "unitWorkerSuffix": "worker(s)",
+  "unitSecSuffix": "s",
+  "unitCountSuffix": "",
+  "unitBlockSuffix": "block(s)",
+  "gestureTapSection": "Tap & Hold Gestures",
+  "gestureHorizAny": "Horizontal Swipe Anywhere",
+  "smbTimeoutSub": "{sec} s",
+  "@smbTimeoutSub": {
+    "placeholders": {
+      "sec": {
+        "type": "int"
+      }
+    }
+  },
+  "smbTimeoutTitle2": "Request Timeout",
+  "smbSealTitle": "Force SMB3 Encryption (Seal)",
+  "smbSealSub": "Enable AES-GCM transport encryption globally",
+  "smbChunkTitle": "Proxy Read Chunk Size",
+  "smbReadAheadBlocksTitle": "Read-Ahead Blocks",
+  "smbReadAheadBlocksSub": "{n} block(s)",
+  "@smbReadAheadBlocksSub": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "smbReadAheadDialogTitle": "Read-Ahead Blocks",
+  "exportFailed": "Export failed: {err}",
+  "@exportFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "refreshTooltip": "Refresh",
+  "clearTooltip": "Clear",
+  "exportTxtTooltip": "Export .txt",
+  "logEnableRecTitle": "Enable Debug Logging",
+  "logEnableRecSub": "Off by default; records thumbnail, proxy & playback events",
+  "logNoEntriesEnabled": "No logs yet; browse or play media to generate entries",
+  "logNotEnabled": "Debug logging is disabled",
+  "albumCoverSquareLabel": "Album Cover Size (1:1): {px} × {px} px",
+  "@albumCoverSquareLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "albumPadDividerLabel": "Album Row Padding: {px} px",
+  "@albumPadDividerLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "albumAutoFolderTitle": "Auto-Detect Album Folders",
+  "albumAutoFolderDesc": "Both modes can be toggled independently; Mode 1 takes priority when both are enabled. Manual view switches are remembered per folder.",
+  "albumMode1Title": "Mode 1: Keyword Match",
+  "albumMode1Sub": "Treat folder as album if its name matches any rule",
+  "albumKeywordsLabel": "Keyword rules (one per line, case-insensitive)",
+  "albumSyntaxHelp": "Syntax Help",
+  "albumMode2Title": "Mode 2: Audio-Only Folder",
+  "albumMode2Sub": "Treat folder as album if it contains audio files and no video files",
+  "coreLibsSection": "Core Open-Source Libraries",
+  "viewAllLicensesBtn": "View All Third-Party Licenses",
+  "aboutVersion": "Version: 1.0.2",
+  "aboutSummary": "Lightweight Android local, SMB 2.0/3.0/3.1.1 & WebDAV media and comic player.",
+  "aboutKernel": "Engines: libmpv (media_kit) + libsmb2 (dart_smb2)",
+  "licensePrefix": "License: {lic}",
+  "@licensePrefix": {
+    "placeholders": {
+      "lic": {
+        "type": "String"
+      }
+    }
+  }
 }

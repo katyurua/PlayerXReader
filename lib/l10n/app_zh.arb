@@ -728,5 +728,100 @@
   "langKorean": "韩语",
   "langFrench": "法语",
   "gestureActSpeed2x": "2.0x 倍速播放",
-  "gestureActSpeed15x": "1.5x 倍速播放"
+  "gestureActSpeed15x": "1.5x 倍速播放",
+  "langGerman": "德语",
+  "langRussian": "俄语",
+  "langSpanish": "西语",
+  "langPrefCodeHint": "支持 MKVToolNix / ISO 639-2 标准语言代码（如 eng、chi、jpn），多个语言用逗号分隔，按优先级从左到右匹配：",
+  "langExampleAudio": "例如: jpn,chi,eng",
+  "langExampleSub": "例如: chi,zho,eng",
+  "seekPreviewLimitSub": "{mb} MB（默认 1024 MB，超限自动按最近使用清理）",
+  "@seekPreviewLimitSub": {
+    "placeholders": {
+      "mb": {
+        "type": "int"
+      }
+    }
+  },
+  "seekPreviewLimitDialogTitle": "拖动预览缓存空间上限（MB）",
+  "unitWorkerSuffix": "路",
+  "unitSecSuffix": "秒",
+  "unitCountSuffix": "个",
+  "unitBlockSuffix": "块",
+  "gestureTapSection": "点击与长按手势",
+  "gestureHorizAny": "任意位置左右滑动",
+  "smbTimeoutSub": "{sec} 秒",
+  "@smbTimeoutSub": {
+    "placeholders": {
+      "sec": {
+        "type": "int"
+      }
+    }
+  },
+  "smbTimeoutTitle2": "请求超时时间",
+  "smbSealTitle": "默认强制 SMB3 加密 (Seal)",
+  "smbSealSub": "全局启用 AES-GCM 传输加密",
+  "smbChunkTitle": "代理读取分块大小",
+  "smbReadAheadBlocksTitle": "按需预读块数 (Read-ahead)",
+  "smbReadAheadBlocksSub": "{n} 块",
+  "@smbReadAheadBlocksSub": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "smbReadAheadDialogTitle": "按需预读块数",
+  "exportFailed": "导出失败: {err}",
+  "@exportFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "refreshTooltip": "刷新",
+  "clearTooltip": "清空",
+  "exportTxtTooltip": "导出为 .txt",
+  "logEnableRecTitle": "开启调试日志记录",
+  "logEnableRecSub": "默认关闭；开启后将记录缩略图与播放调度日志",
+  "logNoEntriesEnabled": "暂无日志，返回目录或播放视频即可产生日志",
+  "logNotEnabled": "日志记录未开启",
+  "albumCoverSquareLabel": "专辑封面尺寸（1:1 正方形）：{px} × {px} px",
+  "@albumCoverSquareLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "albumPadDividerLabel": "专辑行上下间距（到分割线）：{px} px",
+  "@albumPadDividerLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "albumAutoFolderTitle": "自动识别专辑文件夹",
+  "albumAutoFolderDesc": "两个判断模式可独立开关；同时开启时优先判断模式 1，命中后直接应用专辑视图；手动切换视图后将记忆该目录选择。",
+  "albumMode1Title": "模式 1：关键词模式",
+  "albumMode1Sub": "文件夹名称命中任意关键词即判定为专辑文件夹",
+  "albumKeywordsLabel": "关键词列表（每行一个，不区分大小写）",
+  "albumSyntaxHelp": "语法说明",
+  "albumMode2Title": "模式 2：文件判断模式",
+  "albumMode2Sub": "打开文件夹时，若含有音频文件且不含视频文件，则判定为专辑文件夹",
+  "coreLibsSection": "核心功能开源库（置顶）",
+  "viewAllLicensesBtn": "查看全部依赖完整开源许可",
+  "aboutVersion": "版本：1.0.2",
+  "aboutSummary": "轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 / WebDAV 媒体及漫画播放器。",
+  "aboutKernel": "内核：libmpv (media_kit) + libsmb2 (dart_smb2)",
+  "licensePrefix": "协议：{lic}",
+  "@licensePrefix": {
+    "placeholders": {
+      "lic": {
+        "type": "String"
+      }
+    }
+  }
 }

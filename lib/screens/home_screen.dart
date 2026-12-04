@@ -327,7 +327,7 @@ class _LocalStorageTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('本地存储')),
+      appBar: AppBar(title: Text(context.l10n.localStorageTitle)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -336,7 +336,7 @@ class _LocalStorageTab extends StatelessWidget {
               leading: const CircleAvatar(
                 child: Icon(Icons.folder_open_rounded),
               ),
-              title: const Text('浏览手机内部存储'),
+              title: Text(context.l10n.localStorageSub),
               subtitle: const Text('/storage/emulated/0'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _openLocalBrowser(context),
@@ -362,7 +362,7 @@ class _HistoryTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('快捷记录')),
+      appBar: AppBar(title: Text(context.l10n.navHistory)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

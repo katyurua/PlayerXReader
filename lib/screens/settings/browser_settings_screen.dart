@@ -132,7 +132,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '专辑封面尺寸（1:1 正方形）：${_settings.albumThumbSize.round()} × ${_settings.albumThumbSize.round()} px',
+                              context.l10n.albumCoverSquareLabel(_settings.albumThumbSize.round()),
                             ),
                             Slider(
                               value: _settings.albumThumbSize,
@@ -155,7 +155,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '专辑行上下间距（到分割线）：${_settings.albumVerticalPadding.round()} px',
+                              context.l10n.albumPadDividerLabel(_settings.albumVerticalPadding.round()),
                             ),
                             Slider(
                               value: _settings.albumVerticalPadding,
@@ -181,7 +181,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '两个判断模式可独立开关；同时开启时优先判断模式 1，命中后直接应用专辑视图；手动切换视图后将记忆该目录选择。',
+                  context.l10n.albumAutoFolderDesc,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 8),
@@ -189,8 +189,8 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                   child: Column(
                     children: [
                       SwitchListTile(
-                        title: const Text('模式 1：关键词模式'),
-                        subtitle: const Text('文件夹名称命中任意关键词即判定为专辑文件夹'),
+                        title: Text(context.l10n.albumMode1Title),
+                        subtitle: Text(context.l10n.albumMode1Sub),
                         value: _settings.autoAlbumKeywordEnabled,
                         onChanged: (v) => _update(
                           _settings.copyWith(autoAlbumKeywordEnabled: v),
@@ -216,7 +216,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                                     Icons.help_outline_rounded,
                                     size: 16,
                                   ),
-                                  label: const Text('语法说明'),
+                                  label: Text(context.l10n.albumSyntaxHelp),
                                 ),
                               ],
                             ),
@@ -240,7 +240,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                       ),
                       const Divider(height: 1),
                       SwitchListTile(
-                        title: const Text('模式 2：文件判断模式'),
+                        title: Text(context.l10n.albumMode2Title),
                         subtitle: const Text(
                             '打开文件夹时，若含有音频文件且不含视频文件，则判定为专辑文件夹'),
                         value: _settings.autoAlbumByFilesEnabled,

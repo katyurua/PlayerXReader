@@ -44,7 +44,7 @@ class _LogSettingsScreenState extends State<LogSettingsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('导出失败: $e')),
+          SnackBar(content: Text(context.l10n.exportFailed(e.toString()))),
         );
       }
     }
@@ -55,16 +55,16 @@ class _LogSettingsScreenState extends State<LogSettingsScreen> {
     final lines = AppLogger.instance.lines;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('调试日志'),
+        title: Text(context.l10n.logSettingsTitle),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: '刷新',
+            tooltip: context.l10n.refreshTooltip,
             onPressed: () => setState(() {}),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline),
-            tooltip: '清空',
+            tooltip: context.l10n.clearTooltip,
             onPressed: () {
               AppLogger.instance.clear();
               setState(() {});
@@ -72,7 +72,7 @@ class _LogSettingsScreenState extends State<LogSettingsScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.file_download_outlined),
-            tooltip: '导出为 .txt',
+            tooltip: context.l10n.exportTxtTooltip,
             onPressed: _export,
           ),
         ],
@@ -80,8 +80,8 @@ class _LogSettingsScreenState extends State<LogSettingsScreen> {
       body: Column(
         children: [
           SwitchListTile(
-            title: const Text('开启调试日志记录'),
-            subtitle: const Text('默认关闭；开启后将记录缩略图与播放调度日志'),
+            title: Text(context.l10n.logEnableRecTitle),
+            subtitle: Text(context.l10n.logEnableRecSub),
             value: _enabled,
             onChanged: (v) async {
               await AppLogger.instance.setEnabled(v);
@@ -93,7 +93,7 @@ class _LogSettingsScreenState extends State<LogSettingsScreen> {
             child: lines.isEmpty
                 ? Center(
                     child: Text(
-                      _enabled ? '暂无日志，返回目录或播放视频即可产生日志' : '日志记录未开启',
+                      _enabled ? context.l10n.logNoEntriesEnabled : context.l10n.logNotEnabled,
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
                   )
