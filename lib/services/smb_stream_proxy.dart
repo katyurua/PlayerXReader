@@ -676,7 +676,7 @@ class SmbStreamProxy {
     buf.writeln('  var userScrolled = false;');
     buf.writeln('  var rafPending = false;');
     buf.writeln('  window.scrollToPage = function(idx) {');
-    buf.writeln('    var el = document.querySelector('.page[data-idx="' + idx + '"]');');
+    buf.writeln('    var el = pages[idx];');
     buf.writeln('    if (el) { currentPage = idx; el.scrollIntoView({ behavior: "auto", block: "start" }); }');
     buf.writeln('  };');
     buf.writeln('  if ($clampedStart > 0) {');
