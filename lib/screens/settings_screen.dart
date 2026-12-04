@@ -54,28 +54,28 @@ class SettingsScreen extends StatelessWidget {
             children: [
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('缩略图缓存'),
+                title: Text(context.l10n.thumbCache),
                 subtitle: Text(_fmtBytes(thumbBytes)),
                 value: clearThumbs,
                 onChanged: (v) => setModalState(() => clearThumbs = v ?? false),
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('视频缓存'),
+                title: Text(context.l10n.videoCache),
                 subtitle: Text(_fmtBytes(videoBytes)),
                 value: clearVideo,
                 onChanged: (v) => setModalState(() => clearVideo = v ?? false),
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('漫画磁盘缓存'),
+                title: Text(context.l10n.comicDiskCache),
                 subtitle: Text(_fmtBytes(comicBytes)),
                 value: clearComic,
                 onChanged: (v) => setModalState(() => clearComic = v ?? false),
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('进度条预览磁盘缓存'),
+                title: Text(context.l10n.previewDiskCache),
                 subtitle: Text(_fmtBytes(previewBytes)),
                 value: clearPreview,
                 onChanged: (v) => setModalState(() => clearPreview = v ?? false),
@@ -85,11 +85,11 @@ class SettingsScreen extends StatelessWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(context.l10n.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('清除'),
+              child: Text(context.l10n.clear),
             ),
           ],
         ),
@@ -111,7 +111,7 @@ class SettingsScreen extends StatelessWidget {
     }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已清除所选缓存')),
+        SnackBar(content: Text(context.l10n.clearedSelectedCache)),
       );
     }
   }
@@ -172,7 +172,7 @@ class SettingsScreen extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(context.l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
@@ -194,16 +194,16 @@ class SettingsScreen extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('恢复默认设置'),
-        content: const Text('将恢复手势设置、播放网络设置与 SMB 参数为默认值，已保存的 SMB 服务器不受影响。'),
+        title: Text(context.l10n.resetDefaultsTitle),
+        content: Text(context.l10n.resetDefaultsConfirm),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(context.l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('确认恢复'),
+            child: Text(context.l10n.confirm),
           ),
         ],
       ),
@@ -218,7 +218,7 @@ class SettingsScreen extends StatelessWidget {
     await SmbService.instance.disconnectAll();
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已恢复全部默认设置')),
+        SnackBar(content: Text(context.l10n.resetDefaultsDone)),
       );
     }
   }

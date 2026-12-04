@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../services/app_database.dart';
 import '../services/media_history_service.dart';
@@ -76,7 +77,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
     if (!mounted) return;
     if (server == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未找到对应的网络服务器配置，可能已被删除')),
+        SnackBar(content: Text(context.l10n.serverNotFound)),
       );
       return;
     }
@@ -126,14 +127,14 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
             ),
             IconButton(
               icon: const Icon(Icons.delete_outline_rounded),
-              tooltip: '删除所选',
+              tooltip: context.l10n.deleteSelected,
               onPressed: _selectedKeys.isEmpty
                   ? null
                   : () => _deleteKeys(_selectedKeys.toList()),
             ),
             IconButton(
               icon: const Icon(Icons.close_rounded),
-              tooltip: '退出多选',
+              tooltip: context.l10n.exitMultiSelect,
               onPressed: () => setState(() {
                 _selecting = false;
                 _selectedKeys.clear();
@@ -142,7 +143,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
           ] else if (_records.isNotEmpty) ...[
             IconButton(
               icon: const Icon(Icons.checklist_rounded),
-              tooltip: '多选删除',
+              tooltip: context.l10n.multiSelectDelete,
               onPressed: () => setState(() => _selecting = true),
             ),
           ],
@@ -151,7 +152,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _records.isEmpty
-              ? const Center(child: Text('暂无最近访问记录'))
+              ? Center(child: Text(context.l10n.noRecentVisits))
               : ListView.separated(
                   itemCount: _records.length,
                   separatorBuilder: (_, __) => const Divider(height: 1),
@@ -204,7 +205,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
                           ? null
                           : IconButton(
                               icon: const Icon(Icons.delete_outline, size: 20),
-                              tooltip: '删除记录',
+                              tooltip: context.l10n.deleteRecord,
                               onPressed: () => _deleteKeys([r.visitKey]),
                             ),
                       onLongPress: () {
@@ -283,7 +284,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
       if (!mounted) return;
       if (server == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('未找到对应的网络服务器配置，无法播放')),
+          SnackBar(content: Text(context.l10n.serverNotFoundPlay)),
         );
         return;
       }
@@ -336,14 +337,14 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
             ),
             IconButton(
               icon: const Icon(Icons.delete_outline_rounded),
-              tooltip: '删除所选',
+              tooltip: context.l10n.deleteSelected,
               onPressed: _selectedKeys.isEmpty
                   ? null
                   : () => _deleteKeys(_selectedKeys.toList()),
             ),
             IconButton(
               icon: const Icon(Icons.close_rounded),
-              tooltip: '退出多选',
+              tooltip: context.l10n.exitMultiSelect,
               onPressed: () => setState(() {
                 _selecting = false;
                 _selectedKeys.clear();
@@ -352,7 +353,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
           ] else if (_records.isNotEmpty) ...[
             IconButton(
               icon: const Icon(Icons.checklist_rounded),
-              tooltip: '多选删除',
+              tooltip: context.l10n.multiSelectDelete,
               onPressed: () => setState(() => _selecting = true),
             ),
           ],
@@ -361,7 +362,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _records.isEmpty
-              ? const Center(child: Text('暂无最近播放记录'))
+              ? Center(child: Text(context.l10n.noRecentPlays))
               : ListView.separated(
                   itemCount: _records.length,
                   separatorBuilder: (_, __) => const Divider(height: 1),
@@ -414,7 +415,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
                           ? null
                           : IconButton(
                               icon: const Icon(Icons.delete_outline, size: 20),
-                              tooltip: '删除记录',
+                              tooltip: context.l10n.deleteRecord,
                               onPressed: () => _deleteKeys([r.cacheKey]),
                             ),
                       onLongPress: () {

@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../models/browser_settings.dart';
 import '../services/app_database.dart';
@@ -237,7 +238,7 @@ class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
     if (widget.item.isDirectory) {
       return Row(
         children: [
-          const Text('文件夹', style: TextStyle(fontSize: 12)),
+          Text(context.l10n.folderLabel, style: const TextStyle(fontSize: 12)),
           const Spacer(),
           if (widget.item.modified != null)
             Text(

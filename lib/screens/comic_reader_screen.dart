@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/app_database.dart';
+import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../models/comic_settings.dart';
 import '../services/comic_downscale_scheduler.dart';
@@ -452,12 +453,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
             shrinkWrap: true,
             padding: const EdgeInsets.all(16),
             children: [
-              Text('阅读器设置', style: Theme.of(context).textTheme.titleMedium),
+              Text(context.l10n.readerSettingsTitle, style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('自动从上次位置继续阅读'),
-                subtitle: const Text('关闭时每次打开均从第 1 页开始'),
+                title: Text(context.l10n.rememberComicPosTitle),
+                subtitle: Text(context.l10n.rememberComicPosSub),
                 value: _settings.rememberComicPosition,
                 onChanged: (v) async {
                   await _updateSettings(
@@ -465,13 +466,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   setSheetState(() {});
                 },
               ),
-              Text('条漫渲染模式：${_settings.verticalEngine.label}'),
+              Text('${context.l10n.verticalEngineTitle}: ${_settings.verticalEngine.l10nLabel(context.l10n)}'),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 8,
                 children: ComicVerticalEngine.values.map((eng) {
                   return ChoiceChip(
-                    label: Text(eng.label),
+                    label: Text(eng.l10nLabel(context.l10n)),
                     selected: _settings.verticalEngine == eng,
                     onSelected: (_) async {
                       await _updateSettings(
@@ -482,13 +483,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 }).toList(),
               ),
               const SizedBox(height: 12),
-              Text('缩放算法：${_settings.scaleAlgorithm.label}'),
+              Text(context.l10n.scaleAlgoLabel(_settings.scaleAlgorithm.label)),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 8,
                 children: ComicScaleAlgorithm.values.map((alg) {
                   return ChoiceChip(
-                    label: Text(alg.label),
+                    label: Text(alg.l10nLabel(context.l10n)),
                     selected: _settings.scaleAlgorithm == alg,
                     onSelected: (_) async {
                       await _updateSettings(_settings.copyWith(scaleAlgorithm: alg));
@@ -498,7 +499,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 }).toList(),
               ),
               const SizedBox(height: 16),
-              Text('条漫黑线宽度：${_settings.verticalDividerPx} px'),
+              Text(context.l10n.verticalDividerLabel(_settings.verticalDividerPx)),
               Slider(
                 value: _settings.verticalDividerPx.toDouble(),
                 min: 1,
@@ -513,7 +514,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 },
               ),
               const SizedBox(height: 8),
-              Text('幻灯片自动翻页间隔：${_settings.slideshowSeconds} 秒'),
+              Text(context.l10n.slideshowIntervalLabel(_settings.slideshowSeconds)),
               Slider(
                 value: _settings.slideshowSeconds.toDouble(),
                 min: 1,
@@ -530,7 +531,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
               const Divider(),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('锐化滤镜'),
+                title: Text(context.l10n.sharpenFilterTitle),
                 value: _settings.sharpenEnabled,
                 onChanged: (v) async {
                   await _updateSettings(_settings.copyWith(sharpenEnabled: v));
@@ -542,7 +543,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   spacing: 8,
                   children: ComicSharpenFilter.values.map((f) {
                     return ChoiceChip(
-                      label: Text(f.label),
+                      label: Text(f.l10nLabel(context.l10n)),
                       selected: _settings.sharpenFilter == f,
                       onSelected: (_) async {
                         await _updateSettings(
@@ -553,7 +554,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   }).toList(),
                 ),
                 const SizedBox(height: 8),
-                Text('锐化程度：${_settings.sharpenStrength.toStringAsFixed(1)}'),
+                Text(context.l10n.sharpenStrengthLabel(_settings.sharpenStrength.toStringAsFixed(1))),
                 Slider(
                   value: _settings.sharpenStrength,
                   min: 0.1,
@@ -570,8 +571,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
               const Divider(),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('自动 Downscale 缩小大图'),
-                subtitle: const Text('原始图像短边超过阈值时自动缩小后再渲染'),
+                title: Text(context.l10n.autoDownscaleTitle),
+                subtitle: Text(context.l10n.autoDownscaleSub),
                 value: _settings.autoDownscale,
                 onChanged: (v) async {
                   await _updateSettings(_settings.copyWith(autoDownscale: v));
@@ -579,7 +580,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 },
               ),
               if (_settings.autoDownscale) ...[
-                Text('目标分辨率（以短边计）：${_settings.downscaleShortEdge}p'),
+                Text('${context.l10n.downscaleTargetRes}: ${_settings.downscaleShortEdge}p'),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
@@ -596,14 +597,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   }).toList(),
                 ),
                 const SizedBox(height: 10),
-                Text('Downscale 算法：${_settings.downscaleAlgorithm.label}'),
+                Text('${context.l10n.downscaleAlgoTitle}: ${_settings.downscaleAlgorithm.l10nLabel(context.l10n)}'),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
                   runSpacing: 6,
                   children: ComicDownscaleAlgorithm.values.map((alg) {
                     return ChoiceChip(
-                      label: Text(alg.label),
+                      label: Text(alg.l10nLabel(context.l10n)),
                       selected: _settings.downscaleAlgorithm == alg,
                       onSelected: (_) async {
                         await _updateSettings(
@@ -614,7 +615,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   }).toList(),
                 ),
                 const SizedBox(height: 10),
-                Text('输出格式：${_settings.downscaleFormat.label}'),
+                Text('${context.l10n.downscaleFormatTitle}: ${_settings.downscaleFormat.l10nLabel(context.l10n)}'),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
@@ -634,8 +635,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 const SizedBox(height: 10),
                 Text(
                   _settings.downscaleFormat == ComicDownscaleFormat.png
-                      ? 'JPEG 输出画质：${_settings.downscaleQuality}（当前为 PNG 无损模式，暂不生效）'
-                      : 'JPEG 输出画质：${_settings.downscaleQuality}',
+                      ? context.l10n.downscaleQualityPngHint(_settings.downscaleQuality)
+                      : context.l10n.downscaleQualityLabel(_settings.downscaleQuality),
                 ),
                 Slider(
                   value: _settings.downscaleQuality.toDouble(),
@@ -650,7 +651,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   },
                 ),
                 const SizedBox(height: 4),
-                Text('并行处理任务数：${_settings.downscaleConcurrency} 路'),
+                Text(context.l10n.downscaleConcurrencyLabel(_settings.downscaleConcurrency)),
                 Slider(
                   value: _settings.downscaleConcurrency.toDouble(),
                   min: 1,
@@ -666,8 +667,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
               ],
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Downscale 调试悬浮层'),
-                subtitle: const Text('显示实时缩小性能、体积统计与处理日志'),
+                title: Text(context.l10n.downscaleDebugTitle),
+                subtitle: Text(context.l10n.downscaleDebugSub),
                 value: _settings.downscaleDebug,
                 onChanged: (v) async {
                   await _updateSettings(_settings.copyWith(downscaleDebug: v));
@@ -716,7 +717,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 children: [
                   CircularProgressIndicator(),
                   SizedBox(height: 12),
-                  Text('正在读取漫画目录...', style: TextStyle(color: Colors.white70)),
+                  Text(context.l10n.loadingComicDir, style: const TextStyle(color: Colors.white70)),
                 ],
               ),
             )
@@ -727,13 +728,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 children: [
                   Text(_error!, style: const TextStyle(color: Colors.redAccent)),
                   const SizedBox(height: 12),
-                  FilledButton(onPressed: _loadComic, child: const Text('重试')),
+                  FilledButton(onPressed: _loadComic, child: Text(context.l10n.retry)),
                 ],
               ),
             )
           else if (_totalPages == 0)
-            const Center(
-              child: Text('压缩包内未找到图片', style: TextStyle(color: Colors.white)),
+            Center(
+              child: Text(context.l10n.noImagesInArchive, style: const TextStyle(color: Colors.white)),
             )
           else
             Builder(
@@ -895,17 +896,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                                 ? const Color(0xFF4F8EF7)
                                 : Colors.white,
                           ),
-                          tooltip: '幻灯片自动翻页',
+                          tooltip: context.l10n.slideshowTooltip,
                           onPressed: _toggleSlideshow,
                         ),
                         IconButton(
                           icon: const Icon(Icons.tune_rounded, color: Colors.white),
-                          tooltip: '阅读器设置',
+                          tooltip: context.l10n.readerSettingsTooltip,
                           onPressed: _showReaderSettingsSheet,
                         ),
                         PopupMenuButton<ComicReadingMode>(
                           icon: const Icon(Icons.menu_book_rounded, color: Colors.white),
-                          tooltip: '阅读模式',
+                          tooltip: context.l10n.readingModeTooltip,
                           onSelected: (m) async {
                             await AppDatabase.instance.setKv('comic_reading_mode_v1', m.name);
                             if (!mounted) return;
@@ -930,18 +931,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                               _precacheNeighbors(_currentPage);
                             }
                           },
-                          itemBuilder: (_) => const [
+                          itemBuilder: (_) => [
                             PopupMenuItem(
                               value: ComicReadingMode.ltr,
-                              child: Text('从左到右翻页'),
+                              child: Text(context.l10n.modeLtr),
                             ),
                             PopupMenuItem(
                               value: ComicReadingMode.rtl,
-                              child: Text('从右到左 (日漫)'),
+                              child: Text(context.l10n.modeRtl),
                             ),
                             PopupMenuItem(
                               value: ComicReadingMode.vertical,
-                              child: Text('上下连续条漫'),
+                              child: Text(context.l10n.modeVertical),
                             ),
                           ],
                         ),
@@ -986,12 +987,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                                     TextButton.icon(
                                       onPressed: pageVal > 0 ? _prevPage : null,
                                       icon: const Icon(Icons.chevron_left, color: Colors.white),
-                                      label: const Text('上一页', style: TextStyle(color: Colors.white)),
+                                      label: Text(context.l10n.prevPage, style: const TextStyle(color: Colors.white)),
                                     ),
                                     TextButton.icon(
                                       onPressed: pageVal < _totalPages - 1 ? _nextPage : null,
                                       icon: const Icon(Icons.chevron_right, color: Colors.white),
-                                      label: const Text('下一页', style: TextStyle(color: Colors.white)),
+                                      label: Text(context.l10n.nextPage, style: const TextStyle(color: Colors.white)),
                                     ),
                                   ],
                                 ),

@@ -756,7 +756,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (mounted) {
         setState(() => _refreshNonce++);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(isComic ? '已清除该漫画浏览记录' : '已清除该视频播放记录')),
+          SnackBar(content: Text(isComic ? context.l10n.clearedSingleComic : context.l10n.clearedSingleVideo)),
         );
       }
       return;
@@ -779,11 +779,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(context.l10n.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('确认清除'),
+              child: Text(context.l10n.confirmClear),
             ),
           ],
         ),

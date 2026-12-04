@@ -126,5 +126,418 @@
         "type": "String"
       }
     }
-  }
+  },
+  "networkStorageHeader": "Network Storage (SMB / WebDAV)",
+  "addNow": "Add Now",
+  "localStorageSub": "Browse internal device storage",
+  "localStorageDesc": "Browse and play local videos, audio (with embedded/folder artwork), images, and CBZ/ZIP comics.",
+  "localPermissionBanner": "Storage/video permission is required to browse local files",
+  "recentVisitsSub": "Directories of recently played media",
+  "recentPlaysSub": "Recently played video and audio resume history",
+  "localTag": "Local",
+  "localFilesTitle": "Local Files",
+  "serverNotFound": "Server configuration not found (it may have been deleted)",
+  "serverNotFoundPlay": "Server configuration not found; cannot play",
+  "selectedCount": "{count} selected",
+  "@selectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectAll": "Select All",
+  "deselectAll": "Deselect All",
+  "deleteSelected": "Delete Selected",
+  "exitMultiSelect": "Exit Multi-Select",
+  "multiSelectDelete": "Multi-Select Delete",
+  "noRecentVisits": "No recent visits yet",
+  "noRecentPlays": "No recent plays yet",
+  "deleteRecord": "Delete Record",
+  "resumedPlay": "Playing",
+  "paused": "Paused",
+  "seekForward10": "Forward 10s",
+  "seekBackward10": "Rewind 10s",
+  "hwDecode": "HW",
+  "swDecode": "SW",
+  "switchedHwDecode": "Hardware decode ({hwdec})",
+  "@switchedHwDecode": {
+    "placeholders": {
+      "hwdec": {
+        "type": "String"
+      }
+    }
+  },
+  "switchedSwDecode": "Software decode ({hwdec})",
+  "@switchedSwDecode": {
+    "placeholders": {
+      "hwdec": {
+        "type": "String"
+      }
+    }
+  },
+  "playerStatsTooltip": "Playback Stats",
+  "tracksAndSubtitles": "Audio & Subtitles",
+  "aspectRatio": "Aspect Ratio",
+  "playbackSpeedTitle": "Playback Speed",
+  "speedFrameSkipHint": "Auto frame-skip ≥ 2.5x",
+  "autoOption": "Auto",
+  "offOption": "Off / None",
+  "unknownTrack": "Unknown Track",
+  "trackNumber": "Track #{id}",
+  "@trackNumber": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "offShort": "Off",
+  "audioTracksHeader": "Audio ({count})",
+  "@audioTracksHeader": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subtitlesHeader": "Subtitles ({count})",
+  "@subtitlesHeader": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "loadExternalSub": "Load External",
+  "externalSubtitleTag": "External Sub",
+  "parentFolder": "Parent Folder",
+  "pickExternalSubTitle": "Select External Subtitle",
+  "brightnessHint": "Brightness {pct}%",
+  "@brightnessHint": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "volumeHint": "Volume {pct}%",
+  "@volumeHint": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "speedingSwipeDownUnlock": "{speed} Speed (Swipe down to unlock)",
+  "@speedingSwipeDownUnlock": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "speedingSwipeDownLock": "{speed} >> (Swipe down to lock)",
+  "@speedingSwipeDownLock": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "speedReset1x": "Speed lock cleared (1x)",
+  "speedLocked": "Speed locked at {speed}",
+  "@speedLocked": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "loadingComicDir": "Loading comic pages...",
+  "noImagesInArchive": "No images found in archive",
+  "slideshowTooltip": "Slideshow Auto-Page",
+  "readerSettingsTooltip": "Reader Settings",
+  "readingModeTooltip": "Reading Mode",
+  "modeLtr": "Left to Right",
+  "modeRtl": "Right to Left (Manga)",
+  "modeVertical": "Vertical Strip",
+  "prevPage": "Prev",
+  "nextPage": "Next",
+  "readerSettingsTitle": "Reader Settings",
+  "scaleAlgoTitle": "Image Scaling Algorithm",
+  "scaleAlgoLabel": "Scaling: {alg}",
+  "@scaleAlgoLabel": {
+    "placeholders": {
+      "alg": {
+        "type": "String"
+      }
+    }
+  },
+  "verticalDividerLabel": "Strip Divider Height: {px} px",
+  "@verticalDividerLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "slideshowIntervalLabel": "Slideshow Interval: {sec} s",
+  "@slideshowIntervalLabel": {
+    "placeholders": {
+      "sec": {
+        "type": "int"
+      }
+    }
+  },
+  "prefetchPagesLabel": "Prefetch Pages: {count}",
+  "@prefetchPagesLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "comicCacheSizeTitle": "Comic Disk Cache Limit",
+  "sharpenFilterTitle": "Sharpen Filter",
+  "sharpenFilterSub": "Apply convolution sharpening filter",
+  "sharpenFilterTypeTitle": "Sharpen Kernel",
+  "sharpenStrengthLabel": "Sharpen Strength: {val}",
+  "@sharpenStrengthLabel": {
+    "placeholders": {
+      "val": {
+        "type": "String"
+      }
+    }
+  },
+  "sharpenStandard": "Standard Sharpen",
+  "sharpenStrong": "Strong Edge Sharpen",
+  "sharpenDetail": "Subtle Detail Sharpen",
+  "pageLoadFailed": "Page {page} failed to load\n{reason}",
+  "@pageLoadFailed": {
+    "placeholders": {
+      "page": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "imageDecodeFailed": "Image decode failed: {err}",
+  "@imageDecodeFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "imageLoadFailedDefault": "Image failed to load",
+  "downscaleAlgoNearest": "Fastest (Nearest Neighbor)",
+  "downscaleAlgoNearestDesc": "Minimal CPU usage and fastest speed",
+  "downscaleAlgoLinear": "Second Fastest (Bilinear)",
+  "downscaleAlgoLinearDesc": "Fast and smooth for most comics",
+  "downscaleAlgoBicubic": "High Quality (Bicubic)",
+  "downscaleAlgoBicubicDesc": "Crisp detail with balanced speed",
+  "downscaleAlgoLanczos": "Best Quality (Lanczos-3)",
+  "downscaleAlgoLanczosDesc": "Separable 3-lobe Sinc resampling for best anti-aliasing",
+  "downscaleFmtJpeg": "JPEG (Small & Fastest)",
+  "downscaleFmtJpegDesc": "Compresses to JPEG using quality slider",
+  "downscaleFmtPng": "PNG (Lossless & Alpha)",
+  "downscaleFmtPngDesc": "Lossless output with alpha preserved; larger files",
+  "downscaleFmtAuto": "Auto (PNG if Alpha, else JPEG)",
+  "downscaleFmtAutoDesc": "Uses PNG for transparent images and JPEG otherwise",
+  "downscaleQualityPngHint": "JPEG Quality: {q} (inactive in PNG lossless mode)",
+  "@downscaleQualityPngHint": {
+    "placeholders": {
+      "q": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleDebugStateOff": "Off",
+  "downscaleDebugStateRunning": "Active",
+  "downscaleDebugStateIdle": "Idle",
+  "downscaleDebugLine1": "Workers: {active}/{max} (Wait:{wait})  Done:{total} (Scaled:{down} Skip:{skip})",
+  "@downscaleDebugLine1": {
+    "placeholders": {
+      "active": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "wait": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "down": {
+        "type": "int"
+      },
+      "skip": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleDebugLine2": "Size: {inMb}MB -> {outMb}MB (Saved {pct}%)",
+  "@downscaleDebugLine2": {
+    "placeholders": {
+      "inMb": {
+        "type": "String"
+      },
+      "outMb": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "downscaleDebugLine3": "Avg: {avg}ms/page  Last: {last}ms",
+  "@downscaleDebugLine3": {
+    "placeholders": {
+      "avg": {
+        "type": "String"
+      },
+      "last": {
+        "type": "int"
+      }
+    }
+  },
+  "seekLevelOff": "Off",
+  "seekLevelOffDesc": "Do not pre-extract thumbnails; show timestamp only",
+  "seekLevelConservative": "Conservative (1 Worker)",
+  "seekLevelConservativeDesc": "1 serial worker with 120ms delay; minimal bandwidth and CPU",
+  "seekLevelBalanced": "Balanced (2 Workers, Recommended)",
+  "seekLevelBalancedDesc": "2 workers with 30ms delay; yields when main player buffers",
+  "seekLevelAggressive": "Aggressive (3 Workers, Fastest)",
+  "seekLevelAggressiveDesc": "3 parallel workers with no delay; best for local or fast LAN",
+  "seekQualityAccurate": "Accurate (1s/frame, max 1000)",
+  "seekQualityAccurateDesc": "1 frame/sec up to 1000s, evenly spaced above that",
+  "seekQualityBalanced": "Balanced (4s/frame, max 500)",
+  "seekQualityBalancedDesc": "1 frame per 4s up to 500 frames; balanced density & speed",
+  "seekQualityPerformance": "Performance (10s/frame, max 300)",
+  "seekQualityPerformanceDesc": "1 frame per 10s up to 300 frames; fastest & lowest footprint",
+  "seekDebugLine1": "Progress: {cached}/{total} ({pct}%)  Queue: {pending}  Step: {interval}s",
+  "@seekDebugLine1": {
+    "placeholders": {
+      "cached": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "pct": {
+        "type": "String"
+      },
+      "pending": {
+        "type": "int"
+      },
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "seekDebugLine2": "Disk Hit: {disk}  New: {gen}  RAM: {mem}MB",
+  "@seekDebugLine2": {
+    "placeholders": {
+      "disk": {
+        "type": "int"
+      },
+      "gen": {
+        "type": "int"
+      },
+      "mem": {
+        "type": "String"
+      }
+    }
+  },
+  "seekDebugLine3": "Avg: {avg}ms/frame  Last: {last}ms  Speed: {fps} fps",
+  "@seekDebugLine3": {
+    "placeholders": {
+      "avg": {
+        "type": "String"
+      },
+      "last": {
+        "type": "int"
+      },
+      "fps": {
+        "type": "String"
+      }
+    }
+  },
+  "thumbCache": "Thumbnail Cache",
+  "videoCache": "Video Stream Cache",
+  "comicDiskCache": "Comic Disk Cache",
+  "previewDiskCache": "Seek Preview Disk Cache",
+  "clearedSelectedCache": "Selected cache cleared",
+  "networkSectionTitle": "Network & Playback",
+  "bufferSecondsTitle": "Buffer Duration (sec)",
+  "bufferSizeMbTitle": "Buffer Size (MB)",
+  "stopBufferOnExitTitle": "Stop buffering on exit",
+  "stopBufferOnExitSub": "Immediately release network and decoder buffers on back",
+  "backgroundPlaybackTitle": "Background Playback",
+  "backgroundPlaybackSub": "Keep playing when locked or backgrounded with media notification",
+  "rememberAudioPosTitle": "Remember Audio Position",
+  "rememberAudioPosSub": "When off, audio always starts from 0:00; when on, resumes",
+  "thumbConcurrencyTitle": "Thumbnail Workers",
+  "thumbConcurrencySub": "{n} worker(s) (default 1 for low bandwidth)",
+  "@thumbConcurrencySub": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "prefAudioLangTitle": "Preferred Audio Language",
+  "prefSubLangTitle": "Preferred Subtitle Language",
+  "unspecifiedDefault": "Not set (default track)",
+  "langInputHint": "Comma-separated codes, e.g.: {ex}",
+  "@langInputHint": {
+    "placeholders": {
+      "ex": {
+        "type": "String"
+      }
+    }
+  },
+  "folderLabel": "Folder",
+  "clearedSingleComic": "Comic reading history cleared",
+  "clearedSingleVideo": "Video playback history cleared",
+  "clearedDirRecords": "Cleared {count} {kind} record(s) in current folder",
+  "@clearedDirRecords": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "serverAddTitle": "Add Network Server",
+  "serverEditTitle": "Edit Network Server",
+  "serverNameLabel": "Display Name (Optional)",
+  "serverProtocolLabel": "Protocol",
+  "serverHostLabel": "Host / IP",
+  "serverPortLabel": "Port",
+  "serverShareLabel": "Share / Base Path",
+  "serverUserLabel": "Username",
+  "serverPassLabel": "Password",
+  "serverHttpsLabel": "Use HTTPS",
+  "serverTestConn": "Test Connection",
+  "serverConnOk": "Connection succeeded",
+  "serverConnFail": "Connection failed: {err}",
+  "@serverConnFail": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "loopList": "List Loop",
+  "loopSingle": "Single Loop",
+  "loopSequential": "Sequential",
+  "loopShuffle": "Shuffle"
 }

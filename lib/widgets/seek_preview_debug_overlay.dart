@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n_ext.dart';
 import '../models/playback_settings.dart';
 import '../services/seek_preview_service.dart';
 
@@ -78,13 +79,13 @@ class SeekPreviewDebugOverlay extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '进度: ${s.cachedFrames}/${s.totalFrames} (${pct.toStringAsFixed(1)}%)  队列: ${s.pendingFrames}  间隔: ${s.intervalSec.toStringAsFixed(2)}s',
+                          context.l10n.seekDebugLine1(s.cachedFrames, s.totalFrames, pct.toStringAsFixed(1), s.pendingFrames, s.intervalSec.toStringAsFixed(2)),
                         ),
                         Text(
-                          '命中磁盘: ${s.diskLoadedFrames}  新生成: ${s.generatedFrames}  内存: ${memMb}MB',
+                          context.l10n.seekDebugLine2(s.diskLoadedFrames, s.generatedFrames, memMb),
                         ),
                         Text(
-                          '均耗时: ${s.avgFrameMs.toStringAsFixed(0)}ms/帧  末帧: ${s.lastFrameMs}ms  速率: ${s.framesPerSec.toStringAsFixed(2)} 帧/s',
+                          context.l10n.seekDebugLine3(s.avgFrameMs.toStringAsFixed(0), s.lastFrameMs, s.framesPerSec.toStringAsFixed(2)),
                         ),
                         if (s.logs.isNotEmpty) ...[
                           const Divider(color: Colors.white24, height: 8),

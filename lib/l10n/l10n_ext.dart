@@ -1,7 +1,162 @@
 import 'package:flutter/widgets.dart';
 
+import '../models/comic_settings.dart';
+import '../models/playback_settings.dart';
+import '../services/playlist_controller.dart';
 import 'generated/app_localizations.dart';
 
 extension AppL10nContext on BuildContext {
   AppLocalizations get l10n => AppLocalizations.of(this)!;
+}
+
+extension ComicVerticalEngineL10n on ComicVerticalEngine {
+  String l10nLabel(AppLocalizations l) {
+    switch (this) {
+      case ComicVerticalEngine.native:
+        return l.verticalEngineNative;
+      case ComicVerticalEngine.webview:
+        return l.verticalEngineWebview;
+    }
+  }
+
+  String l10nDesc(AppLocalizations l) {
+    switch (this) {
+      case ComicVerticalEngine.native:
+        return l.verticalEngineNativeDesc;
+      case ComicVerticalEngine.webview:
+        return l.verticalEngineWebviewDesc;
+    }
+  }
+}
+
+extension ComicDownscaleAlgorithmL10n on ComicDownscaleAlgorithm {
+  String l10nLabel(AppLocalizations l) {
+    switch (this) {
+      case ComicDownscaleAlgorithm.nearest:
+        return l.downscaleAlgoNearest;
+      case ComicDownscaleAlgorithm.linear:
+        return l.downscaleAlgoLinear;
+      case ComicDownscaleAlgorithm.bicubic:
+        return l.downscaleAlgoBicubic;
+      case ComicDownscaleAlgorithm.lanczos:
+        return l.downscaleAlgoLanczos;
+    }
+  }
+
+  String l10nDesc(AppLocalizations l) {
+    switch (this) {
+      case ComicDownscaleAlgorithm.nearest:
+        return l.downscaleAlgoNearestDesc;
+      case ComicDownscaleAlgorithm.linear:
+        return l.downscaleAlgoLinearDesc;
+      case ComicDownscaleAlgorithm.bicubic:
+        return l.downscaleAlgoBicubicDesc;
+      case ComicDownscaleAlgorithm.lanczos:
+        return l.downscaleAlgoLanczosDesc;
+    }
+  }
+}
+
+extension ComicDownscaleFormatL10n on ComicDownscaleFormat {
+  String l10nLabel(AppLocalizations l) {
+    switch (this) {
+      case ComicDownscaleFormat.jpeg:
+        return l.downscaleFmtJpeg;
+      case ComicDownscaleFormat.png:
+        return l.downscaleFmtPng;
+      case ComicDownscaleFormat.auto:
+        return l.downscaleFmtAuto;
+    }
+  }
+
+  String l10nDesc(AppLocalizations l) {
+    switch (this) {
+      case ComicDownscaleFormat.jpeg:
+        return l.downscaleFmtJpegDesc;
+      case ComicDownscaleFormat.png:
+        return l.downscaleFmtPngDesc;
+      case ComicDownscaleFormat.auto:
+        return l.downscaleFmtAutoDesc;
+    }
+  }
+}
+
+extension ComicSharpenFilterL10n on ComicSharpenFilter {
+  String l10nLabel(AppLocalizations l) {
+    switch (this) {
+      case ComicSharpenFilter.standard:
+        return l.sharpenStandard;
+      case ComicSharpenFilter.strong:
+        return l.sharpenStrong;
+      case ComicSharpenFilter.detail:
+        return l.sharpenDetail;
+    }
+  }
+}
+
+extension SeekPreviewLevelL10n on SeekPreviewLevel {
+  String l10nTitle(AppLocalizations l) {
+    switch (this) {
+      case SeekPreviewLevel.off:
+        return l.seekLevelOff;
+      case SeekPreviewLevel.conservative:
+        return l.seekLevelConservative;
+      case SeekPreviewLevel.balanced:
+        return l.seekLevelBalanced;
+      case SeekPreviewLevel.aggressive:
+        return l.seekLevelAggressive;
+    }
+  }
+
+  String l10nDesc(AppLocalizations l) {
+    switch (this) {
+      case SeekPreviewLevel.off:
+        return l.seekLevelOffDesc;
+      case SeekPreviewLevel.conservative:
+        return l.seekLevelConservativeDesc;
+      case SeekPreviewLevel.balanced:
+        return l.seekLevelBalancedDesc;
+      case SeekPreviewLevel.aggressive:
+        return l.seekLevelAggressiveDesc;
+    }
+  }
+}
+
+extension SeekPreviewQualityL10n on SeekPreviewQuality {
+  String l10nTitle(AppLocalizations l) {
+    switch (this) {
+      case SeekPreviewQuality.accurate:
+        return l.seekQualityAccurate;
+      case SeekPreviewQuality.balanced:
+        return l.seekQualityBalanced;
+      case SeekPreviewQuality.performance:
+        return l.seekQualityPerformance;
+    }
+  }
+
+  String l10nDesc(AppLocalizations l) {
+    switch (this) {
+      case SeekPreviewQuality.accurate:
+        return l.seekQualityAccurateDesc;
+      case SeekPreviewQuality.balanced:
+        return l.seekQualityBalancedDesc;
+      case SeekPreviewQuality.performance:
+        return l.seekQualityPerformanceDesc;
+    }
+  }
+}
+
+extension PlaylistLoopModeL10n on PlaylistLoopMode {
+  String l10nLabel(AppLocalizations l) {
+    switch (this) {
+      case PlaylistLoopMode.listLoop:
+        return l.loopList;
+      case PlaylistLoopMode.singleLoop:
+        return l.loopSingle;
+      case PlaylistLoopMode.sequential:
+        return l.loopSequential;
+      case PlaylistLoopMode.shuffle:
+        return l.loopShuffle;
+    }
+  }
 }

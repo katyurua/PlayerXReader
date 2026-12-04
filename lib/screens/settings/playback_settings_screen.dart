@@ -144,11 +144,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, ''),
-                child: const Text('清空'),
+                child: Text(context.l10n.clear),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('取消'),
+                child: Text(context.l10n.cancel),
               ),
               FilledButton(
                 onPressed: () {
@@ -156,7 +156,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       PlaybackSettings.parseLanguageCodes(ctrl.text).join(',');
                   Navigator.pop(ctx, normalized);
                 },
-                child: const Text('保存'),
+                child: Text(context.l10n.save),
               ),
             ],
           );
@@ -234,9 +234,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
             const Divider(height: 1),
             ...SeekPreviewQuality.values.map(
               (q) => ListTile(
-                title: Text(_seekPreviewQualityTitle(q)),
+                title: Text(q.l10nTitle(context.l10n)),
                 subtitle: Text(
-                  _seekPreviewQualityDesc(q),
+                  q.l10nDesc(context.l10n),
                   style: const TextStyle(fontSize: 12),
                 ),
                 isThreeLine: true,
@@ -273,9 +273,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
             const Divider(height: 1),
             ...SeekPreviewLevel.values.map(
               (lv) => ListTile(
-                title: Text(_seekPreviewTitle(lv)),
+                title: Text(lv.l10nTitle(context.l10n)),
                 subtitle: Text(
-                  _seekPreviewDesc(lv),
+                  lv.l10nDesc(context.l10n),
                   style: const TextStyle(fontSize: 12),
                 ),
                 isThreeLine: true,
@@ -304,14 +304,14 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text('网络设置', style: Theme.of(context).textTheme.titleSmall),
+                Text(context.l10n.networkSectionTitle, style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 8),
                 Card(
                   child: Column(
                     children: [
                       ListTile(
                         leading: const Icon(Icons.timer_outlined),
-                        title: const Text('缓冲大小（秒）'),
+                        title: Text(context.l10n.bufferSecondsTitle),
                         subtitle: Text('${_settings.cacheSeconds} 秒'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickIntOption(
@@ -326,7 +326,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.memory_rounded),
-                        title: const Text('缓存大小（MB）'),
+                        title: Text(context.l10n.bufferSizeMbTitle),
                         subtitle: Text('${_settings.bufferSizeMb} MB'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickIntOption(
@@ -341,8 +341,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.stop_circle_outlined),
-                        title: const Text('退出播放视频时立即停止缓冲'),
-                        subtitle: const Text('返回目录时立刻释放网络与解码缓冲'),
+                        title: Text(context.l10n.stopBufferOnExitTitle),
+                        subtitle: Text(context.l10n.stopBufferOnExitSub),
                         value: _settings.stopBufferOnExit,
                         onChanged: (v) =>
                             _update(_settings.copyWith(stopBufferOnExit: v)),
@@ -350,8 +350,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.headphones_rounded),
-                        title: const Text('后台播放'),
-                        subtitle: const Text('锁屏或切出应用后继续播放，并在通知栏显示媒体控制'),
+                        title: Text(context.l10n.backgroundPlaybackTitle),
+                        subtitle: Text(context.l10n.backgroundPlaybackSub),
                         value: _settings.backgroundPlayback,
                         onChanged: (v) =>
                             _update(_settings.copyWith(backgroundPlayback: v)),
@@ -359,8 +359,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.audiotrack_rounded),
-                        title: const Text('记忆音频播放位置'),
-                        subtitle: const Text('关闭时每次播放音频都从头开始；开启则断点续播'),
+                        title: Text(context.l10n.rememberAudioPosTitle),
+                        subtitle: Text(context.l10n.rememberAudioPosSub),
                         value: _settings.rememberAudioPosition,
                         onChanged: (v) =>
                             _update(_settings.copyWith(rememberAudioPosition: v)),
@@ -369,7 +369,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.preview_rounded),
                         title: Text(context.l10n.seekPreviewSpeedTitle),
-                        subtitle: Text(_seekPreviewTitle(_settings.seekPreviewLevel)),
+                        subtitle: Text(_settings.seekPreviewLevel.l10nTitle(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _pickSeekPreviewLevel,
                       ),
@@ -377,7 +377,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.tune_rounded),
                         title: Text(context.l10n.seekPreviewQualityTitle),
-                        subtitle: Text(_seekPreviewQualityTitle(_settings.seekPreviewQuality)),
+                        subtitle: Text(_settings.seekPreviewQuality.l10nTitle(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _pickSeekPreviewQuality,
                       ),
@@ -409,8 +409,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.photo_library_outlined),
-                        title: const Text('缩略图提取并发数'),
-                        subtitle: Text('${_settings.thumbnailConcurrency} 路（默认 1 路，低带宽占用）'),
+                        title: Text(context.l10n.thumbConcurrencyTitle),
+                        subtitle: Text(context.l10n.thumbConcurrencySub(_settings.thumbnailConcurrency)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickIntOption(
                           title: '缩略图提取并发数',
@@ -428,10 +428,10 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.audiotrack_outlined),
-                        title: const Text('偏好音频语言'),
+                        title: Text(context.l10n.prefAudioLangTitle),
                         subtitle: Text(
                           _settings.preferredAudioLangs.isEmpty
-                              ? '未指定（使用默认音轨）'
+                              ? context.l10n.unspecifiedDefault
                               : _settings.preferredAudioLangs,
                         ),
                         trailing: const Icon(Icons.chevron_right),
@@ -447,10 +447,10 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.subtitles_outlined),
-                        title: const Text('偏好字幕语言'),
+                        title: Text(context.l10n.prefSubLangTitle),
                         subtitle: Text(
                           _settings.preferredSubtitleLangs.isEmpty
-                              ? '未指定（使用默认字幕）'
+                              ? context.l10n.unspecifiedDefault
                               : _settings.preferredSubtitleLangs,
                         ),
                         trailing: const Icon(Icons.chevron_right),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n_ext.dart';
 import '../models/comic_settings.dart';
 import '../services/comic_downscale_service.dart';
 
@@ -38,9 +39,12 @@ class ComicDownscaleDebugOverlay extends StatelessWidget {
                         .clamp(-999.0, 100.0)
                         .toStringAsFixed(1)
                     : '0.0';
+                final l = context.l10n;
                 final status = !s.enabled
-                    ? '未开启'
-                    : (s.activeTasks > 0 ? '处理中' : '空闲');
+                    ? l.downscaleDebugStateOff
+                    : (s.activeTasks > 0
+                        ? l.downscaleDebugStateRunning
+                        : l.downscaleDebugStateIdle);
                 final fmtTag = s.format == ComicDownscaleFormat.png
                     ? 'PNG'
                     : '${s.format.name.toUpperCase()} q${s.quality}';
@@ -70,13 +74,13 @@ class ComicDownscaleDebugOverlay extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '并发: ${s.activeTasks}/${s.concurrency} (排队:${s.waitingTasks})  已处理:${s.totalProcessed} (缩:${s.downscaledCount} 跳:${s.skippedCount})',
+                          l.downscaleDebugLine1(s.activeTasks, s.concurrency, s.waitingTasks, s.totalProcessed, s.downscaledCount, s.skippedCount),
                         ),
                         Text(
-                          '体积: ${inMb}MB -> ${outMb}MB (省 $savedPct%)',
+                          l.downscaleDebugLine2(inMb, outMb, savedPct),
                         ),
                         Text(
-                          '均耗时: ${s.avgProcessMs.toStringAsFixed(0)}ms/页  末页: ${s.lastProcessMs}ms',
+                          l.downscaleDebugLine3(s.avgProcessMs.toStringAsFixed(0), s.lastProcessMs),
                         ),
                         if (s.logs.isNotEmpty) ...[
                           const Divider(color: Colors.white24, height: 8),

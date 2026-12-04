@@ -59,7 +59,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.view_day_outlined),
                         title: Text(context.l10n.verticalEngineTitle),
-                        subtitle: Text(_settings.verticalEngine.label),
+                        subtitle: Text(_settings.verticalEngine.l10nLabel(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () async {
                           final chosen =
@@ -71,9 +71,9 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                                 children: ComicVerticalEngine.values
                                     .map(
                                       (eng) => ListTile(
-                                        title: Text(eng.label),
+                                        title: Text(eng.l10nLabel(context.l10n)),
                                         subtitle: Text(
-                                          eng.desc,
+                                          eng.l10nDesc(context.l10n),
                                           style: const TextStyle(fontSize: 12),
                                         ),
                                         trailing: _settings.verticalEngine == eng
@@ -95,7 +95,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.high_quality_outlined),
-                        title: const Text('图片缩放算法'),
+                        title: Text(context.l10n.scaleAlgoTitle),
                         subtitle: Text(_settings.scaleAlgorithm.label),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () async {
@@ -108,7 +108,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                                 children: ComicScaleAlgorithm.values
                                     .map(
                                       (alg) => ListTile(
-                                        title: Text(alg.label),
+                                        title: Text(alg.l10nLabel(context.l10n)),
                                         trailing: _settings.scaleAlgorithm == alg
                                             ? const Icon(Icons.check)
                                             : null,
@@ -133,7 +133,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                                '条漫黑线宽度：${_settings.verticalDividerPx} px'),
+                                context.l10n.verticalDividerLabel(_settings.verticalDividerPx)),
                             Slider(
                               value: _settings.verticalDividerPx.toDouble(),
                               min: 1,
@@ -154,7 +154,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                                '幻灯片自动翻页间隔：${_settings.slideshowSeconds} 秒'),
+                                context.l10n.slideshowIntervalLabel(_settings.slideshowSeconds)),
                             Slider(
                               value: _settings.slideshowSeconds.toDouble(),
                               min: 1,
@@ -174,7 +174,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('预读缓存页数（下一张图片）：${_settings.prefetchPages} 页'),
+                            Text(context.l10n.prefetchPagesLabel(_settings.prefetchPages)),
                             Slider(
                               value: _settings.prefetchPages.toDouble(),
                               min: 1,
@@ -190,7 +190,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.memory_rounded),
-                        title: const Text('漫画独立缓存大小'),
+                        title: Text(context.l10n.comicCacheSizeTitle),
                         subtitle: Text('${_settings.cacheSizeMb} MB'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () async {
@@ -221,16 +221,16 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.auto_fix_high_outlined),
-                        title: const Text('锐化滤镜'),
-                        subtitle: const Text('手动开启图片锐化增强'),
+                        title: Text(context.l10n.sharpenFilterTitle),
+                        subtitle: Text(context.l10n.sharpenFilterSub),
                         value: _settings.sharpenEnabled,
                         onChanged: (v) =>
                             _update(_settings.copyWith(sharpenEnabled: v)),
                       ),
                       if (_settings.sharpenEnabled) ...[
                         ListTile(
-                          title: const Text('锐化滤镜类型'),
-                          subtitle: Text(_settings.sharpenFilter.label),
+                          title: Text(context.l10n.sharpenFilterTypeTitle),
+                          subtitle: Text(_settings.sharpenFilter.l10nLabel(context.l10n)),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
                             final chosen =
@@ -242,7 +242,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                                   children: ComicSharpenFilter.values
                                       .map(
                                         (f) => ListTile(
-                                          title: Text(f.label),
+                                          title: Text(f.l10nLabel(context.l10n)),
                                           trailing: _settings.sharpenFilter == f
                                               ? const Icon(Icons.check)
                                               : null,
@@ -266,7 +266,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                  '锐化程度：${_settings.sharpenStrength.toStringAsFixed(1)}'),
+                                  context.l10n.sharpenStrengthLabel(_settings.sharpenStrength.toStringAsFixed(1))),
                               Slider(
                                 value: _settings.sharpenStrength,
                                 min: 0.1,
@@ -323,7 +323,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                         ),
                         ListTile(
                           title: Text(context.l10n.downscaleAlgoTitle),
-                          subtitle: Text(_settings.downscaleAlgorithm.label),
+                          subtitle: Text(_settings.downscaleAlgorithm.l10nLabel(context.l10n)),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
                             final chosen = await showModalBottomSheet<ComicDownscaleAlgorithm>(
@@ -334,9 +334,9 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                                   children: ComicDownscaleAlgorithm.values
                                       .map(
                                         (alg) => ListTile(
-                                          title: Text(alg.label),
+                                          title: Text(alg.l10nLabel(context.l10n)),
                                           subtitle: Text(
-                                            alg.desc,
+                                            alg.l10nDesc(context.l10n),
                                             style: const TextStyle(fontSize: 12),
                                           ),
                                           trailing: _settings.downscaleAlgorithm == alg
@@ -357,7 +357,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                         ),
                         ListTile(
                           title: Text(context.l10n.downscaleFormatTitle),
-                          subtitle: Text(_settings.downscaleFormat.label),
+                          subtitle: Text(_settings.downscaleFormat.l10nLabel(context.l10n)),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
                             final chosen = await showModalBottomSheet<ComicDownscaleFormat>(
@@ -368,9 +368,9 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                                   children: ComicDownscaleFormat.values
                                       .map(
                                         (fmt) => ListTile(
-                                          title: Text(fmt.label),
+                                          title: Text(fmt.l10nLabel(context.l10n)),
                                           subtitle: Text(
-                                            fmt.desc,
+                                            fmt.l10nDesc(context.l10n),
                                             style: const TextStyle(fontSize: 12),
                                           ),
                                           trailing: _settings.downscaleFormat == fmt
@@ -397,8 +397,8 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                             children: [
                               Text(
                                 _settings.downscaleFormat == ComicDownscaleFormat.png
-                                    ? 'JPEG 输出画质：${_settings.downscaleQuality}（PNG 无损模式下不生效）'
-                                    : 'JPEG 输出画质：${_settings.downscaleQuality}',
+                                    ? context.l10n.downscaleQualityPngHint(_settings.downscaleQuality)
+                                    : context.l10n.downscaleQualityLabel(_settings.downscaleQuality),
                               ),
                               Slider(
                                 value: _settings.downscaleQuality.toDouble(),
@@ -418,7 +418,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('并行 Downscale 任务数：${_settings.downscaleConcurrency} 路'),
+                              Text(context.l10n.downscaleConcurrencyLabel(_settings.downscaleConcurrency)),
                               Slider(
                                 value: _settings.downscaleConcurrency.toDouble(),
                                 min: 1,

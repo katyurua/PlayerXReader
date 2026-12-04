@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 
+import '../l10n/l10n_ext.dart';
 import '../models/comic_settings.dart';
 import '../services/streaming_zip_reader.dart';
 
@@ -155,7 +156,7 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
               color: Colors.redAccent, size: 42),
           const SizedBox(height: 10),
           Text(
-            '第 ${widget.pageIndex + 1} 页加载失败\n$reason',
+            context.l10n.pageLoadFailed(widget.pageIndex + 1, reason),
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.redAccent, fontSize: 13),
           ),
@@ -168,7 +169,7 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
               });
             },
             icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: const Text('重试'),
+            label: Text(context.l10n.retry),
           ),
         ],
       ),
@@ -182,7 +183,7 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
       cacheWidth: widget.decodeWidth,
       filterQuality: widget.filterQuality,
       gaplessPlayback: true,
-      errorBuilder: (_, error, __) => _buildErrorBox('图片解码失败: $error'),
+      errorBuilder: (_, error, __) => _buildErrorBox(context.l10n.imageDecodeFailed(error.toString())),
     );
   }
 
@@ -202,7 +203,7 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
           return _buildMemoryImage(res.bytes!);
         }
         return _buildErrorBox(
-          res?.error ?? (snap.error?.toString() ?? '图片加载失败'),
+          res?.error ?? (snap.error?.toString() ?? context.l10n.imageLoadFailedDefault),
         );
       },
     );

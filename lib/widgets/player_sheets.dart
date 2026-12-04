@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../models/smb_server.dart';
 import '../services/remote_server_repository.dart';
@@ -111,8 +112,8 @@ String _formatTrackLabel(String? title, String? language, String id) {
   final t = title?.trim();
   final l = language?.trim();
   if ((t == null || t.isEmpty) && (l == null || l.isEmpty)) {
-    if (id == 'auto') return '自动';
-    if (id == 'no') return '关闭 / 无';
+    if (id == 'auto') return ctx.l10n.autoOption;
+    if (id == 'no') return ctx.l10n.offOption;
     return id.isEmpty ? '未知轨道' : '轨道 #$id';
   }
   final parts = <String>[];
@@ -253,7 +254,7 @@ Future<void> showPlayerTracksSheet({
                                         size: 14, color: Color(0xFF4F8EF7)),
                                     const SizedBox(width: 5),
                                     Text(
-                                      '音轨 (${tracks.audio.length})',
+                                      ctx.l10n.audioTracksHeader(tracks.audio.length),
                                       style: const TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
@@ -311,7 +312,7 @@ Future<void> showPlayerTracksSheet({
                                     const SizedBox(width: 5),
                                     Expanded(
                                       child: Text(
-                                        '字幕 (${tracks.subtitle.length + extSubs.length})',
+                                        ctx.l10n.subtitlesHeader(tracks.subtitle.length + extSubs.length),
                                         style: const TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,

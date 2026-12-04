@@ -126,5 +126,419 @@
         "type": "String"
       }
     }
-  }
+  },
+  "networkStorageHeader": "网络存储 (SMB / WebDAV)",
+  "addNow": "立即添加",
+  "localStorageSub": "浏览手机内部存储",
+  "localStorageDesc": "支持本地视频、音频（含内嵌/同目录专辑封面）、图片及 CBZ/ZIP 漫画文件浏览与播放。",
+  "localPermissionBanner": "需要存储/视频权限才能浏览本地文件",
+  "recentVisitsSub": "最近播放过的媒体所在目录路径",
+  "recentPlaysSub": "最近播放过的视频与音频续播记录",
+  "localTag": "本地",
+  "localFilesTitle": "本地文件",
+  "serverNotFound": "未找到对应的网络服务器配置，可能已被删除",
+  "serverNotFoundPlay": "未找到对应的网络服务器配置，无法播放",
+  "selectedCount": "已选 {count} 项",
+  "@selectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectAll": "全选",
+  "deselectAll": "取消全选",
+  "deleteSelected": "删除所选",
+  "exitMultiSelect": "退出多选",
+  "multiSelectDelete": "多选删除",
+  "noRecentVisits": "暂无最近访问记录",
+  "noRecentPlays": "暂无最近播放记录",
+  "deleteRecord": "删除记录",
+  "resumedPlay": "继续播放",
+  "paused": "已暂停",
+  "seekForward10": "快进 10 秒",
+  "seekBackward10": "快退 10 秒",
+  "hwDecode": "硬解",
+  "swDecode": "软解",
+  "switchedHwDecode": "已切换硬解 ({hwdec})",
+  "@switchedHwDecode": {
+    "placeholders": {
+      "hwdec": {
+        "type": "String"
+      }
+    }
+  },
+  "switchedSwDecode": "已切换软解 ({hwdec})",
+  "@switchedSwDecode": {
+    "placeholders": {
+      "hwdec": {
+        "type": "String"
+      }
+    }
+  },
+  "playerStatsTooltip": "播放统计信息",
+  "tracksAndSubtitles": "音轨与字幕",
+  "aspectRatio": "画面比例",
+  "playbackSpeedTitle": "播放速度",
+  "speedFrameSkipHint": "≥2.5x 自动跳帧优化",
+  "autoOption": "自动",
+  "offOption": "关闭 / 无",
+  "unknownTrack": "未知轨道",
+  "trackNumber": "轨道 #{id}",
+  "@trackNumber": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "offShort": "关闭",
+  "audioTracksHeader": "音轨 ({count})",
+  "@audioTracksHeader": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subtitlesHeader": "字幕 ({count})",
+  "@subtitlesHeader": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "loadExternalSub": "加载外挂",
+  "externalSubtitleTag": "外挂字幕",
+  "parentFolder": "返回上一级",
+  "pickExternalSubTitle": "选择外挂字幕",
+  "brightnessHint": "亮度 {pct}%",
+  "@brightnessHint": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "volumeHint": "系统音量 {pct}%",
+  "@volumeHint": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "speedingSwipeDownUnlock": "{speed} 倍速中 (下滑解除)",
+  "@speedingSwipeDownUnlock": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "speedingSwipeDownLock": "{speed} 倍速播放 >> (下滑锁定)",
+  "@speedingSwipeDownLock": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "speedReset1x": "已解除倍速，恢复 1x",
+  "speedLocked": "已锁定 {speed} 倍速",
+  "@speedLocked": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "loadingComicDir": "正在读取漫画目录...",
+  "noImagesInArchive": "压缩包内未找到图片",
+  "slideshowTooltip": "幻灯片自动翻页",
+  "readerSettingsTooltip": "阅读器设置",
+  "readingModeTooltip": "阅读模式",
+  "modeLtr": "从左到右翻页",
+  "modeRtl": "从右到左 (日漫)",
+  "modeVertical": "上下连续条漫",
+  "prevPage": "上一页",
+  "nextPage": "下一页",
+  "readerSettingsTitle": "阅读器设置",
+  "scaleAlgoTitle": "图片缩放算法",
+  "scaleAlgoLabel": "缩放算法：{alg}",
+  "@scaleAlgoLabel": {
+    "placeholders": {
+      "alg": {
+        "type": "String"
+      }
+    }
+  },
+  "verticalDividerLabel": "条漫黑线宽度：{px} px",
+  "@verticalDividerLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "slideshowIntervalLabel": "幻灯片自动翻页间隔：{sec} 秒",
+  "@slideshowIntervalLabel": {
+    "placeholders": {
+      "sec": {
+        "type": "int"
+      }
+    }
+  },
+  "prefetchPagesLabel": "预读缓存页数（下一张图片）：{count} 页",
+  "@prefetchPagesLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "comicCacheSizeTitle": "漫画独立缓存大小",
+  "sharpenFilterTitle": "锐化滤镜",
+  "sharpenFilterSub": "手动开启图片锐化增强",
+  "sharpenFilterTypeTitle": "锐化滤镜类型",
+  "sharpenStrengthLabel": "锐化程度：{val}",
+  "@sharpenStrengthLabel": {
+    "placeholders": {
+      "val": {
+        "type": "String"
+      }
+    }
+  },
+  "sharpenStandard": "标准锐化 (十字增强)",
+  "sharpenStrong": "强力锐化 (八邻域边缘)",
+  "sharpenDetail": "细节柔锐 (网点保留)",
+  "pageLoadFailed": "第 {page} 页加载失败\n{reason}",
+  "@pageLoadFailed": {
+    "placeholders": {
+      "page": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "imageDecodeFailed": "图片解码失败: {err}",
+  "@imageDecodeFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "imageLoadFailedDefault": "图片加载失败",
+  "downscaleAlgoNearest": "最快 (邻近插值 Nearest)",
+  "downscaleAlgoNearestDesc": "速度极快、CPU 占用极低，适合快速浏览",
+  "downscaleAlgoLinear": "第二快 (双线性 Bilinear)",
+  "downscaleAlgoLinearDesc": "速度很快且画面平滑，适合绝大多数漫画",
+  "downscaleAlgoBicubic": "高质量 (双三次 Bicubic)",
+  "downscaleAlgoBicubicDesc": "细节更锐利平滑，兼顾画质与性能",
+  "downscaleAlgoLanczos": "最高质量 (Lanczos-3)",
+  "downscaleAlgoLanczosDesc": "三阶 Sinc 卷积重采样，抗锯齿与网点还原最佳",
+  "downscaleFmtJpeg": "JPEG (体积小、编码最快)",
+  "downscaleFmtJpegDesc": "按下方画质参数压缩输出 JPEG，适合绝大多数漫画",
+  "downscaleFmtPng": "PNG (无损、保留透明)",
+  "downscaleFmtPngDesc": "无损输出并保留透明通道，体积较大",
+  "downscaleFmtAuto": "自动 (透明用 PNG，其余 JPEG)",
+  "downscaleFmtAutoDesc": "检测到透明像素时输出 PNG，否则输出指定画质 JPEG",
+  "downscaleQualityPngHint": "JPEG 输出画质：{q}（当前为 PNG 无损模式，暂不生效）",
+  "@downscaleQualityPngHint": {
+    "placeholders": {
+      "q": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleDebugStateOff": "未开启",
+  "downscaleDebugStateRunning": "处理中",
+  "downscaleDebugStateIdle": "空闲",
+  "downscaleDebugLine1": "并发: {active}/{max} (排队:{wait})  已处理:{total} (缩:{down} 跳:{skip})",
+  "@downscaleDebugLine1": {
+    "placeholders": {
+      "active": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "wait": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "down": {
+        "type": "int"
+      },
+      "skip": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleDebugLine2": "体积: {inMb}MB -> {outMb}MB (省 {pct}%)",
+  "@downscaleDebugLine2": {
+    "placeholders": {
+      "inMb": {
+        "type": "String"
+      },
+      "outMb": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "downscaleDebugLine3": "均耗时: {avg}ms/页  末页: {last}ms",
+  "@downscaleDebugLine3": {
+    "placeholders": {
+      "avg": {
+        "type": "String"
+      },
+      "last": {
+        "type": "int"
+      }
+    }
+  },
+  "seekLevelOff": "关闭",
+  "seekLevelOffDesc": "不后台生成缩略图，拖动仅显示时间点",
+  "seekLevelConservative": "保守（1 路低速）",
+  "seekLevelConservativeDesc": "1 路串行抽帧并每帧间隔 120ms，缓冲时自动暂停，几乎不占带宽与 CPU",
+  "seekLevelBalanced": "均衡（2 路并发，推荐）",
+  "seekLevelBalancedDesc": "2 路并发抽帧、间隔 30ms，主播放器缓冲时让路，兼顾速度与流畅度",
+  "seekLevelAggressive": "激进（3 路极速）",
+  "seekLevelAggressiveDesc": "3 路全速并发抽帧且无间隔休眠，适合本地或千兆局域网快速铺满全片预览",
+  "seekQualityAccurate": "精确（1s/帧，上限 1000 帧）",
+  "seekQualityAccurateDesc": "高密度采样：1000 秒内每 1 秒 1 帧，超长视频均分 1000 帧，拖动预览最细腻",
+  "seekQualityBalanced": "均衡（4s/帧，上限 500 帧）",
+  "seekQualityBalancedDesc": "居中采样：每 4 秒 1 帧，上限 500 帧，兼顾预览精度、生成速度与磁盘占用",
+  "seekQualityPerformance": "性能（10s/帧，上限 300 帧）",
+  "seekQualityPerformanceDesc": "省资源采样：每 10 秒 1 帧，上限 300 帧，生成极快且磁盘/内存占用极低",
+  "seekDebugLine1": "进度: {cached}/{total} ({pct}%)  队列: {pending}  间隔: {interval}s",
+  "@seekDebugLine1": {
+    "placeholders": {
+      "cached": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "pct": {
+        "type": "String"
+      },
+      "pending": {
+        "type": "int"
+      },
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "seekDebugLine2": "命中磁盘: {disk}  新生成: {gen}  内存: {mem}MB",
+  "@seekDebugLine2": {
+    "placeholders": {
+      "disk": {
+        "type": "int"
+      },
+      "gen": {
+        "type": "int"
+      },
+      "mem": {
+        "type": "String"
+      }
+    }
+  },
+  "seekDebugLine3": "均耗时: {avg}ms/帧  末帧: {last}ms  速率: {fps} 帧/s",
+  "@seekDebugLine3": {
+    "placeholders": {
+      "avg": {
+        "type": "String"
+      },
+      "last": {
+        "type": "int"
+      },
+      "fps": {
+        "type": "String"
+      }
+    }
+  },
+  "thumbCache": "缩略图缓存",
+  "videoCache": "视频缓存",
+  "comicDiskCache": "漫画磁盘缓存",
+  "previewDiskCache": "进度条预览磁盘缓存",
+  "clearedSelectedCache": "已清除所选缓存",
+  "networkSectionTitle": "网络设置",
+  "bufferSecondsTitle": "缓冲大小（秒）",
+  "bufferSizeMbTitle": "缓存大小（MB）",
+  "stopBufferOnExitTitle": "退出播放视频时立即停止缓冲",
+  "stopBufferOnExitSub": "返回目录时立刻释放网络与解码缓冲",
+  "backgroundPlaybackTitle": "后台播放",
+  "backgroundPlaybackSub": "锁屏或切出应用后继续播放，并在通知栏显示媒体控制",
+  "rememberAudioPosTitle": "记忆音频播放位置",
+  "rememberAudioPosSub": "关闭时每次播放音频都从头开始；开启则断点续播",
+  "thumbConcurrencyTitle": "缩略图提取并发数",
+  "thumbConcurrencySub": "{n} 路（默认 1 路，低带宽占用）",
+  "@thumbConcurrencySub": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "prefAudioLangTitle": "偏好音频语言",
+  "prefSubLangTitle": "偏好字幕语言",
+  "unspecifiedDefault": "未指定（使用默认）",
+  "langInputHint": "输入逗号分隔的语言代码，如: {ex}",
+  "@langInputHint": {
+    "placeholders": {
+      "ex": {
+        "type": "String"
+      }
+    }
+  },
+  "folderLabel": "文件夹",
+  "clearedSingleComic": "已清除该漫画浏览记录",
+  "clearedSingleVideo": "已清除该视频播放记录",
+  "clearedDirRecords": "已清除当前目录 {count} 个{kind}记录",
+  "@clearedDirRecords": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "serverAddTitle": "添加网络服务器",
+  "serverEditTitle": "编辑网络服务器",
+  "serverNameLabel": "名称（可选）",
+  "serverProtocolLabel": "协议",
+  "serverHostLabel": "主机地址 / IP",
+  "serverPortLabel": "端口",
+  "serverShareLabel": "共享名 / 基础路径",
+  "serverUserLabel": "用户名",
+  "serverPassLabel": "密码",
+  "serverHttpsLabel": "使用 HTTPS",
+  "serverTestConn": "测试连接",
+  "serverConnOk": "连接成功",
+  "serverConnFail": "连接失败: {err}",
+  "@serverConnOk": {},
+  "@serverConnFail": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "loopList": "列表循环",
+  "loopSingle": "单曲循环",
+  "loopSequential": "顺序播放",
+  "loopShuffle": "随机播放"
 }

@@ -184,7 +184,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
         actions: [
           IconButton(
             icon: const Icon(Icons.add_rounded),
-            tooltip: '添加服务器',
+            tooltip: context.l10n.addServer,
             onPressed: () => _showServerDialog(),
           ),
         ],
@@ -198,7 +198,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '网络存储 (SMB / WebDAV)',
+                      context.l10n.networkStorageHeader,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     TextButton.icon(
@@ -278,8 +278,8 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                             if (v == 'delete') _deleteServer(s);
                           },
                           itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'edit', child: Text('编辑')),
-                            PopupMenuItem(value: 'delete', child: Text('删除')),
+                            PopupMenuItem(value: 'edit', child: Text(context.l10n.edit)),
+                            PopupMenuItem(value: 'delete', child: Text(context.l10n.delete)),
                           ],
                         ),
                       ),
@@ -316,7 +316,7 @@ class _LocalStorageTab extends StatelessWidget {
       context,
       MaterialPageRoute(
         builder: (_) => const BrowserScreen(
-          title: '本地文件',
+          title: context.l10n.localFilesTitle,
           sourceType: MediaSourceType.local,
           initialPath: '/storage/emulated/0',
         ),
@@ -346,7 +346,7 @@ class _LocalStorageTab extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Text(
-              '支持本地视频、音频（含内嵌/同目录专辑封面）、图片及 CBZ/ZIP 漫画文件浏览与播放。',
+              context.l10n.localStorageDesc,
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -372,8 +372,8 @@ class _HistoryTab extends StatelessWidget {
               leading: const CircleAvatar(
                 child: Icon(Icons.history_rounded, color: Color(0xFFFFC857)),
               ),
-              title: const Text('最近访问'),
-              subtitle: const Text('最近播放过的媒体所在目录路径'),
+              title: Text(context.l10n.recentVisits),
+              subtitle: Text(context.l10n.recentVisitsSub),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(
                 context,
@@ -389,8 +389,8 @@ class _HistoryTab extends StatelessWidget {
                   color: Color(0xFF4F8EF7),
                 ),
               ),
-              title: const Text('最近播放'),
-              subtitle: const Text('最近播放过的视频与音频续播记录'),
+              title: Text(context.l10n.recentPlays),
+              subtitle: Text(context.l10n.recentPlaysSub),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(
                 context,

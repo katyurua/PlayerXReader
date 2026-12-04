@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 
+import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../models/smb_server.dart';
 import '../models/gesture_settings.dart';
@@ -1131,10 +1132,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       _isLongPress2x = true;
                       _longPressHandledToggle = false;
                       if (_isSpeedLocked || (_speed - 1.0).abs() >= 0.01) {
-                        setState(() => _gestureHint = '${formatPlaybackSpeed(_speed)} 倍速中 (下滑解除)');
+                        setState(() => _gestureHint = context.l10n.speedingSwipeDownUnlock(formatPlaybackSpeed(_speed)));
                       } else {
                         _applyPlaybackRate(rate);
-                        setState(() => _gestureHint = '${formatPlaybackSpeed(rate)} 倍速播放 >> (下滑锁定)');
+                        setState(() => _gestureHint = context.l10n.speedingSwipeDownLock(formatPlaybackSpeed(rate)));
                       }
                     }
                   },
@@ -1442,7 +1443,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                   ? const Color(0xFF4F8EF7)
                                   : Colors.white,
                             ),
-                            tooltip: '播放统计信息',
+                            tooltip: context.l10n.playerStatsTooltip,
                             onPressed: () {
                               setState(() => _showStats = !_showStats);
                               if (_showStats) _refreshStats();
@@ -1452,13 +1453,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                           IconButton(
                             icon: const Icon(Icons.subtitles_outlined,
                                 color: Colors.white),
-                            tooltip: '音轨与字幕',
+                            tooltip: context.l10n.tracksAndSubtitles,
                             onPressed: _showTracksSheet,
                           ),
                           IconButton(
                             icon: const Icon(Icons.aspect_ratio,
                                 color: Colors.white),
-                            tooltip: '画面比例',
+                            tooltip: context.l10n.aspectRatio,
                             onPressed: _cycleBoxFit,
                           ),
                           TextButton(
