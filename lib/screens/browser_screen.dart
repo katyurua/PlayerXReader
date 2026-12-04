@@ -773,8 +773,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         builder: (ctx) => AlertDialog(
           title: Text(isComic ? '确认清除当前目录漫画记录' : '确认清除当前目录视频记录'),
           content: Text(
-            '确定要清除当前目录下 ${targetKeys.length} 个${isComic ? "漫画" : "视频"}文件的${isComic ? "浏览" : "播放"}记录吗？
-（仅清除当前目录，不会影响子目录和源文件）',
+            '确定要清除当前目录下 ${targetKeys.length} 个${isComic ? "漫画" : "视频"}文件的${isComic ? "浏览" : "播放"}记录吗？\n（仅清除当前目录，不会影响子目录和源文件）',
           ),
           actions: [
             TextButton(
