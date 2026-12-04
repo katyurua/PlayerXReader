@@ -447,7 +447,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   },
                 ),
               ],
-              ],
               const Divider(),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
