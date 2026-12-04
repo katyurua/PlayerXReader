@@ -2,6 +2,22 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../services/app_database.dart';
 
+enum ComicVerticalEngine {
+  native('原生模式 (默认)', '与左右翻页一致的 Flutter 原生渲染，支持缩放算法与锐化滤镜'),
+  webview('WebView 模式 (Chromium)', '将图片映射为本地 HTTP 地址，交由 Chromium WebView 渲染条漫');
+
+  final String label;
+  final String desc;
+  const ComicVerticalEngine(this.label, this.desc);
+
+  static ComicVerticalEngine fromName(String? name) {
+    for (final v in ComicVerticalEngine.values) {
+      if (v.name == name) return v;
+    }
+    return ComicVerticalEngine.native;
+  }
+}
+
 enum ComicScaleAlgorithm {
   lanczos('Lanczos', FilterQuality.high),
   bicubic('Bicubic', FilterQuality.medium),
@@ -92,6 +108,8 @@ class ComicSettings {
   final int downscaleConcurrency; // 并行任务数 1..6
   final ComicDownscaleFormat downscaleFormat;
   final int downscaleQuality; // 30..100, default 70
+  final bool downscaleDebug;
+  final ComicVerticalEngine verticalEngine;
 
   const ComicSettings({
     this.verticalDividerPx = 2,
@@ -108,6 +126,8 @@ class ComicSettings {
     this.downscaleConcurrency = 2,
     this.downscaleFormat = ComicDownscaleFormat.jpeg,
     this.downscaleQuality = 70,
+    this.downscaleDebug = false,
+    this.verticalEngine = ComicVerticalEngine.native,
   });
 
   ComicSettings copyWith({
@@ -125,6 +145,8 @@ class ComicSettings {
     int? downscaleConcurrency,
     ComicDownscaleFormat? downscaleFormat,
     int? downscaleQuality,
+    bool? downscaleDebug,
+    ComicVerticalEngine? verticalEngine,
   }) {
     return ComicSettings(
       verticalDividerPx: (verticalDividerPx ?? this.verticalDividerPx).clamp(1, 10),
@@ -141,6 +163,8 @@ class ComicSettings {
       downscaleConcurrency: (downscaleConcurrency ?? this.downscaleConcurrency).clamp(1, 6),
       downscaleFormat: downscaleFormat ?? this.downscaleFormat,
       downscaleQuality: (downscaleQuality ?? this.downscaleQuality).clamp(30, 100),
+      downscaleDebug: downscaleDebug ?? this.downscaleDebug,
+      verticalEngine: verticalEngine ?? this.verticalEngine,
     );
   }
 
@@ -159,6 +183,8 @@ class ComicSettings {
         'downscaleConcurrency': downscaleConcurrency,
         'downscaleFormat': downscaleFormat.name,
         'downscaleQuality': downscaleQuality,
+        'downscaleDebug': downscaleDebug,
+        'verticalEngine': verticalEngine.name,
       };
 
   factory ComicSettings.fromJson(Map<String, dynamic> json) {
@@ -177,6 +203,8 @@ class ComicSettings {
       downscaleConcurrency: ((json['downscaleConcurrency'] as num?)?.toInt() ?? 2).clamp(1, 6),
       downscaleFormat: ComicDownscaleFormat.fromName(json['downscaleFormat'] as String?),
       downscaleQuality: ((json['downscaleQuality'] as num?)?.toInt() ?? 70).clamp(30, 100),
+      downscaleDebug: json['downscaleDebug'] as bool? ?? false,
+      verticalEngine: ComicVerticalEngine.fromName(json['verticalEngine'] as String?),
     );
   }
 

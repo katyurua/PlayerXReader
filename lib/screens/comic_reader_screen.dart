@@ -8,9 +8,11 @@ import 'package:flutter/services.dart';
 import '../services/app_database.dart';
 import '../models/browser_item.dart';
 import '../models/comic_settings.dart';
+import '../services/comic_downscale_service.dart';
 import '../services/image_folder_reader.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/streaming_zip_reader.dart';
+import '../widgets/comic_downscale_debug_overlay.dart';
 import '../widgets/web_comic_strip_view.dart';
 
 enum ComicReadingMode { ltr, rtl, vertical }
@@ -64,6 +66,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   BrowserItem get _currentComic => widget.comics[_comicIndex];
 
+  bool get _useWebViewStrip =>
+      _mode == ComicReadingMode.vertical &&
+      _settings.verticalEngine == ComicVerticalEngine.webview;
+
   @override
   void initState() {
     super.initState();
@@ -91,13 +97,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       }
     }
     _scrollController.addListener(_onVerticalScroll);
+    ComicDownscaleService.instance.syncConfig(_settings);
     await _loadComic();
   }
 
   void _onVerticalScroll() {
-    if (_programmaticScroll || _mode != ComicReadingMode.vertical || _totalPages == 0) {
+    if (_programmaticScroll ||
+        _mode != ComicReadingMode.vertical ||
+        _useWebViewStrip ||
+        _totalPages == 0) {
       return;
     }
+    _verticalScrolling = true;
+    _lastVerticalScrollMs = DateTime.now().millisecondsSinceEpoch;
     final viewportCenter = MediaQuery.of(context).size.height / 2;
     int? bestPage;
     double bestDist = double.infinity;
@@ -131,6 +143,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   Future<void> _loadComic() async {
     _stopSlideshow();
+    ComicDownscaleService.instance.resetStats();
+    ComicDownscaleService.instance.syncConfig(_settings);
     setState(() {
       _loading = true;
       _error = null;
@@ -164,8 +178,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _pageController?.dispose();
       _pageController = PageController(initialPage: savedPage);
 
-      // 仅非条漫模式在加载时预热首图；条漫模式交由 WebView 映射本地 HTTP 地址按需加载
-      if (_mode != ComicReadingMode.vertical && reader.pageCount > 0) {
+      // 原生模式在加载时预热首图；WebView 条漫模式交由 WebView 映射本地 HTTP 地址按需加载
+      if (!_useWebViewStrip && reader.pageCount > 0) {
         final initBytes = await reader.getPage(savedPage);
         if (initBytes != null && mounted) {
           await precacheImage(MemoryImage(initBytes), context).catchError((_) {});
@@ -180,7 +194,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _teardownWebSession();
       String? token;
       String? webUrl;
-      if (_mode == ComicReadingMode.vertical) {
+      if (_useWebViewStrip) {
         token = '${DateTime.now().microsecondsSinceEpoch}_${reader.sourceKey.hashCode}';
         SmbStreamProxy.instance.registerComicSource(token, reader);
         webUrl = SmbStreamProxy.instance.buildComicViewUrl(
@@ -239,14 +253,33 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _currentPage = target;
     _pageNotifier.value = target;
     _precacheNeighbors(target);
-    if (_mode != ComicReadingMode.vertical) setState(() {});
+    if (!_useWebViewStrip) setState(() {});
     _savePage(target);
     if (_mode != ComicReadingMode.vertical &&
         _pageController != null &&
         _pageController!.hasClients) {
       _pageController!.jumpToPage(target);
-    } else if (_mode == ComicReadingMode.vertical) {
+    } else if (_useWebViewStrip) {
       _webStripKey.currentState?.scrollToPage(target);
+    } else if (_mode == ComicReadingMode.vertical) {
+      final ctx = _verticalPageKeys[target]?.currentContext;
+      if (ctx != null) {
+        _programmaticScroll = true;
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 120),
+          alignment: 0.0,
+        ).whenComplete(() => _programmaticScroll = false);
+      } else if (_scrollController.hasClients && _totalPages > 1) {
+        final maxExt = _scrollController.position.maxScrollExtent;
+        if (maxExt > 0) {
+          _programmaticScroll = true;
+          _scrollController.jumpTo(
+            (maxExt * target / (_totalPages - 1)).clamp(0.0, maxExt),
+          );
+          _programmaticScroll = false;
+        }
+      }
     }
   }
 
@@ -340,13 +373,40 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     setState(() => _showControls = !_showControls);
   }
 
+  void _ensureWebSessionForPage(int startPage) {
+    final reader = _reader;
+    if (reader == null) return;
+    _teardownWebSession();
+    final token =
+        '${DateTime.now().microsecondsSinceEpoch}_${reader.sourceKey.hashCode}';
+    SmbStreamProxy.instance.registerComicSource(token, reader);
+    _webSessionToken = token;
+    _webViewUrl = SmbStreamProxy.instance.buildComicViewUrl(
+      token: token,
+      startPage: startPage,
+      dividerPx: _settings.verticalDividerPx,
+    );
+  }
+
   Future<void> _updateSettings(ComicSettings next) async {
     final restartSlide =
         _slideshowActive && next.slideshowSeconds != _settings.slideshowSeconds;
+    final engineChanged = next.verticalEngine != _settings.verticalEngine;
+    ComicDownscaleService.instance.syncConfig(next);
     if (_reader != null) {
       _reader!.applySettings(next);
     }
-    setState(() => _settings = next);
+    _settings = next;
+    if (engineChanged && _mode == ComicReadingMode.vertical) {
+      _transformCtrl.value = Matrix4.identity();
+      _isZoomed = false;
+      if (next.verticalEngine == ComicVerticalEngine.webview) {
+        _ensureWebSessionForPage(_currentPage);
+      } else {
+        _teardownWebSession();
+      }
+    }
+    setState(() {});
     await next.save();
     if (restartSlide) _startSlideshow();
   }
@@ -361,6 +421,23 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
             padding: const EdgeInsets.all(16),
             children: [
               Text('阅读器设置', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              Text('条漫渲染模式：${_settings.verticalEngine.label}'),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: ComicVerticalEngine.values.map((eng) {
+                  return ChoiceChip(
+                    label: Text(eng.label),
+                    selected: _settings.verticalEngine == eng,
+                    onSelected: (_) async {
+                      await _updateSettings(
+                          _settings.copyWith(verticalEngine: eng));
+                      setSheetState(() {});
+                    },
+                  );
+                }).toList(),
+              ),
               const SizedBox(height: 12),
               Text('缩放算法：${_settings.scaleAlgorithm.label}'),
               const SizedBox(height: 6),
@@ -544,6 +621,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   },
                 ),
               ],
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Downscale 调试悬浮层'),
+                subtitle: const Text('显示实时缩小性能、体积统计与处理日志'),
+                value: _settings.downscaleDebug,
+                onChanged: (v) async {
+                  await _updateSettings(_settings.copyWith(downscaleDebug: v));
+                  setSheetState(() {});
+                },
+              ),
             ],
           ),
         ),
@@ -611,7 +698,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 final safeDecodeWidth = (screenSize.width * dpr * (_isZoomed ? 1.8 : 1.25))
                     .round()
                     .clamp(720, 1800);
-                if (_mode == ComicReadingMode.vertical) {
+                if (_useWebViewStrip) {
                   return _webViewUrl == null
                       ? const SizedBox.shrink()
                       : WebComicStripView(
@@ -658,9 +745,46 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       maxScale: 4.0,
                       panEnabled: _isZoomed,
                       child: KeyedSubtree(
-                        key: ValueKey('page_mode_${_mode.name}_$_comicIndex'),
+                        key: ValueKey('page_mode_${_mode.name}_${_settings.verticalEngine.name}_$_comicIndex'),
                         child: SizedBox.expand(
-                          child: PageView.builder(
+                          child: _mode == ComicReadingMode.vertical
+                              ? NotificationListener<ScrollNotification>(
+                                  onNotification: (n) {
+                                    if (n is ScrollEndNotification) {
+                                      _verticalScrolling = false;
+                                    }
+                                    return false;
+                                  },
+                                  child: ListView.separated(
+                                    controller: _scrollController,
+                                    physics: _isZoomed
+                                        ? const NeverScrollableScrollPhysics()
+                                        : const BouncingScrollPhysics(),
+                                    itemCount: _totalPages,
+                                    separatorBuilder: (_, __) => Container(
+                                      height: _settings.verticalDividerPx.toDouble(),
+                                      color: Colors.black,
+                                    ),
+                                    itemBuilder: (_, i) {
+                                      final key = _verticalPageKeys.putIfAbsent(
+                                        i,
+                                        () => GlobalKey(),
+                                      );
+                                      return KeyedSubtree(
+                                        key: key,
+                                        child: _StreamingComicPage(
+                                          reader: _reader!,
+                                          pageIndex: i,
+                                          fit: BoxFit.fitWidth,
+                                          filterQuality: _settings.scaleAlgorithm.filterQuality,
+                                          settings: _settings,
+                                          decodeWidth: safeDecodeWidth,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                )
+                              : PageView.builder(
                               controller: _pageController,
                               allowImplicitScrolling: true,
                               physics: _isZoomed
@@ -693,6 +817,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 );
               },
             ),
+
+          if (_settings.downscaleDebug)
+            const ComicDownscaleDebugOverlay(),
 
           if (_showControls)
             SafeArea(
@@ -740,18 +867,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                             _transformCtrl.value = Matrix4.identity();
                             _isZoomed = false;
                             if (m == ComicReadingMode.vertical) {
-                              final reader = _reader;
-                              if (reader != null) {
+                              if (_settings.verticalEngine ==
+                                  ComicVerticalEngine.webview) {
+                                _ensureWebSessionForPage(_currentPage);
+                              } else {
                                 _teardownWebSession();
-                                final token =
-                                    '${DateTime.now().microsecondsSinceEpoch}_${reader.sourceKey.hashCode}';
-                                SmbStreamProxy.instance.registerComicSource(token, reader);
-                                _webSessionToken = token;
-                                _webViewUrl = SmbStreamProxy.instance.buildComicViewUrl(
-                                  token: token,
-                                  startPage: _currentPage,
-                                  dividerPx: _settings.verticalDividerPx,
-                                );
                               }
                               setState(() => _mode = m);
                             } else {

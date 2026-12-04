@@ -47,6 +47,43 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                   child: Column(
                     children: [
                       ListTile(
+                        leading: const Icon(Icons.view_day_outlined),
+                        title: const Text('条漫渲染模式'),
+                        subtitle: Text(_settings.verticalEngine.label),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          final chosen =
+                              await showModalBottomSheet<ComicVerticalEngine>(
+                            context: context,
+                            builder: (ctx) => SafeArea(
+                              child: ListView(
+                                shrinkWrap: true,
+                                children: ComicVerticalEngine.values
+                                    .map(
+                                      (eng) => ListTile(
+                                        title: Text(eng.label),
+                                        subtitle: Text(
+                                          eng.desc,
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                        trailing: _settings.verticalEngine == eng
+                                            ? const Icon(Icons.check)
+                                            : null,
+                                        onTap: () => Navigator.pop(ctx, eng),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            ),
+                          );
+                          if (chosen != null) {
+                            await _update(
+                                _settings.copyWith(verticalEngine: chosen));
+                          }
+                        },
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
                         leading: const Icon(Icons.high_quality_outlined),
                         title: const Text('图片缩放算法'),
                         subtitle: Text(_settings.scaleAlgorithm.label),
@@ -385,6 +422,15 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           ),
                         ),
                       ],
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.bug_report_outlined),
+                        title: const Text('Downscale 调试悬浮层'),
+                        subtitle: const Text('在阅读器叠加半透明灰底白字实时性能与日志面板'),
+                        value: _settings.downscaleDebug,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(downscaleDebug: v)),
+                      ),
                     ],
                   ),
                 ),
