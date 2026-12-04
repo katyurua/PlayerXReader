@@ -211,7 +211,7 @@ class SeekPreviewService {
           '-i', src,
           '-an', '-sn', '-dn',
           '-frames:v', '1',
-          '-vf', 'scale=-2:240:flags=fast_bilinear,format=yuv420p',
+          '-vf', "scale='if(gte(iw,ih),240,-2)':'if(gte(iw,ih),-2,240)':flags=fast_bilinear,format=yuv420p",
           '-strict', 'unofficial',
           '-q:v', '6',
           '-y',

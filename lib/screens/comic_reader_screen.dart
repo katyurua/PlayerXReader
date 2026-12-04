@@ -507,6 +507,33 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 final safeDecodeWidth = (screenSize.width * dpr * (_isZoomed ? 1.8 : 1.25))
                     .round()
                     .clamp(720, 1800);
+                if (_mode == ComicReadingMode.vertical) {
+                  return _webViewUrl == null
+                      ? const SizedBox.shrink()
+                      : WebComicStripView(
+                          key: _webStripKey,
+                          url: _webViewUrl!,
+                          onPageChanged: (page) {
+                            if (!mounted || page == _currentPage) return;
+                            _currentPage = page;
+                            _pageNotifier.value = page;
+                            _savePage(page);
+                            if (widget.isImageGallery) {
+                              setState(() {});
+                            }
+                          },
+                          onTapVerticalFraction: (ny) {
+                            if (!mounted) return;
+                            if (ny > 0.85) {
+                              _nextPage();
+                            } else if (ny < 0.15) {
+                              _prevPage();
+                            } else {
+                              setState(() => _showControls = !_showControls);
+                            }
+                          },
+                        );
+                }
                 return Listener(
                   onPointerDown: (e) {
                     _pointerDownPos = e.position;
@@ -526,33 +553,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       minScale: 1.0,
                       maxScale: 4.0,
                       panEnabled: _isZoomed,
-                      child: _mode == ComicReadingMode.vertical
-                          ? (_webViewUrl == null
-                              ? const SizedBox.shrink()
-                              : WebComicStripView(
-                                  key: _webStripKey,
-                                  url: _webViewUrl!,
-                                  onPageChanged: (page) {
-                                    if (!mounted || page == _currentPage) return;
-                                    _currentPage = page;
-                                    _pageNotifier.value = page;
-                                    _savePage(page);
-                                    if (widget.isImageGallery) {
-                                      setState(() {});
-                                    }
-                                  },
-                                  onTapVerticalFraction: (ny) {
-                                    if (!mounted) return;
-                                    if (ny > 0.85) {
-                                      _nextPage();
-                                    } else if (ny < 0.15) {
-                                      _prevPage();
-                                    } else {
-                                      setState(() => _showControls = !_showControls);
-                                    }
-                                  },
-                                ))
-                          : PageView.builder(
+                      child: PageView.builder(
                               controller: _pageController,
                               allowImplicitScrolling: true,
                               physics: _isZoomed

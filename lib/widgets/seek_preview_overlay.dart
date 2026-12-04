@@ -2,7 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-/// 播放器模式 2 悬浮预览卡片：在屏幕中央显示拖动目标时间点与实时抽取的缩略图。
+/// 播放器拖动进度条悬浮预览卡片：
+/// 窗口形状与尺寸自适应预览图（长边 240p）的真实宽高比，横屏/竖屏均不裁剪。
 class SeekPreviewOverlay extends StatelessWidget {
   final String timeLabel;
   final Uint8List? imageBytes;
@@ -20,7 +21,6 @@ class SeekPreviewOverlay extends StatelessWidget {
     return IgnorePointer(
       child: Center(
         child: Container(
-          width: 192,
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
             color: const Color(0xDD141923),
@@ -38,17 +38,24 @@ class SeekPreviewOverlay extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  width: 176,
-                  height: 99,
-                  color: const Color(0xFF0E1015),
-                  child: imageBytes != null
-                      ? Image.memory(
+                child: imageBytes != null
+                    ? Container(
+                        color: const Color(0xFF0E1015),
+                        constraints: const BoxConstraints(
+                          maxWidth: 184,
+                          maxHeight: 184,
+                        ),
+                        child: Image.memory(
                           imageBytes!,
-                          fit: BoxFit.cover,
+                          fit: BoxFit.contain,
                           gaplessPlayback: true,
-                        )
-                      : Center(
+                        ),
+                      )
+                    : Container(
+                        width: 160,
+                        height: 90,
+                        color: const Color(0xFF0E1015),
+                        child: Center(
                           child: loading
                               ? const SizedBox(
                                   width: 22,
@@ -61,7 +68,7 @@ class SeekPreviewOverlay extends StatelessWidget {
                                   size: 28,
                                 ),
                         ),
-                ),
+                      ),
               ),
               const SizedBox(height: 6),
               Text(

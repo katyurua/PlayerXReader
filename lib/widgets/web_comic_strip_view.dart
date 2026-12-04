@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -63,8 +65,15 @@ class WebComicStripViewState extends State<WebComicStripView> {
     await _controller.runJavaScript('window.scrollToPage($index);');
   }
 
+  final Set<Factory<OneSequenceGestureRecognizer>> _gestureRecognizers = {
+    Factory<EagerGestureRecognizer>(() => EagerGestureRecognizer()),
+  };
+
   @override
   Widget build(BuildContext context) {
-    return WebViewWidget(controller: _controller);
+    return WebViewWidget(
+      controller: _controller,
+      gestureRecognizers: _gestureRecognizers,
+    );
   }
 }
