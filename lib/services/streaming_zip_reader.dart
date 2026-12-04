@@ -363,6 +363,13 @@ class StreamingZipReader implements ComicPageSource {
     entries = parsed;
   }
 
+  static Future<Uint8List> _inflateRawInIsolate(Uint8List compData) {
+    return Isolate.run(() {
+      final raw = ZLibDecoder(raw: true).convert(compData);
+      return raw is Uint8List ? raw : Uint8List.fromList(raw);
+    });
+  }
+
   static int _naturalCompare(String a, String b) {
     final reg = RegExp(r'(\d+|\D+)');
     final ma = reg.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
@@ -518,10 +525,7 @@ class StreamingZipReader implements ComicPageSource {
           decoded = compData;
         } else if (entry.compressionMethod == 8) {
           if (compData.length > 64 * 1024) {
-            decoded = await Isolate.run(() {
-              final raw = ZLibDecoder(raw: true).convert(compData);
-              return raw is Uint8List ? raw : Uint8List.fromList(raw);
-            });
+            decoded = await _inflateRawInIsolate(compData);
           } else {
             final raw = ZLibDecoder(raw: true).convert(compData);
             decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);

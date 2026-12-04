@@ -574,7 +574,7 @@ class SmbStreamProxy {
         // Exact-range read with strict backpressure & instant abort on close.
         while (offset <= end && !clientClosed) {
           if (!isPreview && ThumbnailService.instance.isPausedForPlayback) break;
-          final toRead = min(32 * 1024, end - offset + 1);
+          final toRead = min(128 * 1024, end - offset + 1);
           final chunk = await _readSlice(
             pool,
             serverId,

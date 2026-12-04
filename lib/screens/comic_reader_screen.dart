@@ -836,6 +836,19 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
     }();
   }
 
+  static Future<Uint8List> _sharpenInIsolate(
+    Uint8List raw,
+    List<num> kernel,
+    double amount,
+  ) {
+    return Isolate.run(() {
+      final decoded = img.decodeImage(raw);
+      if (decoded == null) return raw;
+      final out = img.convolution(decoded, filter: kernel, amount: amount);
+      return Uint8List.fromList(img.encodeJpg(out, quality: 92));
+    });
+  }
+
   Future<({Uint8List? bytes, String? error})> _loadProcessed() async {
     final res = await widget.reader.getPageResult(widget.pageIndex);
     final raw = res.bytes;
@@ -844,12 +857,7 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
     if (!widget.settings.sharpenEnabled) return (bytes: raw, error: null);
     final kernel = widget.settings.sharpenFilter.kernel;
     final amount = widget.settings.sharpenStrength;
-    final result = await Isolate.run(() {
-      final decoded = img.decodeImage(raw);
-      if (decoded == null) return raw;
-      final out = img.convolution(decoded, filter: kernel, amount: amount);
-      return Uint8List.fromList(img.encodeJpg(out, quality: 92));
-    });
+    final result = await _sharpenInIsolate(raw, kernel, amount);
     if (_sharpenCache.length > 24) {
       _sharpenCache.remove(_sharpenCache.keys.first);
     }
