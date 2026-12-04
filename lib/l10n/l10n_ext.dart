@@ -147,16 +147,16 @@ extension SeekPreviewQualityL10n on SeekPreviewQuality {
   }
 }
 
-extension PlaylistLoopModeL10n on PlaylistLoopMode {
+extension PlayLoopModeL10n on PlayLoopMode {
   String l10nLabel(AppLocalizations l) {
     switch (this) {
-      case PlaylistLoopMode.listLoop:
+      case PlayLoopMode.listLoop:
         return l.loopList;
-      case PlaylistLoopMode.singleLoop:
+      case PlayLoopMode.singleLoop:
         return l.loopSingle;
-      case PlaylistLoopMode.sequential:
+      case PlayLoopMode.sequential:
         return l.loopSequential;
-      case PlaylistLoopMode.shuffle:
+      case PlayLoopMode.shuffle:
         return l.loopShuffle;
     }
   }
@@ -171,17 +171,19 @@ extension GestureActionL10n on GestureAction {
         return l.gestureActToggleControls;
       case GestureAction.playPause:
         return l.gestureActPlayPause;
-      case GestureAction.seekBackward:
+      case GestureAction.seekBackward10:
         return l.gestureActSeekBack;
-      case GestureAction.seekForward:
+      case GestureAction.seekForward10:
         return l.gestureActSeekForward;
-      case GestureAction.speedHold:
-        return l.gestureActSpeedHold;
+      case GestureAction.speed2x:
+        return l.gestureActSpeed2x;
+      case GestureAction.speed1_5x:
+        return l.gestureActSpeed15x;
       case GestureAction.brightness:
         return l.gestureActBrightness;
       case GestureAction.volume:
         return l.gestureActVolume;
-      case GestureAction.seekDrag:
+      case GestureAction.seekTimeline:
         return l.gestureActSeekDrag;
     }
   }

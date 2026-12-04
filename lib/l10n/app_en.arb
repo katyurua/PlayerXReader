@@ -725,5 +725,7 @@
   "langJapanese": "Japanese",
   "langEnglish": "English",
   "langKorean": "Korean",
-  "langFrench": "French"
+  "langFrench": "French",
+  "gestureActSpeed2x": "2.0x Speed Hold",
+  "gestureActSpeed15x": "1.5x Speed Hold"
 }

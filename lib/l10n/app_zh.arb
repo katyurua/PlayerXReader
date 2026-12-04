@@ -726,5 +726,7 @@
   "langJapanese": "日语",
   "langEnglish": "英语",
   "langKorean": "韩语",
-  "langFrench": "法语"
+  "langFrench": "法语",
+  "gestureActSpeed2x": "2.0x 倍速播放",
+  "gestureActSpeed15x": "1.5x 倍速播放"
 }

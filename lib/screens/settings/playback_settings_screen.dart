@@ -78,7 +78,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     required Future<void> Function(String) onSaved,
   }) async {
     final ctrl = TextEditingController(text: current);
-    const presets = [
+    final presets = [
       ('chi', context.l10n.langChinese),
       ('jpn', context.l10n.langJapanese),
       ('eng', context.l10n.langEnglish),
