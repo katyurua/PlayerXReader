@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n_ext.dart';
 import '../../models/gesture_settings.dart';
 
 class GestureSettingsScreen extends StatefulWidget {
@@ -72,7 +73,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('手势设置'),
+        title: Text(context.l10n.gestureSettingsTitle),
         actions: [
           TextButton(
             onPressed: () => _update(const GestureSettings()),
@@ -93,11 +94,11 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                     children: [
                       ListTile(
                         leading: const Icon(Icons.touch_app_outlined),
-                        title: const Text('单击屏幕'),
+                        title: Text(context.l10n.gestureSingleTap),
                         subtitle: Text(_settings.singleTap.label),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
-                          title: '单击屏幕',
+                          title: context.l10n.gestureSingleTap,
                           current: _settings.singleTap,
                           options: const [
                             GestureAction.toggleControls,
@@ -111,11 +112,11 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.ads_click_rounded),
-                        title: const Text('双击左侧'),
+                        title: Text(context.l10n.gestureDoubleTapLeft),
                         subtitle: Text(_settings.doubleTapLeft.label),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
-                          title: '双击左侧',
+                          title: context.l10n.gestureDoubleTapLeft,
                           current: _settings.doubleTapLeft,
                           options: const [
                             GestureAction.playPause,
@@ -131,11 +132,11 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.ads_click_rounded),
-                        title: const Text('双击右侧'),
+                        title: Text(context.l10n.gestureDoubleTapRight),
                         subtitle: Text(_settings.doubleTapRight.label),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
-                          title: '双击右侧',
+                          title: context.l10n.gestureDoubleTapRight,
                           current: _settings.doubleTapRight,
                           options: const [
                             GestureAction.playPause,
@@ -151,11 +152,11 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.fast_forward_rounded),
-                        title: const Text('长按屏幕'),
+                        title: Text(context.l10n.gestureLongPress),
                         subtitle: Text(_settings.longPress.label),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
-                          title: '长按屏幕',
+                          title: context.l10n.gestureLongPress,
                           current: _settings.longPress,
                           options: const [
                             GestureAction.speed2x,
@@ -170,18 +171,18 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 20),
-                Text('滑动手势', style: Theme.of(context).textTheme.titleSmall),
+                Text(context.l10n.gestureSwipeSection, style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 8),
                 Card(
                   child: Column(
                     children: [
                       ListTile(
                         leading: const Icon(Icons.brightness_6_outlined),
-                        title: const Text('左侧上下滑动'),
+                        title: Text(context.l10n.gestureLeftVertical),
                         subtitle: Text(_settings.leftVerticalDrag.label),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
-                          title: '左侧上下滑动',
+                          title: context.l10n.gestureLeftVertical,
                           current: _settings.leftVerticalDrag,
                           options: const [
                             GestureAction.brightness,
@@ -195,11 +196,11 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.volume_up_outlined),
-                        title: const Text('右侧上下滑动'),
+                        title: Text(context.l10n.gestureRightVertical),
                         subtitle: Text(_settings.rightVerticalDrag.label),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
-                          title: '右侧上下滑动',
+                          title: context.l10n.gestureRightVertical,
                           current: _settings.rightVerticalDrag,
                           options: const [
                             GestureAction.volume,

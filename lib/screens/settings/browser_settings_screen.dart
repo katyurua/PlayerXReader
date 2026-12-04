@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n_ext.dart';
 import '../../models/browser_settings.dart';
 
 class BrowserSettingsScreen extends StatefulWidget {
@@ -52,7 +53,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('列表与界面设置')),
+      appBar: AppBar(title: Text(context.l10n.browserSettingsTitle)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -73,7 +74,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '列表缩略图宽度：${_settings.listThumbWidth.round()} px（高 ${_settings.listThumbHeight.round()} px）',
+                              context.l10n.listThumbWidthLabel(_settings.listThumbWidth.round(), _settings.listThumbHeight.round()),
                             ),
                             Slider(
                               value: _settings.listThumbWidth,
@@ -96,7 +97,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '列表行上下间距（到分割线）：${_settings.listVerticalPadding.round()} px',
+                              context.l10n.listRowPaddingLabel(_settings.listVerticalPadding.round()),
                             ),
                             Slider(
                               value: _settings.listVerticalPadding,

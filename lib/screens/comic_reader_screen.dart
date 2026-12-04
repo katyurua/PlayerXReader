@@ -520,7 +520,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 min: 1,
                 max: 60,
                 divisions: 59,
-                label: '${_settings.slideshowSeconds} 秒',
+                label: context.l10n.unitSec(_settings.slideshowSeconds),
                 onChanged: (v) async {
                   await _updateSettings(
                     _settings.copyWith(slideshowSeconds: v.round()),
@@ -657,7 +657,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   min: 1,
                   max: 6,
                   divisions: 5,
-                  label: '${_settings.downscaleConcurrency} 路',
+                  label: context.l10n.unitWorkers(_settings.downscaleConcurrency),
                   onChanged: (v) async {
                     await _updateSettings(
                         _settings.copyWith(downscaleConcurrency: v.round()));
@@ -711,11 +711,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         fit: StackFit.expand,
         children: [
           if (_loading)
-            const Center(
+            Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CircularProgressIndicator(),
+                  const CircularProgressIndicator(),
                   SizedBox(height: 12),
                   Text(context.l10n.loadingComicDir, style: const TextStyle(color: Colors.white70)),
                 ],

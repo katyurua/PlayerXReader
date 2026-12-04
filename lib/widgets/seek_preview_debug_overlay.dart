@@ -8,27 +8,29 @@ import '../services/seek_preview_service.dart';
 class SeekPreviewDebugOverlay extends StatelessWidget {
   const SeekPreviewDebugOverlay({super.key});
 
-  String _qualityLabel(SeekPreviewQuality q) {
+  String _qualityLabel(BuildContext context, SeekPreviewQuality q) {
+    final l = context.l10n;
     switch (q) {
       case SeekPreviewQuality.accurate:
-        return '精确(1s/1000)';
+        return l.seekQualAccShort;
       case SeekPreviewQuality.balanced:
-        return '均衡(4s/500)';
+        return l.seekQualBalShort;
       case SeekPreviewQuality.performance:
-        return '性能(10s/300)';
+        return l.seekQualPerfShort;
     }
   }
 
-  String _levelLabel(SeekPreviewLevel lv) {
+  String _levelLabel(BuildContext context, SeekPreviewLevel lv) {
+    final l = context.l10n;
     switch (lv) {
       case SeekPreviewLevel.off:
-        return '关闭';
+        return l.seekLvOffShort;
       case SeekPreviewLevel.conservative:
-        return '保守1路';
+        return l.seekLvConShort;
       case SeekPreviewLevel.balanced:
-        return '均衡2路';
+        return l.seekLvBalShort;
       case SeekPreviewLevel.aggressive:
-        return '激进3路';
+        return l.seekLvAggShort;
     }
   }
 
@@ -67,7 +69,7 @@ class SeekPreviewDebugOverlay extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'PREVIEW DEBUG | ${s.status} | ${_qualityLabel(s.quality)} / ${_levelLabel(s.level)}',
+                          'PREVIEW DEBUG | ${s.status} | ${_qualityLabel(context, s.quality)} / ${_levelLabel(context, s.level)}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 4),

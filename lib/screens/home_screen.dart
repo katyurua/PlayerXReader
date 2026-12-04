@@ -225,7 +225,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                           const SizedBox(height: 8),
                           FilledButton.tonal(
                             onPressed: () => _showServerDialog(),
-                            child: const Text('立即添加'),
+                            child: Text(context.l10n.addNow),
                           ),
                         ],
                       ),
@@ -277,7 +277,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                             if (v == 'edit') _showServerDialog(existing: s);
                             if (v == 'delete') _deleteServer(s);
                           },
-                          itemBuilder: (_) => const [
+                          itemBuilder: (_) => [
                             PopupMenuItem(value: 'edit', child: Text(context.l10n.edit)),
                             PopupMenuItem(value: 'delete', child: Text(context.l10n.delete)),
                           ],
@@ -304,7 +304,7 @@ class _LocalStorageTab extends StatelessWidget {
         final storage = await Permission.storage.request();
         if (!storage.isGranted && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('需要存储/视频权限才能浏览本地文件')),
+            SnackBar(content: Text(context.l10n.localPermissionBanner)),
           );
           return;
         }
@@ -315,7 +315,7 @@ class _LocalStorageTab extends StatelessWidget {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => const BrowserScreen(
+        builder: (_) => BrowserScreen(
           title: context.l10n.localFilesTitle,
           sourceType: MediaSourceType.local,
           initialPath: '/storage/emulated/0',

@@ -160,7 +160,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                               min: 1,
                               max: 60,
                               divisions: 59,
-                              label: '${_settings.slideshowSeconds} 秒',
+                              label: context.l10n.unitSec(_settings.slideshowSeconds),
                               onChanged: (v) => _update(_settings.copyWith(
                                   slideshowSeconds: v.round())),
                             ),
@@ -180,7 +180,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                               min: 1,
                               max: 15,
                               divisions: 14,
-                              label: '${_settings.prefetchPages} 页',
+                              label: context.l10n.unitPages(_settings.prefetchPages),
                               onChanged: (v) => _update(
                                   _settings.copyWith(prefetchPages: v.round())),
                             ),
@@ -424,7 +424,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                                 min: 1,
                                 max: 6,
                                 divisions: 5,
-                                label: '${_settings.downscaleConcurrency} 路',
+                                label: context.l10n.unitWorkers(_settings.downscaleConcurrency),
                                 onChanged: (v) => _update(
                                     _settings.copyWith(downscaleConcurrency: v.round())),
                               ),

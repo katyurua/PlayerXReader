@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n_ext.dart';
 import '../../models/smb_settings.dart';
 import '../../services/smb_service.dart';
 import '../../services/smb_stream_proxy.dart';
@@ -78,7 +79,7 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('SMB 网络设置')),
+      appBar: AppBar(title: Text(context.l10n.smbSettingsTitle)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -89,11 +90,11 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                     children: [
                       ListTile(
                         leading: const Icon(Icons.hub_outlined),
-                        title: const Text('并发连接数 (Workers)'),
-                        subtitle: Text('${_settings.workers} 个独立 Isolate 连接'),
+                        title: Text(context.l10n.smbWorkersTitle),
+                        subtitle: Text(context.l10n.smbWorkersSub(_settings.workers)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickInt(
-                          title: '并发连接数',
+                          title: context.l10n.smbWorkersTitle,
                           options: const [2, 4, 6, 8],
                           current: _settings.workers,
                           unit: '个',

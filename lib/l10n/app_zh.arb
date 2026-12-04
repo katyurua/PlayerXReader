@@ -540,5 +540,191 @@
   "loopList": "列表循环",
   "loopSingle": "单曲循环",
   "loopSequential": "顺序播放",
-  "loopShuffle": "随机播放"
+  "loopShuffle": "随机播放",
+  "unitSec": "{v} 秒",
+  "@unitSec": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "unitPages": "{v} 页",
+  "@unitPages": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "unitWorkers": "{v} 路",
+  "@unitWorkers": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "unitCount": "{v} 个",
+  "@unitCount": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "unitPx": "{v} px",
+  "@unitPx": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "grantAccessBtn": "授权访问",
+  "viewListTooltip": "列表视图（点击切换网格）",
+  "viewGridTooltip": "网格视图（点击切换书架）",
+  "viewBookshelfTooltip": "书架视图（点击切换专辑）",
+  "viewAlbumTooltip": "专辑视图（点击切换列表）",
+  "sortByName": "按名称",
+  "sortByTime": "按时间",
+  "sortBySize": "按大小",
+  "sortMenuTooltip": "排序方式",
+  "openGalleryTooltip": "浏览图片",
+  "unsupportedFormatMsg": "不支持此文件格式: {name}",
+  "@unsupportedFormatMsg": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "bgPlayingAudio": "正在后台播放音频",
+  "bgPausedAudio": "音频已暂停",
+  "bgPlayingVideo": "正在后台播放视频",
+  "bgPausedVideo": "视频已暂停",
+  "playlistTooltip": "播放列表",
+  "playlistCountTitle": "播放列表 ({count})",
+  "@playlistCountTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "aspectDefault": "自适应",
+  "aspectFill": "铺满裁剪",
+  "aspectStretch": "拉伸全屏",
+  "aspect16_9": "16:9",
+  "aspect4_3": "4:3",
+  "screenLocked": "已锁定屏幕",
+  "screenUnlocked": "已解锁屏幕",
+  "resetDefaultsBtn": "恢复默认",
+  "gestureClickHoldSection": "点击与长按手势",
+  "gestureSwipeSection": "滑动手势",
+  "gestureSingleTap": "单击屏幕",
+  "gestureDoubleTapLeft": "双击左侧",
+  "gestureDoubleTapCenter": "双击中间",
+  "gestureDoubleTapRight": "双击右侧",
+  "gestureLongPress": "长按屏幕",
+  "gestureLeftVertical": "左侧上下滑动",
+  "gestureRightVertical": "右侧上下滑动",
+  "gestureHorizontal": "横向左右滑动",
+  "gestureActNone": "无动作",
+  "gestureActToggleControls": "显示 / 隐藏控制栏",
+  "gestureActPlayPause": "播放 / 暂停",
+  "gestureActSeekBack": "快退 10 秒",
+  "gestureActSeekForward": "快进 10 秒",
+  "gestureActSpeedHold": "2x / 3x 倍速播放",
+  "gestureActBrightness": "调节屏幕亮度",
+  "gestureActVolume": "调节系统音量",
+  "gestureActSeekDrag": "拖动进度条",
+  "smbWorkersTitle": "并发连接数 (Workers)",
+  "smbWorkersSub": "{n} 个独立 Isolate 连接",
+  "@smbWorkersSub": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "smbTimeoutTitle": "连接与读取超时",
+  "smbBlockSizeTitle": "代理分块大小",
+  "smbReadAheadTitle": "顺序预读块数",
+  "smbEncryptTitle": "强制 SMB3 加密传输",
+  "smbEncryptSub": "部分老旧 NAS 开启加密可能降速",
+  "listViewSection": "列表视图",
+  "albumViewSection": "专辑视图",
+  "albumAutoDetectTitle": "自动识别专辑目录",
+  "albumAutoDetectSub": "进入匹配目录时自动切换为专辑大图视图",
+  "listThumbWidthLabel": "列表缩略图宽度：{w} px（高 {h} px）",
+  "@listThumbWidthLabel": {
+    "placeholders": {
+      "w": {
+        "type": "int"
+      },
+      "h": {
+        "type": "int"
+      }
+    }
+  },
+  "listRowPaddingLabel": "列表行上下间距：{px} px",
+  "@listRowPaddingLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "albumThumbSizeLabel": "专辑封面尺寸：{px} px",
+  "@albumThumbSizeLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "albumRowPaddingLabel": "专辑行上下间距：{px} px",
+  "@albumRowPaddingLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "logExportedTitle": "日志已导出",
+  "logExportedPath": "保存路径：\n{path}",
+  "@logExportedPath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "logCopiedPath": "已复制路径",
+  "copyPathBtn": "复制路径",
+  "okBtn": "确定",
+  "logEnableTitle": "开启调试日志",
+  "logEnableSub": "记录网络代理、抽帧、缩略图与播放器关键事件",
+  "logExportBtn": "导出日志 (.txt)",
+  "logClearBtn": "清空日志",
+  "logEmptyHint": "暂无日志记录",
+  "serverHostLabelExt": "主机 IP / 域名 / URL *",
+  "serverHostLabelSmb": "主机 IP / 域名 *",
+  "serverDisplayNameHint": "显示名称 (例如: 家里NAS)",
+  "serverHostRequired": "请输入主机地址",
+  "serverTesting": "正在测试连接...",
+  "serverSaveBtn": "保存服务器",
+  "seekQualAccShort": "精确(1s/1000)",
+  "seekQualBalShort": "均衡(4s/500)",
+  "seekQualPerfShort": "性能(10s/300)",
+  "seekLvOffShort": "关闭",
+  "seekLvConShort": "保守1路",
+  "seekLvBalShort": "均衡2路",
+  "seekLvAggShort": "激进3路",
+  "langChinese": "中文",
+  "langJapanese": "日语",
+  "langEnglish": "英语",
+  "langKorean": "韩语",
+  "langFrench": "法语"
 }

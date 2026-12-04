@@ -411,7 +411,6 @@ Future<void> showPlayerTracksSheet({
                                       (s) => _buildCompactTrackRow(
                                         label: _formatTrackLabel(
                                           ctx,
-                                        ctx,
                                             s.title, s.language, s.id),
                                         selected: activeExtKey == null &&
                                             currentSub == s,

@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../models/comic_settings.dart';
+import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/playlist_controller.dart';
 import 'generated/app_localizations.dart';
@@ -157,6 +158,31 @@ extension PlaylistLoopModeL10n on PlaylistLoopMode {
         return l.loopSequential;
       case PlaylistLoopMode.shuffle:
         return l.loopShuffle;
+    }
+  }
+}
+
+extension GestureActionL10n on GestureAction {
+  String l10nLabel(AppLocalizations l) {
+    switch (this) {
+      case GestureAction.none:
+        return l.gestureActNone;
+      case GestureAction.toggleControls:
+        return l.gestureActToggleControls;
+      case GestureAction.playPause:
+        return l.gestureActPlayPause;
+      case GestureAction.seekBackward:
+        return l.gestureActSeekBack;
+      case GestureAction.seekForward:
+        return l.gestureActSeekForward;
+      case GestureAction.speedHold:
+        return l.gestureActSpeedHold;
+      case GestureAction.brightness:
+        return l.gestureActBrightness;
+      case GestureAction.volume:
+        return l.gestureActVolume;
+      case GestureAction.seekDrag:
+        return l.gestureActSeekDrag;
     }
   }
 }

@@ -455,7 +455,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
                   child: Text(
-                    '不支持此文件格式: $fileName',
+                    context.l10n.unsupportedFormatMsg(fileName),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white, fontSize: 13.5),

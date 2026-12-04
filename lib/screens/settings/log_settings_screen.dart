@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/l10n_ext.dart';
 import '../../services/app_logger.dart';
 
 class LogSettingsScreen extends StatefulWidget {
@@ -20,22 +21,22 @@ class _LogSettingsScreenState extends State<LogSettingsScreen> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('日志已导出'),
-          content: SelectableText('保存路径：\n$path'),
+          title: Text(context.l10n.logExportedTitle),
+          content: SelectableText(context.l10n.logExportedPath(path)),
           actions: [
             TextButton(
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: path));
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制路径')),
+                  SnackBar(content: Text(context.l10n.logCopiedPath)),
                 );
               },
-              child: const Text('复制路径'),
+              child: Text(context.l10n.copyPathBtn),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('确定'),
+              child: Text(context.l10n.okBtn),
             ),
           ],
         ),

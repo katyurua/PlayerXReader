@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n_ext.dart';
 import '../models/smb_server.dart';
 
 /// 弹出添加或编辑网络存储服务器（SMB 3.0 / WebDAV）的配置对话框。
@@ -80,8 +81,8 @@ Future<SmbServerConfig?> showServerEditDialog(
                     const SizedBox(height: 12),
                     TextField(
                       controller: nameCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '显示名称 (例如: 家里NAS)',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.serverDisplayNameHint,
                       ),
                     ),
                     TextField(
@@ -112,7 +113,7 @@ Future<SmbServerConfig?> showServerEditDialog(
                           child: TextField(
                             controller: portCtrl,
                             keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: '端口'),
+                            decoration: InputDecoration(labelText: context.l10n.serverPortLabel),
                           ),
                         ),
                       ],
@@ -126,7 +127,7 @@ Future<SmbServerConfig?> showServerEditDialog(
                     TextField(
                       controller: passCtrl,
                       obscureText: true,
-                      decoration: const InputDecoration(labelText: '密码'),
+                      decoration: InputDecoration(labelText: context.l10n.serverPassLabel),
                     ),
                     const SizedBox(height: 8),
                     if (!isWebDav)
@@ -141,7 +142,7 @@ Future<SmbServerConfig?> showServerEditDialog(
                     else ...[
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('使用 HTTPS'),
+                        title: Text(context.l10n.serverHttpsLabel),
                         subtitle: const Text('加密传输 (默认端口 5006 / 443)'),
                         value: useHttps,
                         onChanged: (v) {
@@ -170,7 +171,7 @@ Future<SmbServerConfig?> showServerEditDialog(
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('取消'),
+                child: Text(context.l10n.cancel),
               ),
               FilledButton(
                 onPressed: () {

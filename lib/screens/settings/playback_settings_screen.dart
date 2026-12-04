@@ -79,11 +79,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
   }) async {
     final ctrl = TextEditingController(text: current);
     const presets = [
-      ('chi', '中文'),
-      ('jpn', '日语'),
-      ('eng', '英语'),
-      ('kor', '韩语'),
-      ('fre', '法语'),
+      ('chi', context.l10n.langChinese),
+      ('jpn', context.l10n.langJapanese),
+      ('eng', context.l10n.langEnglish),
+      ('kor', context.l10n.langKorean),
+      ('fre', context.l10n.langFrench),
       ('ger', '德语'),
       ('rus', '俄语'),
       ('spa', '西语'),
@@ -312,10 +312,10 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.timer_outlined),
                         title: Text(context.l10n.bufferSecondsTitle),
-                        subtitle: Text('${_settings.cacheSeconds} 秒'),
+                        subtitle: Text(context.l10n.unitSec(_settings.cacheSeconds)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickIntOption(
-                          title: '缓冲大小（秒）',
+                          title: context.l10n.bufferSecondsTitle,
                           options: const [5, 10, 15, 30, 60],
                           current: _settings.cacheSeconds,
                           unit: '秒',
@@ -330,7 +330,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         subtitle: Text('${_settings.bufferSizeMb} MB'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickIntOption(
-                          title: '缓存大小（MB）',
+                          title: context.l10n.bufferSizeMbTitle,
                           options: PlaybackSettings.bufferSizeOptionsMb,
                           current: _settings.bufferSizeMb,
                           unit: 'MB',
@@ -413,7 +413,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         subtitle: Text(context.l10n.thumbConcurrencySub(_settings.thumbnailConcurrency)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickIntOption(
-                          title: '缩略图提取并发数',
+                          title: context.l10n.thumbConcurrencyTitle,
                           options: const [1, 2, 3],
                           current: _settings.thumbnailConcurrency,
                           unit: '路',
@@ -436,7 +436,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _editLanguagePreference(
-                          title: '偏好音频语言',
+                          title: context.l10n.prefAudioLangTitle,
                           current: _settings.preferredAudioLangs,
                           exampleHint: '例如: jpn,chi,eng',
                           onSaved: (v) => _update(
@@ -455,7 +455,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _editLanguagePreference(
-                          title: '偏好字幕语言',
+                          title: context.l10n.prefSubLangTitle,
                           current: _settings.preferredSubtitleLangs,
                           exampleHint: '例如: chi,zho,eng',
                           onSaved: (v) => _update(

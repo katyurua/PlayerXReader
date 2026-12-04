@@ -1631,7 +1631,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                       color: Colors.white,
                                       size: 22,
                                     ),
-                                    tooltip: PlaylistController.modeLabel(_playlistCtrl.loopMode),
+                                    tooltip: _playlistCtrl.loopMode.l10nLabel(context.l10n),
                                     onPressed: _cycleLoopMode,
                                   ),
                                   Text(

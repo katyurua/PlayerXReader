@@ -539,5 +539,191 @@
   "loopList": "List Loop",
   "loopSingle": "Single Loop",
   "loopSequential": "Sequential",
-  "loopShuffle": "Shuffle"
+  "loopShuffle": "Shuffle",
+  "unitSec": "{v} s",
+  "@unitSec": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "unitPages": "{v} p",
+  "@unitPages": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "unitWorkers": "{v}x",
+  "@unitWorkers": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "unitCount": "{v}",
+  "@unitCount": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "unitPx": "{v} px",
+  "@unitPx": {
+    "placeholders": {
+      "v": {
+        "type": "int"
+      }
+    }
+  },
+  "grantAccessBtn": "Grant Access",
+  "viewListTooltip": "List View (tap for Grid)",
+  "viewGridTooltip": "Grid View (tap for Bookshelf)",
+  "viewBookshelfTooltip": "Bookshelf View (tap for Album)",
+  "viewAlbumTooltip": "Album View (tap for List)",
+  "sortByName": "Sort by Name",
+  "sortByTime": "Sort by Time",
+  "sortBySize": "Sort by Size",
+  "sortMenuTooltip": "Sort By",
+  "openGalleryTooltip": "Browse Images",
+  "unsupportedFormatMsg": "Unsupported file format: {name}",
+  "@unsupportedFormatMsg": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "bgPlayingAudio": "Playing audio in background",
+  "bgPausedAudio": "Audio paused",
+  "bgPlayingVideo": "Playing video in background",
+  "bgPausedVideo": "Video paused",
+  "playlistTooltip": "Playlist",
+  "playlistCountTitle": "Playlist ({count})",
+  "@playlistCountTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "aspectDefault": "Fit",
+  "aspectFill": "Fill / Crop",
+  "aspectStretch": "Stretch",
+  "aspect16_9": "16:9",
+  "aspect4_3": "4:3",
+  "screenLocked": "Screen locked",
+  "screenUnlocked": "Screen unlocked",
+  "resetDefaultsBtn": "Reset",
+  "gestureClickHoldSection": "Tap & Long-Press Gestures",
+  "gestureSwipeSection": "Swipe Gestures",
+  "gestureSingleTap": "Single Tap",
+  "gestureDoubleTapLeft": "Double Tap Left",
+  "gestureDoubleTapCenter": "Double Tap Center",
+  "gestureDoubleTapRight": "Double Tap Right",
+  "gestureLongPress": "Long Press",
+  "gestureLeftVertical": "Left Vertical Swipe",
+  "gestureRightVertical": "Right Vertical Swipe",
+  "gestureHorizontal": "Horizontal Swipe",
+  "gestureActNone": "No Action",
+  "gestureActToggleControls": "Show / Hide Controls",
+  "gestureActPlayPause": "Play / Pause",
+  "gestureActSeekBack": "Rewind 10s",
+  "gestureActSeekForward": "Forward 10s",
+  "gestureActSpeedHold": "2x / 3x Speed Hold",
+  "gestureActBrightness": "Adjust Brightness",
+  "gestureActVolume": "Adjust Volume",
+  "gestureActSeekDrag": "Seek Timeline",
+  "smbWorkersTitle": "Worker Connections",
+  "smbWorkersSub": "{n} isolated SMB worker(s)",
+  "@smbWorkersSub": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "smbTimeoutTitle": "Connect & Read Timeout",
+  "smbBlockSizeTitle": "Proxy Block Size",
+  "smbReadAheadTitle": "Sequential Read-Ahead Blocks",
+  "smbEncryptTitle": "Force SMB3 Encryption",
+  "smbEncryptSub": "May reduce throughput on older NAS devices",
+  "listViewSection": "List View",
+  "albumViewSection": "Album View",
+  "albumAutoDetectTitle": "Auto-Detect Album Folders",
+  "albumAutoDetectSub": "Switch to album art view automatically for matching folders",
+  "listThumbWidthLabel": "List Thumbnail Width: {w} px (H: {h} px)",
+  "@listThumbWidthLabel": {
+    "placeholders": {
+      "w": {
+        "type": "int"
+      },
+      "h": {
+        "type": "int"
+      }
+    }
+  },
+  "listRowPaddingLabel": "List Row Padding: {px} px",
+  "@listRowPaddingLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "albumThumbSizeLabel": "Album Cover Size: {px} px",
+  "@albumThumbSizeLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "albumRowPaddingLabel": "Album Row Padding: {px} px",
+  "@albumRowPaddingLabel": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "logExportedTitle": "Log Exported",
+  "logExportedPath": "Saved to:\n{path}",
+  "@logExportedPath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "logCopiedPath": "Path copied",
+  "copyPathBtn": "Copy Path",
+  "okBtn": "OK",
+  "logEnableTitle": "Enable Debug Logging",
+  "logEnableSub": "Record proxy, seek preview, thumbnail, and player events",
+  "logExportBtn": "Export Log (.txt)",
+  "logClearBtn": "Clear Logs",
+  "logEmptyHint": "No log entries yet",
+  "serverHostLabelExt": "Host IP / Domain / URL *",
+  "serverHostLabelSmb": "Host IP / Domain *",
+  "serverDisplayNameHint": "Display Name (e.g. Home NAS)",
+  "serverHostRequired": "Please enter host address",
+  "serverTesting": "Testing connection...",
+  "serverSaveBtn": "Save Server",
+  "seekQualAccShort": "Accurate(1s/1000)",
+  "seekQualBalShort": "Balanced(4s/500)",
+  "seekQualPerfShort": "Perf(10s/300)",
+  "seekLvOffShort": "Off",
+  "seekLvConShort": "Cons 1x",
+  "seekLvBalShort": "Bal 2x",
+  "seekLvAggShort": "Aggr 3x",
+  "langChinese": "Chinese",
+  "langJapanese": "Japanese",
+  "langEnglish": "English",
+  "langKorean": "Korean",
+  "langFrench": "French"
 }
