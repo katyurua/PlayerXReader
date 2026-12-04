@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../services/app_database.dart';
 
 enum ComicVerticalEngine {
-  native('原生模式 (默认)', '与左右翻页一致的 Flutter 原生渲染，支持缩放算法与锐化滤镜'),
-  webview('WebView 模式 (Chromium)', '将图片映射为本地 HTTP 地址，交由 Chromium WebView 渲染条漫');
+  native('原生模式', '与左右翻页一致的 Flutter 原生渲染，支持缩放算法与锐化滤镜'),
+  webview('WebView 模式 (默认)', '将图片映射为本地 HTTP 地址，交由 Chromium WebView 渲染条漫');
 
   final String label;
   final String desc;
@@ -14,7 +14,7 @@ enum ComicVerticalEngine {
     for (final v in ComicVerticalEngine.values) {
       if (v.name == name) return v;
     }
-    return ComicVerticalEngine.native;
+    return ComicVerticalEngine.webview;
   }
 }
 
@@ -128,7 +128,7 @@ class ComicSettings {
     this.downscaleFormat = ComicDownscaleFormat.jpeg,
     this.downscaleQuality = 70,
     this.downscaleDebug = false,
-    this.verticalEngine = ComicVerticalEngine.native,
+    this.verticalEngine = ComicVerticalEngine.webview,
     this.rememberComicPosition = false,
   });
 

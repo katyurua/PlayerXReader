@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n_ext.dart';
 import '../../models/playback_settings.dart';
 import '../../services/thumbnail_service.dart';
 
@@ -297,7 +298,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('播放设置')),
+      appBar: AppBar(title: Text(context.l10n.playbackSettingsTitle)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -367,7 +368,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.preview_rounded),
-                        title: const Text('进度条拖动预览（生成速度）'),
+                        title: Text(context.l10n.seekPreviewSpeedTitle),
                         subtitle: Text(_seekPreviewTitle(_settings.seekPreviewLevel)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _pickSeekPreviewLevel,
@@ -375,7 +376,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.tune_rounded),
-                        title: const Text('进度条预览采样档位'),
+                        title: Text(context.l10n.seekPreviewQualityTitle),
                         subtitle: Text(_seekPreviewQualityTitle(_settings.seekPreviewQuality)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _pickSeekPreviewQuality,
@@ -383,8 +384,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.bug_report_outlined),
-                        title: const Text('拖动预览调试悬浮层'),
-                        subtitle: const Text('在播放界面叠加半透明灰底白字实时预览日志与性能统计'),
+                        title: Text(context.l10n.seekPreviewDebugTitle),
+                        subtitle: Text(context.l10n.seekPreviewDebugSub),
                         value: _settings.seekPreviewDebug,
                         onChanged: (v) =>
                             _update(_settings.copyWith(seekPreviewDebug: v)),
@@ -392,7 +393,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.sd_storage_outlined),
-                        title: const Text('拖动预览缓存空间上限'),
+                        title: Text(context.l10n.seekPreviewCacheLimitTitle),
                         subtitle: Text('${_settings.seekPreviewCacheMb} MB（默认 1024 MB，超限自动按最近使用清理）'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickIntOption(

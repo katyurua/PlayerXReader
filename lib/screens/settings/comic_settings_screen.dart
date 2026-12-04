@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n_ext.dart';
 import '../../models/comic_settings.dart';
 
 class ComicSettingsScreen extends StatefulWidget {
@@ -37,7 +38,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('漫画设置')),
+      appBar: AppBar(title: Text(context.l10n.comicSettingsTitle)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -48,8 +49,8 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                     children: [
                       SwitchListTile(
                         secondary: const Icon(Icons.bookmark_outline_rounded),
-                        title: const Text('自动从上次位置继续阅读'),
-                        subtitle: const Text('关闭时每次打开漫画均从第 1 页开始；开启则续读上次页数'),
+                        title: Text(context.l10n.rememberComicPosTitle),
+                        subtitle: Text(context.l10n.rememberComicPosSub),
                         value: _settings.rememberComicPosition,
                         onChanged: (v) =>
                             _update(_settings.copyWith(rememberComicPosition: v)),
@@ -57,7 +58,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.view_day_outlined),
-                        title: const Text('条漫渲染模式'),
+                        title: Text(context.l10n.verticalEngineTitle),
                         subtitle: Text(_settings.verticalEngine.label),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () async {
@@ -283,16 +284,16 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.photo_size_select_large_rounded),
-                        title: const Text('自动 Downscale 缩小大图'),
-                        subtitle: const Text('拿到源文件后第一时间将短边超限图片缩小再缓存/渲染'),
+                        title: Text(context.l10n.autoDownscaleTitle),
+                        subtitle: Text(context.l10n.autoDownscaleSub),
                         value: _settings.autoDownscale,
                         onChanged: (v) =>
                             _update(_settings.copyWith(autoDownscale: v)),
                       ),
                       if (_settings.autoDownscale) ...[
                         ListTile(
-                          title: const Text('目标分辨率（以短边计）'),
-                          subtitle: Text('${_settings.downscaleShortEdge}p（短边超过此值才处理）'),
+                          title: Text(context.l10n.downscaleTargetRes),
+                          subtitle: Text(context.l10n.downscaleTargetResSub(_settings.downscaleShortEdge)),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
                             final chosen = await showModalBottomSheet<int>(
@@ -321,7 +322,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           },
                         ),
                         ListTile(
-                          title: const Text('Downscale 算法'),
+                          title: Text(context.l10n.downscaleAlgoTitle),
                           subtitle: Text(_settings.downscaleAlgorithm.label),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
@@ -355,7 +356,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           },
                         ),
                         ListTile(
-                          title: const Text('Downscale 输出格式'),
+                          title: Text(context.l10n.downscaleFormatTitle),
                           subtitle: Text(_settings.downscaleFormat.label),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
@@ -434,8 +435,8 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.bug_report_outlined),
-                        title: const Text('Downscale 调试悬浮层'),
-                        subtitle: const Text('在阅读器叠加半透明灰底白字实时性能与日志面板'),
+                        title: Text(context.l10n.downscaleDebugTitle),
+                        subtitle: Text(context.l10n.downscaleDebugSub),
                         value: _settings.downscaleDebug,
                         onChanged: (v) =>
                             _update(_settings.copyWith(downscaleDebug: v)),

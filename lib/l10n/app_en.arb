@@ -1,0 +1,130 @@
+{
+  "@@locale": "en",
+  "appName": "PlayerXReader",
+  "navNetwork": "Network",
+  "navLocal": "Local",
+  "navHistory": "History",
+  "navSettings": "Settings",
+  "cancel": "Cancel",
+  "confirm": "Confirm",
+  "save": "Save",
+  "clear": "Clear",
+  "retry": "Retry",
+  "close": "Close",
+  "delete": "Delete",
+  "edit": "Edit",
+  "add": "Add",
+  "loading": "Loading...",
+  "emptyDir": "Empty folder",
+  "recentVisits": "Recent Visits",
+  "recentPlays": "Recent Plays",
+  "addServer": "Add Server",
+  "noServers": "No network servers yet",
+  "noServersHint": "Tap + in the top right to add an SMB or WebDAV server",
+  "localStorageTitle": "Local Storage",
+  "permissionRequired": "Storage permission is required to browse local files",
+  "grantPermission": "Grant Permission",
+  "historyTitle": "History",
+  "settingsTitle": "Settings",
+  "languageTitle": "Language",
+  "languageSystem": "Follow System",
+  "languageZh": "简体中文",
+  "languageEn": "English",
+  "gestureSettingsTitle": "Gesture Settings",
+  "gestureSettingsSub": "Customize tap, double-tap, long-press, and swipe gestures",
+  "playbackSettingsTitle": "Playback Settings",
+  "playbackSettingsSub": "Network buffering, cache size, and seek preview",
+  "browserSettingsTitle": "Browser & UI Settings",
+  "browserSettingsSub": "Thumbnail size, spacing, and album view options",
+  "comicSettingsTitle": "Comic Reader Settings",
+  "comicSettingsSub": "Render engine, resume reading, scaling, and downscale",
+  "smbSettingsTitle": "SMB Network Settings",
+  "smbSettingsSub": "Concurrency, timeouts, read-ahead blocks, and encryption",
+  "logSettingsTitle": "Debug Logs",
+  "logSettingsSub": "Enable logging, live viewer, and export .txt",
+  "clearCacheTitle": "Clear Cache",
+  "clearCacheSub": "Clear thumbnail, video, comic, or seek preview cache",
+  "clearAllHistoryTitle": "Clear All History",
+  "clearAllHistorySub": "Clear video playback progress, comic pages, and recent visits",
+  "clearAllHistoryConfirm": "Are you sure you want to clear all video progress, comic reading pages, and recent visits?\n(No local or network files will be deleted.)",
+  "clearAllHistoryDone": "All history cleared",
+  "confirmClear": "Clear All",
+  "resetDefaultsTitle": "Reset All Settings",
+  "resetDefaultsSub": "Reset gesture, playback, and SMB settings to defaults",
+  "resetDefaultsConfirm": "This will reset gesture, playback, and SMB settings to defaults. Saved servers will not be affected.",
+  "resetDefaultsDone": "All settings reset to defaults",
+  "aboutTitle": "About",
+  "licensesTitle": "Open Source Licenses",
+  "licensesSub": "View core components and third-party licenses",
+  "clearThisComicHistory": "Clear reading history for this file",
+  "clearThisVideoHistory": "Clear playback history for this file",
+  "clearDirComicHistory": "Clear all comic history in this folder",
+  "clearDirVideoHistory": "Clear all video history in this folder",
+  "onlyCurrentDirHint": "Current folder only (subfolders untouched)",
+  "confirmClearDirComic": "Clear Folder Comic History",
+  "confirmClearDirVideo": "Clear Folder Video History",
+  "confirmClearDirBody": "Clear history for {count} {kind} file(s) in the current folder?\n(Only this folder is affected; subfolders and source files remain untouched.)",
+  "@confirmClearDirBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "comicKind": "comic",
+  "videoKind": "video",
+  "rememberComicPosTitle": "Resume from last read page",
+  "rememberComicPosSub": "When off, comics always open from page 1; when on, resume from last page",
+  "verticalEngineTitle": "Vertical Strip Engine",
+  "verticalEngineNative": "Native Mode",
+  "verticalEngineNativeDesc": "Flutter native rendering with filter quality & sharpening support",
+  "verticalEngineWebview": "WebView Mode (Default)",
+  "verticalEngineWebviewDesc": "Maps local HTTP stream to Chromium WebView for smooth strip scrolling",
+  "autoDownscaleTitle": "Auto Downscale Large Images",
+  "autoDownscaleSub": "Downscale images whose short edge exceeds threshold right after fetch",
+  "downscaleTargetRes": "Target Resolution (Short Edge)",
+  "downscaleTargetResSub": "{px}p (only applied when short edge exceeds this)",
+  "@downscaleTargetResSub": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleAlgoTitle": "Downscale Algorithm",
+  "downscaleFormatTitle": "Downscale Output Format",
+  "downscaleQualityLabel": "JPEG Quality: {q}",
+  "@downscaleQualityLabel": {
+    "placeholders": {
+      "q": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleConcurrencyLabel": "Parallel Downscale Workers: {n}",
+  "@downscaleConcurrencyLabel": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleDebugTitle": "Downscale Debug Overlay",
+  "downscaleDebugSub": "Show translucent gray HUD with live downscale stats and logs",
+  "seekPreviewSpeedTitle": "Seek Preview (Extraction Speed)",
+  "seekPreviewQualityTitle": "Seek Preview Sampling Density",
+  "seekPreviewCacheLimitTitle": "Seek Preview Disk Cache Limit",
+  "seekPreviewDebugTitle": "Seek Preview Debug Overlay",
+  "seekPreviewDebugSub": "Show translucent gray HUD with live preview extraction stats and logs",
+  "unsupportedFileTip": "Unsupported file format: {name}",
+  "@unsupportedFileTip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
+}

@@ -1,19 +1,16 @@
 import 'dart:async';
-import 'dart:collection';
-import 'dart:isolate';
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:image/image.dart' as img;
 import 'package:flutter/services.dart';
 import '../services/app_database.dart';
 import '../models/browser_item.dart';
 import '../models/comic_settings.dart';
+import '../services/comic_downscale_scheduler.dart';
 import '../services/comic_downscale_service.dart';
 import '../services/image_folder_reader.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/streaming_zip_reader.dart';
 import '../widgets/comic_downscale_debug_overlay.dart';
+import '../widgets/streaming_comic_page.dart';
 import '../widgets/web_comic_strip_view.dart';
 
 enum ComicReadingMode { ltr, rtl, vertical }
@@ -47,15 +44,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   ComicReadingMode _mode = ComicReadingMode.ltr;
   final Map<int, GlobalKey> _verticalPageKeys = {};
   bool _programmaticScroll = false;
-  int _verticalAnchorPage = 0;
   final GlobalKey<WebComicStripViewState> _webStripKey = GlobalKey<WebComicStripViewState>();
   String? _webSessionToken;
   String? _webViewUrl;
   ComicSettings _settings = const ComicSettings();
-  int _bgDownscaleSession = 0;
-  final Queue<int> _bgDownscaleQueue = Queue<int>();
-  final Set<int> _bgDownscaleActive = {};
-  final Set<int> _bgDownscaleDone = {};
+  final ComicDownscaleScheduler _downscaleScheduler = ComicDownscaleScheduler();
 
   bool _slideshowActive = false;
   Timer? _slideshowTimer;
@@ -147,105 +140,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _webViewUrl = null;
   }
 
-  void _stopBackgroundDownscale() {
-    _bgDownscaleSession++;
-    _bgDownscaleQueue.clear();
-    _bgDownscaleActive.clear();
-    _bgDownscaleDone.clear();
-  }
+  void _stopBackgroundDownscale() => _downscaleScheduler.stop();
 
-  /// 生成 2:1 双向优先队列：如 anchor=33 -> 33,34,35,32,36,37,31,38,39,30,40,41...
-  List<int> _buildDownscalePriorityOrder(int anchor, int totalPages) {
-    final order = <int>[];
-    if (totalPages <= 0) return order;
-    final a = anchor.clamp(0, totalPages - 1);
-    order.add(a);
-    int fwd = 1;
-    int bwd = 1;
-    while (a + fwd < totalPages || a - bwd >= 0) {
-      for (int k = 0; k < 2; k++) {
-        if (a + fwd < totalPages) order.add(a + fwd);
-        fwd++;
-      }
-      if (a - bwd >= 0) order.add(a - bwd);
-      bwd++;
-    }
-    return order;
-  }
-
-  /// 开启自动 Downscale 时后台全量预转换：
-  /// 翻页时立刻清空等待队列，不打断正在处理中的任务，并跳过正在处理或已完成的页。
   void _scheduleFullDownscale(int anchorPage) {
-    final reader = _reader;
-    if (!mounted ||
-        reader == null ||
-        !_settings.autoDownscale ||
-        _totalPages <= 0) {
-      return;
-    }
-    final sid = _bgDownscaleSession;
-    _bgDownscaleQueue.clear();
-    final order = _buildDownscalePriorityOrder(anchorPage, _totalPages);
-    for (final idx in order) {
-      if (_bgDownscaleActive.contains(idx) || _bgDownscaleDone.contains(idx)) {
-        continue;
-      }
-      if (reader.getCachedPageSync(idx) != null) {
-        _bgDownscaleDone.add(idx);
-        continue;
-      }
-      _bgDownscaleQueue.addLast(idx);
-    }
-
-    final maxWorkers = _settings.downscaleConcurrency.clamp(1, 6);
-    while (_bgDownscaleActive.length < maxWorkers &&
-        _bgDownscaleQueue.isNotEmpty) {
-      _launchNextDownscaleTask(sid);
-    }
-  }
-
-  void _launchNextDownscaleTask(int sid) {
-    if (!mounted ||
-        sid != _bgDownscaleSession ||
-        !_settings.autoDownscale ||
-        _bgDownscaleQueue.isEmpty) {
-      return;
-    }
-    final reader = _reader;
-    if (reader == null) return;
-    final idx = _bgDownscaleQueue.removeFirst();
-    if (_bgDownscaleActive.contains(idx) || _bgDownscaleDone.contains(idx)) {
-      if (_bgDownscaleQueue.isNotEmpty) {
-        _launchNextDownscaleTask(sid);
-      }
-      return;
-    }
-
-    _bgDownscaleActive.add(idx);
-    reader.getPageResult(idx, prefetchNeighbors: false).then((res) {
-      _bgDownscaleActive.remove(idx);
-      if (sid == _bgDownscaleSession && res.bytes != null) {
-        _bgDownscaleDone.add(idx);
-      }
-      if (!mounted ||
-          sid != _bgDownscaleSession ||
-          !_settings.autoDownscale) {
-        return;
-      }
-      final maxWorkers = _settings.downscaleConcurrency.clamp(1, 6);
-      while (_bgDownscaleActive.length < maxWorkers &&
-          _bgDownscaleQueue.isNotEmpty) {
-        _launchNextDownscaleTask(sid);
-      }
-    }).catchError((_) {
-      _bgDownscaleActive.remove(idx);
-      if (mounted &&
-          sid == _bgDownscaleSession &&
-          _settings.autoDownscale &&
-          _bgDownscaleQueue.isNotEmpty) {
-        _launchNextDownscaleTask(sid);
-      }
-    });
+    _downscaleScheduler.schedule(
+      reader: _reader,
+      settings: _settings,
+      anchorPage: anchorPage,
+      totalPages: _totalPages,
+      isActive: () => mounted,
+    );
   }
 
   Future<void> _loadComic() async {
@@ -319,7 +223,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         _totalPages = reader.pageCount;
         _currentPage = savedPage;
         _pageNotifier.value = savedPage;
-        _verticalAnchorPage = savedPage;
         _loading = false;
       });
       await _savePage(savedPage);
@@ -913,7 +816,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                                       );
                                       return KeyedSubtree(
                                         key: key,
-                                        child: _StreamingComicPage(
+                                        child: StreamingComicPage(
                                           reader: _reader!,
                                           pageIndex: i,
                                           fit: BoxFit.fitWidth,
@@ -941,7 +844,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                                 if (_settings.autoDownscale) _scheduleFullDownscale(i);
                               },
                               itemBuilder: (_, i) => Center(
-                                child: _StreamingComicPage(
+                                child: StreamingComicPage(
                                   reader: _reader!,
                                   pageIndex: i,
                                   fit: BoxFit.contain,
@@ -1107,197 +1010,3 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 }
 
-class _StreamingComicPage extends StatefulWidget {
-  final ComicPageSource reader;
-  final int pageIndex;
-  final BoxFit fit;
-  final FilterQuality filterQuality;
-  final ComicSettings settings;
-  final int? decodeWidth;
-
-  const _StreamingComicPage({
-    required this.reader,
-    required this.pageIndex,
-    required this.fit,
-    required this.filterQuality,
-    required this.settings,
-    this.decodeWidth,
-  });
-
-  @override
-  State<_StreamingComicPage> createState() => _StreamingComicPageState();
-}
-
-class _StreamingComicPageState extends State<_StreamingComicPage> {
-  static final Map<String, double> _aspectRatios = {};
-  static final Map<String, Uint8List> _sharpenCache = {};
-  Uint8List? _syncBytes;
-  Future<({Uint8List? bytes, String? error})>? _future;
-
-  String get _ratioKey => '${widget.reader.sourceKey}:${widget.pageIndex}';
-  String get _sharpenKey =>
-      '$_ratioKey:${widget.settings.sharpenFilter.name}:${widget.settings.sharpenStrength.toStringAsFixed(1)}';
-
-  @override
-  void initState() {
-    super.initState();
-    _initData();
-  }
-
-  void _initData() {
-    if (widget.settings.sharpenEnabled) {
-      final sharp = _sharpenCache[_sharpenKey];
-      if (sharp != null) {
-        _syncBytes = sharp;
-        _future = null;
-        return;
-      }
-    } else {
-      final cached = widget.reader.getCachedPageSync(widget.pageIndex);
-      if (cached != null) {
-        _syncBytes = cached;
-        _future = null;
-        _recordRatio(cached);
-        return;
-      }
-    }
-    _syncBytes = null;
-    _future = _loadProcessed();
-  }
-
-  @override
-  void didUpdateWidget(covariant _StreamingComicPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.reader != widget.reader ||
-        oldWidget.pageIndex != widget.pageIndex ||
-        oldWidget.settings.sharpenEnabled != widget.settings.sharpenEnabled ||
-        oldWidget.settings.sharpenFilter != widget.settings.sharpenFilter ||
-        oldWidget.settings.sharpenStrength != widget.settings.sharpenStrength) {
-      _initData();
-    }
-  }
-
-  void _recordRatio(Uint8List bytes) {
-    if (_aspectRatios.containsKey(_ratioKey)) return;
-    () async {
-      try {
-        final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
-        final desc = await ui.ImageDescriptor.encoded(buf);
-        if (desc.height > 0) {
-          _aspectRatios[_ratioKey] = desc.width / desc.height;
-        }
-        desc.dispose();
-        buf.dispose();
-      } catch (_) {}
-    }();
-  }
-
-  static Future<Uint8List> _sharpenInIsolate(
-    Uint8List raw,
-    List<num> kernel,
-    double amount,
-  ) {
-    return Isolate.run(() {
-      final decoded = img.decodeImage(raw);
-      if (decoded == null) return raw;
-      final out = img.convolution(decoded, filter: kernel, amount: amount);
-      return Uint8List.fromList(img.encodeJpg(out, quality: 92));
-    });
-  }
-
-  Future<({Uint8List? bytes, String? error})> _loadProcessed() async {
-    final res = await widget.reader.getPageResult(widget.pageIndex);
-    final raw = res.bytes;
-    if (raw == null) return (bytes: null, error: res.error ?? '图片加载失败');
-    _recordRatio(raw);
-    if (!widget.settings.sharpenEnabled) return (bytes: raw, error: null);
-    final kernel = widget.settings.sharpenFilter.kernel;
-    final amount = widget.settings.sharpenStrength;
-    final result = await _sharpenInIsolate(raw, kernel, amount);
-    if (_sharpenCache.length > 24) {
-      _sharpenCache.remove(_sharpenCache.keys.first);
-    }
-    _sharpenCache[_sharpenKey] = result;
-    return (bytes: result, error: null);
-  }
-
-  Widget _buildPlaceholder() {
-    final ratio = widget.reader.pageRatios[widget.pageIndex] ?? _aspectRatios[_ratioKey] ?? 0.707;
-    if (widget.fit == BoxFit.fitWidth) {
-      return AspectRatio(
-        aspectRatio: ratio,
-        child: const Center(
-          child: CircularProgressIndicator(color: Colors.white54),
-        ),
-      );
-    }
-    return const SizedBox(
-      height: 320,
-      child: Center(
-        child: CircularProgressIndicator(color: Colors.white54),
-      ),
-    );
-  }
-
-  Widget _buildErrorBox(String reason) {
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.broken_image_outlined, color: Colors.redAccent, size: 42),
-          const SizedBox(height: 10),
-          Text(
-            '第 ${widget.pageIndex + 1} 页加载失败\n$reason',
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.redAccent, fontSize: 13),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () {
-              setState(() {
-                _syncBytes = null;
-                _future = _loadProcessed();
-              });
-            },
-            icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: const Text('重试'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMemoryImage(Uint8List bytes) {
-    return Image.memory(
-      bytes,
-      fit: widget.fit,
-      cacheWidth: widget.decodeWidth,
-      filterQuality: widget.filterQuality,
-      gaplessPlayback: true,
-      errorBuilder: (_, error, __) => _buildErrorBox('图片解码失败: $error'),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_syncBytes != null) {
-      return _buildMemoryImage(_syncBytes!);
-    }
-    return FutureBuilder<({Uint8List? bytes, String? error})>(
-      future: _future,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return _buildPlaceholder();
-        }
-        final res = snap.data;
-        if (res != null && res.bytes != null) {
-          return _buildMemoryImage(res.bytes!);
-        }
-        return _buildErrorBox(
-          res?.error ?? (snap.error?.toString() ?? '图片加载失败'),
-        );
-      },
-    );
-  }
-}

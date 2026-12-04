@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n_ext.dart';
 import '../models/browser_settings.dart';
 import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../models/smb_settings.dart';
 import '../services/app_database.dart';
+import '../services/locale_service.dart';
 import '../services/seek_preview_service.dart';
 import '../services/smb_service.dart';
 import '../services/smb_stream_proxy.dart';
@@ -46,7 +48,7 @@ class SettingsScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('清除缓存'),
+          title: Text(context.l10n.clearCacheTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -114,14 +116,59 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
+  String _langLabel(BuildContext context, AppLanguageMode mode) {
+    final l = context.l10n;
+    switch (mode) {
+      case AppLanguageMode.system:
+        return l.languageSystem;
+      case AppLanguageMode.zh:
+        return l.languageZh;
+      case AppLanguageMode.en:
+        return l.languageEn;
+    }
+  }
+
+  Future<void> _pickLanguage(BuildContext context) async {
+    final current = LocaleService.instance.mode;
+    final chosen = await showModalBottomSheet<AppLanguageMode>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                context.l10n.languageTitle,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const Divider(height: 1),
+            ...AppLanguageMode.values.map(
+              (m) => ListTile(
+                title: Text(_langLabel(context, m)),
+                trailing: m == current
+                    ? Icon(Icons.check,
+                        color: Theme.of(context).colorScheme.primary)
+                    : null,
+                onTap: () => Navigator.pop(ctx, m),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null) {
+      await LocaleService.instance.setMode(chosen);
+    }
+  }
+
   Future<void> _confirmClearAllHistory(BuildContext context) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('清空所有浏览记录'),
-        content: const Text(
-          '确定要清空所有视频播放进度、漫画阅读页数记录与最近访问历史吗？\n（不会删除任何本地或网络文件）',
-        ),
+        title: Text(context.l10n.clearAllHistoryTitle),
+        content: Text(context.l10n.clearAllHistoryConfirm),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -129,7 +176,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('确认清空'),
+            child: Text(context.l10n.confirmClear),
           ),
         ],
       ),
@@ -138,7 +185,7 @@ class SettingsScreen extends StatelessWidget {
     await AppDatabase.instance.clearAllHistory();
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已清空所有浏览记录')),
+        SnackBar(content: Text(context.l10n.clearAllHistoryDone)),
       );
     }
   }
@@ -180,7 +227,7 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('设置'),
+        title: Text(context.l10n.settingsTitle),
         automaticallyImplyLeading: !embedded,
       ),
       body: ListView(
@@ -191,8 +238,8 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 ListTile(
                   leading: const Icon(Icons.touch_app_rounded),
-                  title: const Text('手势设置'),
-                  subtitle: const Text('自定义单击、双击、长按与滑动手势'),
+                  title: Text(context.l10n.gestureSettingsTitle),
+                  subtitle: Text(context.l10n.gestureSettingsSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,
@@ -204,8 +251,8 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.play_circle_outline_rounded),
-                  title: const Text('播放设置'),
-                  subtitle: const Text('网络缓冲、缓存大小与退出缓冲控制'),
+                  title: Text(context.l10n.playbackSettingsTitle),
+                  subtitle: Text(context.l10n.playbackSettingsSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,
@@ -217,8 +264,8 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.view_agenda_outlined),
-                  title: const Text('列表与界面设置'),
-                  subtitle: const Text('列表缩略图大小与行间距调节'),
+                  title: Text(context.l10n.browserSettingsTitle),
+                  subtitle: Text(context.l10n.browserSettingsSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,
@@ -230,8 +277,8 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.menu_book_rounded),
-                  title: const Text('漫画设置'),
-                  subtitle: const Text('缩放算法、条漫分隔线与幻灯片间隔'),
+                  title: Text(context.l10n.comicSettingsTitle),
+                  subtitle: Text(context.l10n.comicSettingsSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,
@@ -243,8 +290,8 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.lan_outlined),
-                  title: const Text('SMB 网络设置'),
-                  subtitle: const Text('并发连接数、超时、预读块与加密参数'),
+                  title: Text(context.l10n.smbSettingsTitle),
+                  subtitle: Text(context.l10n.smbSettingsSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,
@@ -260,10 +307,21 @@ class SettingsScreen extends StatelessWidget {
           Card(
             child: Column(
               children: [
+                ValueListenableBuilder<Locale?>(
+                  valueListenable: LocaleService.instance.localeNotifier,
+                  builder: (ctx, _, __) => ListTile(
+                    leading: const Icon(Icons.language_rounded),
+                    title: Text(context.l10n.languageTitle),
+                    subtitle: Text(_langLabel(context, LocaleService.instance.mode)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _pickLanguage(context),
+                  ),
+                ),
+                const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.bug_report_outlined),
-                  title: const Text('调试日志'),
-                  subtitle: const Text('开启日志记录、实时查看与导出 .txt'),
+                  title: Text(context.l10n.logSettingsTitle),
+                  subtitle: Text(context.l10n.logSettingsSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,
@@ -273,23 +331,23 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.cleaning_services_outlined),
-                  title: const Text('清除缓存'),
-                  subtitle: const Text('选择清除缩略图或视频缓存'),
+                  title: Text(context.l10n.clearCacheTitle),
+                  subtitle: Text(context.l10n.clearCacheSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _showClearCacheDialog(context),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.history_toggle_off_rounded),
-                  title: const Text('清空所有浏览记录'),
-                  subtitle: const Text('清空视频播放进度、漫画页码与最近访问历史'),
+                  title: Text(context.l10n.clearAllHistoryTitle),
+                  subtitle: Text(context.l10n.clearAllHistorySub),
                   onTap: () => _confirmClearAllHistory(context),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.restore_rounded),
-                  title: const Text('一键恢复默认设置'),
-                  subtitle: const Text('重置手势、播放与 SMB 参数'),
+                  title: Text(context.l10n.resetDefaultsTitle),
+                  subtitle: Text(context.l10n.resetDefaultsSub),
                   onTap: () => _resetAllDefaults(context),
                 ),
               ],
@@ -301,7 +359,7 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 ListTile(
                   leading: const Icon(Icons.info_outline_rounded),
-                  title: const Text('关于'),
+                  title: Text(context.l10n.aboutTitle),
                   subtitle: const Text('PlayerXReader v1.0.2'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
@@ -312,8 +370,8 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.description_outlined),
-                  title: const Text('开源许可'),
-                  subtitle: const Text('查看核心组件与全部三方库许可协议'),
+                  title: Text(context.l10n.licensesTitle),
+                  subtitle: Text(context.l10n.licensesSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,

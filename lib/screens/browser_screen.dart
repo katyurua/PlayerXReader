@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../models/browser_settings.dart';
 import '../models/smb_server.dart';
@@ -722,7 +723,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.delete_outline_rounded),
-              title: Text(isComic ? '清除此文件的浏览记录' : '清除此文件的播放记录'),
+              title: Text(isComic ? context.l10n.clearThisComicHistory : context.l10n.clearThisVideoHistory),
               subtitle: Text(
                 item.name,
                 maxLines: 1,
@@ -733,9 +734,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
             ),
             ListTile(
               leading: const Icon(Icons.cleaning_services_outlined),
-              title: Text(isComic ? '清除当前目录中所有漫画的浏览记录' : '清除当前目录中所有视频的播放记录'),
-              subtitle: const Text(
-                '仅清除当前目录（不包含子目录）',
+              title: Text(isComic ? context.l10n.clearDirComicHistory : context.l10n.clearDirVideoHistory),
+              subtitle: Text(
+                context.l10n.onlyCurrentDirHint,
                 style: TextStyle(fontSize: 12),
               ),
               onTap: () => Navigator.pop(ctx, 'dir'),
@@ -771,9 +772,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(isComic ? '确认清除当前目录漫画记录' : '确认清除当前目录视频记录'),
+          title: Text(isComic ? context.l10n.confirmClearDirComic : context.l10n.confirmClearDirVideo),
           content: Text(
-            '确定要清除当前目录下 ${targetKeys.length} 个${isComic ? "漫画" : "视频"}文件的${isComic ? "浏览" : "播放"}记录吗？\n（仅清除当前目录，不会影响子目录和源文件）',
+            context.l10n.confirmClearDirBody(targetKeys.length, isComic ? context.l10n.comicKind : context.l10n.videoKind),
           ),
           actions: [
             TextButton(

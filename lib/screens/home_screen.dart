@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../models/browser_item.dart';
+import '../l10n/l10n_ext.dart';
 import '../models/smb_server.dart';
 import '../services/remote_server_repository.dart';
 import '../widgets/server_edit_dialog.dart';
@@ -76,26 +77,26 @@ class _HomeScreenState extends State<HomeScreen> {
             NavigationDestination(
               icon: Icon(Icons.dns_outlined, size: 28),
               selectedIcon: Icon(Icons.dns_rounded, size: 28),
-              label: '网络存储',
-              tooltip: '网络存储',
+              label: context.l10n.navNetwork,
+              tooltip: context.l10n.navNetwork,
             ),
             NavigationDestination(
               icon: Icon(Icons.smartphone_outlined, size: 28),
               selectedIcon: Icon(Icons.smartphone_rounded, size: 28),
-              label: '本地存储',
-              tooltip: '本地存储',
+              label: context.l10n.navLocal,
+              tooltip: context.l10n.navLocal,
             ),
             NavigationDestination(
               icon: Icon(Icons.history_outlined, size: 28),
               selectedIcon: Icon(Icons.history_rounded, size: 28),
-              label: '快捷记录',
-              tooltip: '快捷记录',
+              label: context.l10n.navHistory,
+              tooltip: context.l10n.navHistory,
             ),
             NavigationDestination(
               icon: Icon(Icons.settings_outlined, size: 28),
               selectedIcon: Icon(Icons.settings_rounded, size: 28),
-              label: '设置',
-              tooltip: '设置',
+              label: context.l10n.navSettings,
+              tooltip: context.l10n.navSettings,
             ),
           ],
         ),
@@ -179,7 +180,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('PlayerXReader · 网络存储'),
+        title: Text('PlayerXReader · ${context.l10n.navNetwork}'),
         actions: [
           IconButton(
             icon: const Icon(Icons.add_rounded),
@@ -203,7 +204,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                     TextButton.icon(
                       onPressed: () => _showServerDialog(),
                       icon: const Icon(Icons.add, size: 18),
-                      label: const Text('添加服务器'),
+                      label: Text(context.l10n.addServer),
                     ),
                   ],
                 ),
@@ -220,7 +221,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                             color: Theme.of(context).colorScheme.outline,
                           ),
                           const SizedBox(height: 12),
-                          const Text('还没有保存的网络存储服务器'),
+                          Text(context.l10n.noServers),
                           const SizedBox(height: 8),
                           FilledButton.tonal(
                             onPressed: () => _showServerDialog(),

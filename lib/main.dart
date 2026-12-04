@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+
+import 'l10n/generated/app_localizations.dart';
 import 'screens/home_screen.dart';
 import 'services/app_logger.dart';
+import 'services/locale_service.dart';
 import 'services/smb_stream_proxy.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   await AppLogger.instance.init();
+  await LocaleService.instance.load();
   await SmbStreamProxy.instance.start();
   runApp(const SmbVideoPlayerApp());
 }
@@ -17,21 +21,29 @@ class SmbVideoPlayerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'PlayerXReader',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorSchemeSeed: const Color(0xFF4F8EF7),
-        scaffoldBackgroundColor: const Color(0xFF0E1015),
-        cardColor: const Color(0xFF171A23),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF0E1015),
-          elevation: 0,
-        ),
-      ),
-      home: const HomeScreen(),
+    return ValueListenableBuilder<Locale?>(
+      valueListenable: LocaleService.instance.localeNotifier,
+      builder: (context, locale, _) {
+        return MaterialApp(
+          title: 'PlayerXReader',
+          debugShowCheckedModeBanner: false,
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.dark,
+            colorSchemeSeed: const Color(0xFF4F8EF7),
+            scaffoldBackgroundColor: const Color(0xFF0E1015),
+            cardColor: const Color(0xFF171A23),
+            appBarTheme: const AppBarTheme(
+              backgroundColor: Color(0xFF0E1015),
+              elevation: 0,
+            ),
+          ),
+          home: const HomeScreen(),
+        );
+      },
     );
   }
 }

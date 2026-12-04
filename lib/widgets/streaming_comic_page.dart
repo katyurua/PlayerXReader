@@ -1,0 +1,210 @@
+import 'dart:async';
+import 'dart:isolate';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:image/image.dart' as img;
+
+import '../models/comic_settings.dart';
+import '../services/streaming_zip_reader.dart';
+
+/// 原生漫画/图片单页渲染组件：支持同步内存命中、异步拉取、可选锐化滤镜、比例预占位与错误重试。
+class StreamingComicPage extends StatefulWidget {
+  final ComicPageSource reader;
+  final int pageIndex;
+  final BoxFit fit;
+  final FilterQuality filterQuality;
+  final ComicSettings settings;
+  final int? decodeWidth;
+
+  const StreamingComicPage({
+    super.key,
+    required this.reader,
+    required this.pageIndex,
+    required this.fit,
+    required this.filterQuality,
+    required this.settings,
+    this.decodeWidth,
+  });
+
+  @override
+  State<StreamingComicPage> createState() => _StreamingComicPageState();
+}
+
+class _StreamingComicPageState extends State<StreamingComicPage> {
+  static final Map<String, double> _aspectRatios = {};
+  static final Map<String, Uint8List> _sharpenCache = {};
+  Uint8List? _syncBytes;
+  Future<({Uint8List? bytes, String? error})>? _future;
+
+  String get _ratioKey => '${widget.reader.sourceKey}:${widget.pageIndex}';
+  String get _sharpenKey =>
+      '$_ratioKey:${widget.settings.sharpenFilter.name}:${widget.settings.sharpenStrength.toStringAsFixed(1)}';
+
+  @override
+  void initState() {
+    super.initState();
+    _initData();
+  }
+
+  void _initData() {
+    if (widget.settings.sharpenEnabled) {
+      final sharp = _sharpenCache[_sharpenKey];
+      if (sharp != null) {
+        _syncBytes = sharp;
+        _future = null;
+        return;
+      }
+    } else {
+      final cached = widget.reader.getCachedPageSync(widget.pageIndex);
+      if (cached != null) {
+        _syncBytes = cached;
+        _future = null;
+        _recordRatio(cached);
+        return;
+      }
+    }
+    _syncBytes = null;
+    _future = _loadProcessed();
+  }
+
+  @override
+  void didUpdateWidget(covariant StreamingComicPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reader != widget.reader ||
+        oldWidget.pageIndex != widget.pageIndex ||
+        oldWidget.settings.sharpenEnabled != widget.settings.sharpenEnabled ||
+        oldWidget.settings.sharpenFilter != widget.settings.sharpenFilter ||
+        oldWidget.settings.sharpenStrength != widget.settings.sharpenStrength) {
+      _initData();
+    }
+  }
+
+  void _recordRatio(Uint8List bytes) {
+    if (_aspectRatios.containsKey(_ratioKey)) return;
+    () async {
+      try {
+        final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
+        final desc = await ui.ImageDescriptor.encoded(buf);
+        if (desc.height > 0) {
+          _aspectRatios[_ratioKey] = desc.width / desc.height;
+        }
+        desc.dispose();
+        buf.dispose();
+      } catch (_) {}
+    }();
+  }
+
+  static Future<Uint8List> _sharpenInIsolate(
+    Uint8List raw,
+    List<num> kernel,
+    double amount,
+  ) {
+    return Isolate.run(() {
+      final decoded = img.decodeImage(raw);
+      if (decoded == null) return raw;
+      final out = img.convolution(decoded, filter: kernel, amount: amount);
+      return Uint8List.fromList(img.encodeJpg(out, quality: 92));
+    });
+  }
+
+  Future<({Uint8List? bytes, String? error})> _loadProcessed() async {
+    final res = await widget.reader.getPageResult(widget.pageIndex);
+    final raw = res.bytes;
+    if (raw == null) return (bytes: null, error: res.error ?? '图片加载失败');
+    _recordRatio(raw);
+    if (!widget.settings.sharpenEnabled) return (bytes: raw, error: null);
+    final kernel = widget.settings.sharpenFilter.kernel;
+    final amount = widget.settings.sharpenStrength;
+    final result = await _sharpenInIsolate(raw, kernel, amount);
+    if (_sharpenCache.length > 24) {
+      _sharpenCache.remove(_sharpenCache.keys.first);
+    }
+    _sharpenCache[_sharpenKey] = result;
+    return (bytes: result, error: null);
+  }
+
+  Widget _buildPlaceholder() {
+    final ratio = widget.reader.pageRatios[widget.pageIndex] ??
+        _aspectRatios[_ratioKey] ??
+        0.707;
+    if (widget.fit == BoxFit.fitWidth) {
+      return AspectRatio(
+        aspectRatio: ratio,
+        child: const Center(
+          child: CircularProgressIndicator(color: Colors.white54),
+        ),
+      );
+    }
+    return const SizedBox(
+      height: 320,
+      child: Center(
+        child: CircularProgressIndicator(color: Colors.white54),
+      ),
+    );
+  }
+
+  Widget _buildErrorBox(String reason) {
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.broken_image_outlined,
+              color: Colors.redAccent, size: 42),
+          const SizedBox(height: 10),
+          Text(
+            '第 ${widget.pageIndex + 1} 页加载失败\n$reason',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () {
+              setState(() {
+                _syncBytes = null;
+                _future = _loadProcessed();
+              });
+            },
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('重试'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMemoryImage(Uint8List bytes) {
+    return Image.memory(
+      bytes,
+      fit: widget.fit,
+      cacheWidth: widget.decodeWidth,
+      filterQuality: widget.filterQuality,
+      gaplessPlayback: true,
+      errorBuilder: (_, error, __) => _buildErrorBox('图片解码失败: $error'),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_syncBytes != null) {
+      return _buildMemoryImage(_syncBytes!);
+    }
+    return FutureBuilder<({Uint8List? bytes, String? error})>(
+      future: _future,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return _buildPlaceholder();
+        }
+        final res = snap.data;
+        if (res != null && res.bytes != null) {
+          return _buildMemoryImage(res.bytes!);
+        }
+        return _buildErrorBox(
+          res?.error ?? (snap.error?.toString() ?? '图片加载失败'),
+        );
+      },
+    );
+  }
+}

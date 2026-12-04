@@ -1,0 +1,130 @@
+{
+  "@@locale": "zh",
+  "appName": "PlayerXReader",
+  "navNetwork": "网络存储",
+  "navLocal": "本机存储",
+  "navHistory": "历史记录",
+  "navSettings": "设置",
+  "cancel": "取消",
+  "confirm": "确认",
+  "save": "保存",
+  "clear": "清除",
+  "retry": "重试",
+  "close": "关闭",
+  "delete": "删除",
+  "edit": "编辑",
+  "add": "添加",
+  "loading": "加载中...",
+  "emptyDir": "目录为空",
+  "recentVisits": "最近访问",
+  "recentPlays": "最近播放",
+  "addServer": "添加服务器",
+  "noServers": "尚未添加网络服务器",
+  "noServersHint": "点击右上角 + 添加 SMB 或 WebDAV 服务器",
+  "localStorageTitle": "本机存储",
+  "permissionRequired": "需要存储访问权限以浏览本机文件",
+  "grantPermission": "授予权限",
+  "historyTitle": "历史记录",
+  "settingsTitle": "设置",
+  "languageTitle": "语言 / Language",
+  "languageSystem": "跟随系统",
+  "languageZh": "简体中文",
+  "languageEn": "English",
+  "gestureSettingsTitle": "手势设置",
+  "gestureSettingsSub": "自定义单击、双击、长按与滑动手势",
+  "playbackSettingsTitle": "播放设置",
+  "playbackSettingsSub": "网络缓冲、缓存大小与拖动预览设置",
+  "browserSettingsTitle": "列表与界面设置",
+  "browserSettingsSub": "列表缩略图大小与行间距调节",
+  "comicSettingsTitle": "漫画设置",
+  "comicSettingsSub": "渲染模式、续读、缩放算法与 Downscale",
+  "smbSettingsTitle": "SMB 网络设置",
+  "smbSettingsSub": "并发连接数、超时、预读块与加密参数",
+  "logSettingsTitle": "调试日志",
+  "logSettingsSub": "开启日志记录、实时查看与导出 .txt",
+  "clearCacheTitle": "清除缓存",
+  "clearCacheSub": "选择清除缩略图、视频、漫画或预览缓存",
+  "clearAllHistoryTitle": "清空所有浏览记录",
+  "clearAllHistorySub": "清空视频播放进度、漫画页码与最近访问历史",
+  "clearAllHistoryConfirm": "确定要清空所有视频播放进度、漫画阅读页数记录与最近访问历史吗？\n（不会删除任何本地或网络文件）",
+  "clearAllHistoryDone": "已清空所有浏览记录",
+  "confirmClear": "确认清空",
+  "resetDefaultsTitle": "一键恢复默认设置",
+  "resetDefaultsSub": "重置手势、播放与 SMB 参数",
+  "resetDefaultsConfirm": "将恢复手势设置、播放网络设置与 SMB 参数为默认值，已保存的服务器不受影响。",
+  "resetDefaultsDone": "已恢复全部默认设置",
+  "aboutTitle": "关于",
+  "licensesTitle": "开源许可",
+  "licensesSub": "查看核心组件与全部三方库许可协议",
+  "clearThisComicHistory": "清除此文件的浏览记录",
+  "clearThisVideoHistory": "清除此文件的播放记录",
+  "clearDirComicHistory": "清除当前目录中所有漫画的浏览记录",
+  "clearDirVideoHistory": "清除当前目录中所有视频的播放记录",
+  "onlyCurrentDirHint": "仅清除当前目录（不包含子目录）",
+  "confirmClearDirComic": "确认清除当前目录漫画记录",
+  "confirmClearDirVideo": "确认清除当前目录视频记录",
+  "confirmClearDirBody": "确定要清除当前目录下 {count} 个{kind}文件的记录吗？\n（仅清除当前目录，不会影响子目录和源文件）",
+  "@confirmClearDirBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "comicKind": "漫画",
+  "videoKind": "视频",
+  "rememberComicPosTitle": "自动从上次位置继续阅读",
+  "rememberComicPosSub": "关闭时每次打开漫画均从第 1 页开始；开启则续读上次页数",
+  "verticalEngineTitle": "条漫渲染模式",
+  "verticalEngineNative": "原生模式",
+  "verticalEngineNativeDesc": "与左右翻页一致的 Flutter 原生渲染，支持缩放算法与锐化滤镜",
+  "verticalEngineWebview": "WebView 模式 (默认)",
+  "verticalEngineWebviewDesc": "将图片映射为本地 HTTP 地址，交由 Chromium WebView 渲染条漫",
+  "autoDownscaleTitle": "自动 Downscale 缩小大图",
+  "autoDownscaleSub": "拿到源文件后第一时间将短边超限图片缩小再缓存/渲染",
+  "downscaleTargetRes": "目标分辨率（以短边计）",
+  "downscaleTargetResSub": "{px}p（短边超过此值才处理）",
+  "@downscaleTargetResSub": {
+    "placeholders": {
+      "px": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleAlgoTitle": "Downscale 算法",
+  "downscaleFormatTitle": "Downscale 输出格式",
+  "downscaleQualityLabel": "JPEG 输出画质：{q}",
+  "@downscaleQualityLabel": {
+    "placeholders": {
+      "q": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleConcurrencyLabel": "并行 Downscale 任务数：{n} 路",
+  "@downscaleConcurrencyLabel": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "downscaleDebugTitle": "Downscale 调试悬浮层",
+  "downscaleDebugSub": "在阅读器叠加半透明灰底白字实时性能与日志面板",
+  "seekPreviewSpeedTitle": "进度条拖动预览（生成速度）",
+  "seekPreviewQualityTitle": "进度条预览采样档位",
+  "seekPreviewCacheLimitTitle": "拖动预览缓存空间上限",
+  "seekPreviewDebugTitle": "拖动预览调试悬浮层",
+  "seekPreviewDebugSub": "在播放界面叠加半透明灰底白字实时预览日志与性能统计",
+  "unsupportedFileTip": "暂不支持直接打开该格式文件：{name}",
+  "@unsupportedFileTip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
+}
