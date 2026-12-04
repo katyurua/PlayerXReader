@@ -884,8 +884,7 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
           const Icon(Icons.broken_image_outlined, color: Colors.redAccent, size: 42),
           const SizedBox(height: 10),
           Text(
-            '第 ${widget.pageIndex + 1} 页加载失败
-$reason',
+            '第 ${widget.pageIndex + 1} 页加载失败\n$reason',
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.redAccent, fontSize: 13),
           ),
