@@ -60,7 +60,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
               padding: const EdgeInsets.all(16),
               children: [
                 Text(
-                  '列表视图',
+                  context.l10n.listViewSection,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 6),
@@ -118,7 +118,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  '专辑视图',
+                  context.l10n.albumViewSection,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 6),
@@ -176,7 +176,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  '自动识别专辑文件夹',
+                  context.l10n.albumAutoFolderTitle,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 4),
@@ -205,7 +205,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    '关键词列表（每行一个，不区分大小写）',
+                                    context.l10n.albumKeywordsLabel,
                                     style:
                                         Theme.of(context).textTheme.bodySmall,
                                   ),
@@ -225,10 +225,9 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                               controller: _keywordsCtrl,
                               maxLines: 5,
                               minLines: 3,
-                              decoration: const InputDecoration(
-                                border: OutlineInputBorder(),
-                                hintText:
-                                    '例如：\nflac mp3\n[Hi-Res]\n*ost*\n/^album-\\d+/',
+                              decoration: InputDecoration(
+                                border: const OutlineInputBorder(),
+                                hintText: context.l10n.albumKeywordsHint,
                                 isDense: true,
                               ),
                               onChanged: (val) => _update(
@@ -241,8 +240,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         title: Text(context.l10n.albumMode2Title),
-                        subtitle: const Text(
-                            '打开文件夹时，若含有音频文件且不含视频文件，则判定为专辑文件夹'),
+                        subtitle: Text(context.l10n.albumMode2Sub),
                         value: _settings.autoAlbumByFilesEnabled,
                         onChanged: (v) => _update(
                           _settings.copyWith(autoAlbumByFilesEnabled: v),
@@ -325,39 +323,39 @@ class AlbumPatternHelpScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('关键词 / 通配符 / 正则说明')),
+      appBar: AppBar(title: Text(context.l10n.patternHelpTitle)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           _buildSection(
             context,
-            title: '1. 普通关键词与符号',
-            desc: '每行一条规则，默认不区分大小写，只要文件夹名称中包含该文字或符号即可匹配。',
-            examples: const [
-              ('flac mp3', '匹配包含 "FLAC MP3" 或 "flac mp3" 的文件夹'),
-              ('[Hi-Res]', '匹配包含 "[hi-res]" 的文件夹（方括号按普通符号处理）'),
-              ('OST', '匹配包含 "OST"、"ost"、"Game OST" 的文件夹'),
+            title: context.l10n.patternSec1Title,
+            desc: context.l10n.patternSec1Desc,
+            examples: [
+              ('flac mp3', context.l10n.patternSec1Ex1),
+              ('[Hi-Res]', context.l10n.patternSec1Ex2),
+              ('OST', context.l10n.patternSec1Ex3),
             ],
           ),
           _buildSection(
             context,
-            title: '2. 通配符（* 与 ?）',
-            desc: '规则中包含 * 或 ? 时自动按通配符匹配：\n• * 表示匹配任意数量（0 个或多个）任意字符\n• ? 表示匹配任意单个字符\n其他符号（如方括号、点号）会自动转义，可放心混用。',
-            examples: const [
-              ('*flac*', '匹配任意位置含有 flac 的文件夹'),
-              ('vol.?', '匹配 "Vol.1"、"vol.A" 等'),
-              ('*[24bit]*', '匹配包含 "[24bit]" 的文件夹'),
+            title: context.l10n.patternSec2Title,
+            desc: context.l10n.patternSec2Desc,
+            examples: [
+              ('*flac*', context.l10n.patternSec2Ex1),
+              ('vol.?', context.l10n.patternSec2Ex2),
+              ('*[24bit]*', context.l10n.patternSec2Ex3),
             ],
           ),
           _buildSection(
             context,
-            title: '3. 正则表达式',
-            desc: '支持三种写法（均不区分大小写）：\n• 用斜杠包裹：/表达式/\n• 添加前缀：regex:表达式\n• 使用行首 ^ 或行尾 \$ 锚点',
-            examples: const [
-              (r'/^OST-\d+/', '匹配以 "OST-" 加数字开头的文件夹，如 "OST-01"'),
-              (r'/(flac|dsd|ape)/', '匹配包含 flac、dsd 或 ape 的文件夹'),
-              (r'regex:\[\d{4}\]', '匹配包含四位年份方括号的文件夹，如 "[2026]"'),
-              (r'^专辑.*$', '匹配以 "专辑" 开头的文件夹'),
+            title: context.l10n.patternSec3Title,
+            desc: context.l10n.patternSec3Desc,
+            examples: [
+              (r'/^OST-\d+/', context.l10n.patternSec3Ex1),
+              (r'/(flac|dsd|ape)/', context.l10n.patternSec3Ex2),
+              (r'regex:\[\d{4}\]', context.l10n.patternSec3Ex3),
+              (context.l10n.patternSec3Ex4Pat, context.l10n.patternSec3Ex4),
             ],
           ),
         ],

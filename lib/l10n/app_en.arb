@@ -822,5 +822,30 @@
         "type": "String"
       }
     }
-  }
+  },
+  "albumKeywordsHint": "e.g.:\nflac mp3\n[Hi-Res]\n*ost*\n/^album-\\d+/",
+  "patternHelpTitle": "Keywords / Wildcards / Regex Guide",
+  "patternSec1Title": "1. Plain Keywords & Symbols",
+  "patternSec1Desc": "One rule per line, case-insensitive by default. Matches if the folder name contains the text or symbols.",
+  "patternSec1Ex1": "Matches folders containing \"FLAC MP3\" or \"flac mp3\"",
+  "patternSec1Ex2": "Matches folders containing \"[hi-res]\" (brackets treated literally)",
+  "patternSec1Ex3": "Matches \"OST\", \"ost\", \"Game OST\", etc.",
+  "patternSec2Title": "2. Wildcards (* and ?)",
+  "patternSec2Desc": "Rules containing * or ? use wildcard matching:\n• * matches 0 or more of any characters\n• ? matches any single character\nOther symbols (like brackets or dots) are escaped automatically.",
+  "patternSec2Ex1": "Matches folders containing flac anywhere",
+  "patternSec2Ex2": "Matches \"Vol.1\", \"vol.A\", etc.",
+  "patternSec2Ex3": "Matches folders containing \"[24bit]\"",
+  "patternSec3Title": "3. Regular Expressions",
+  "patternSec3Desc": "Three formats supported (case-insensitive):\n• Wrapped in slashes: /pattern/\n• Prefixed: regex:pattern\n• Anchored with ^ (start) or $ (end)",
+  "patternSec3Ex1": "Matches folders starting with \"OST-\" + digits, e.g. \"OST-01\"",
+  "patternSec3Ex2": "Matches folders containing flac, dsd, or ape",
+  "patternSec3Ex3": "Matches folders containing a 4-digit year in brackets, e.g. \"[2026]\"",
+  "patternSec3Ex4Pat": "^Album.*$",
+  "patternSec3Ex4": "Matches folders starting with \"Album\"",
+  "libMediaKitDesc": "Core video & audio playback engine (FFmpeg + mpv)",
+  "libSmb2Desc": "SMB 2.0 / 3.0 / 3.1.1 network share & AES-GCM encrypted transport",
+  "libFfmpegKitDesc": "Fast single-keyframe thumbnail extraction & stream probing",
+  "libNativeThumbDesc": "Fast native thumbnail extraction for local videos",
+  "libArchiveImageDesc": "Streaming CBZ/ZIP comic parser & image downscale/sharpening",
+  "libSecureStorageDesc": "Hardware-backed Android Keystore credential encryption"
 }

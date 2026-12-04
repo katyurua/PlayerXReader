@@ -823,5 +823,30 @@
         "type": "String"
       }
     }
-  }
+  },
+  "albumKeywordsHint": "例如：\nflac mp3\n[Hi-Res]\n*ost*\n/^album-\\d+/",
+  "patternHelpTitle": "关键词 / 通配符 / 正则说明",
+  "patternSec1Title": "1. 普通关键词与符号",
+  "patternSec1Desc": "每行一条规则，默认不区分大小写，只要文件夹名称中包含该文字或符号即可匹配。",
+  "patternSec1Ex1": "匹配包含 \"FLAC MP3\" 或 \"flac mp3\" 的文件夹",
+  "patternSec1Ex2": "匹配包含 \"[hi-res]\" 的文件夹（方括号按普通符号处理）",
+  "patternSec1Ex3": "匹配包含 \"OST\"、\"ost\"、\"Game OST\" 的文件夹",
+  "patternSec2Title": "2. 通配符（* 与 ?）",
+  "patternSec2Desc": "规则中包含 * 或 ? 时自动按通配符匹配：\n• * 表示匹配任意数量（0 个或多个）任意字符\n• ? 表示匹配任意单个字符\n其他符号（如方括号、点号）会自动转义，可放心混用。",
+  "patternSec2Ex1": "匹配任意位置含有 flac 的文件夹",
+  "patternSec2Ex2": "匹配 \"Vol.1\"、\"vol.A\" 等",
+  "patternSec2Ex3": "匹配包含 \"[24bit]\" 的文件夹",
+  "patternSec3Title": "3. 正则表达式",
+  "patternSec3Desc": "支持三种写法（均不区分大小写）：\n• 用斜杠包裹：/表达式/\n• 添加前缀：regex:表达式\n• 使用行首 ^ 或行尾 $ 锚点",
+  "patternSec3Ex1": "匹配以 \"OST-\" 加数字开头的文件夹，如 \"OST-01\"",
+  "patternSec3Ex2": "匹配包含 flac、dsd 或 ape 的文件夹",
+  "patternSec3Ex3": "匹配包含四位年份方括号的文件夹，如 \"[2026]\"",
+  "patternSec3Ex4Pat": "^专辑.*$",
+  "patternSec3Ex4": "匹配以 \"专辑\" 开头的文件夹",
+  "libMediaKitDesc": "视频与音频播放核心内核（FFmpeg + mpv）",
+  "libSmb2Desc": "SMB 2.0 / 3.0 / 3.1.1 网络共享协议与 AES-GCM 加密传输",
+  "libFfmpegKitDesc": "视频单关键帧极速缩略图抽取与流探测（libavformat + libavcodec + libswscale）",
+  "libNativeThumbDesc": "本地视频原生缩略图快速提取",
+  "libArchiveImageDesc": "CBZ / ZIP 流式漫画解析与图像锐化卷积滤镜",
+  "libSecureStorageDesc": "Android Keystore 硬件级 SMB 凭据密文存储"
 }
