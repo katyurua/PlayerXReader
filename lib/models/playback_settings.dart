@@ -38,8 +38,8 @@ class PlaybackSettings {
     this.thumbnailConcurrency = 1,
     this.backgroundPlayback = true,
     this.rememberAudioPosition = false,
-    this.seekPreviewLevel = SeekPreviewLevel.off,
-    this.seekPreviewQuality = SeekPreviewQuality.accurate,
+    this.seekPreviewLevel = SeekPreviewLevel.aggressive,
+    this.seekPreviewQuality = SeekPreviewQuality.performance,
     this.seekPreviewDebug = false,
     this.seekPreviewCacheMb = 1024,
     this.preferredAudioLangs = '',
@@ -105,11 +105,11 @@ class PlaybackSettings {
       rememberAudioPosition: json['rememberAudioPosition'] as bool? ?? false,
       seekPreviewLevel: SeekPreviewLevel.values.firstWhere(
         (m) => m.name == (json['seekPreviewLevel'] as String?),
-        orElse: () => SeekPreviewLevel.off,
+        orElse: () => SeekPreviewLevel.aggressive,
       ),
       seekPreviewQuality: SeekPreviewQuality.values.firstWhere(
         (m) => m.name == (json['seekPreviewQuality'] as String?),
-        orElse: () => SeekPreviewQuality.accurate,
+        orElse: () => SeekPreviewQuality.performance,
       ),
       seekPreviewDebug: json['seekPreviewDebug'] as bool? ?? false,
       seekPreviewCacheMb:

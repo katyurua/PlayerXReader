@@ -144,14 +144,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       final int savedPage;
       if (widget.isImageGallery) {
         reader = ImageFolderReader(widget.comics)
-          ..prefetchCount = _settings.prefetchPages
-          ..maxCacheBytes = _settings.cacheSizeMb * 1024 * 1024;
+          ..applySettings(_settings);
         savedPage = widget.initialIndex
             .clamp(0, reader.pageCount == 0 ? 0 : reader.pageCount - 1);
       } else {
         reader = await StreamingZipReader.open(_currentComic)
-          ..prefetchCount = _settings.prefetchPages
-          ..maxCacheBytes = _settings.cacheSizeMb * 1024 * 1024;
+          ..applySettings(_settings);
         final rawPage =
             await AppDatabase.instance.getComicPage(_currentComic.cacheKey);
         savedPage =
@@ -346,8 +344,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     final restartSlide =
         _slideshowActive && next.slideshowSeconds != _settings.slideshowSeconds;
     if (_reader != null) {
-      _reader!.prefetchCount = next.prefetchPages;
-      _reader!.maxCacheBytes = next.cacheSizeMb * 1024 * 1024;
+      _reader!.applySettings(next);
     }
     setState(() => _settings = next);
     await next.save();
@@ -446,6 +443,104 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   onChanged: (v) async {
                     await _updateSettings(
                         _settings.copyWith(sharpenStrength: v));
+                    setSheetState(() {});
+                  },
+                ),
+              ],
+              ],
+              const Divider(),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('自动 Downscale 缩小大图'),
+                subtitle: const Text('原始图像短边超过阈值时自动缩小后再渲染'),
+                value: _settings.autoDownscale,
+                onChanged: (v) async {
+                  await _updateSettings(_settings.copyWith(autoDownscale: v));
+                  setSheetState(() {});
+                },
+              ),
+              if (_settings.autoDownscale) ...[
+                Text('目标分辨率（以短边计）：${_settings.downscaleShortEdge}p'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: ComicSettings.downscaleShortEdgeOptions.map((px) {
+                    return ChoiceChip(
+                      label: Text('${px}p'),
+                      selected: _settings.downscaleShortEdge == px,
+                      onSelected: (_) async {
+                        await _updateSettings(
+                            _settings.copyWith(downscaleShortEdge: px));
+                        setSheetState(() {});
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                Text('Downscale 算法：${_settings.downscaleAlgorithm.label}'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: ComicDownscaleAlgorithm.values.map((alg) {
+                    return ChoiceChip(
+                      label: Text(alg.label),
+                      selected: _settings.downscaleAlgorithm == alg,
+                      onSelected: (_) async {
+                        await _updateSettings(
+                            _settings.copyWith(downscaleAlgorithm: alg));
+                        setSheetState(() {});
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                Text('输出格式：${_settings.downscaleFormat.label}'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: ComicDownscaleFormat.values.map((fmt) {
+                    return ChoiceChip(
+                      label: Text(fmt.name.toUpperCase()),
+                      selected: _settings.downscaleFormat == fmt,
+                      onSelected: (_) async {
+                        await _updateSettings(
+                            _settings.copyWith(downscaleFormat: fmt));
+                        setSheetState(() {});
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _settings.downscaleFormat == ComicDownscaleFormat.png
+                      ? 'JPEG 输出画质：${_settings.downscaleQuality}（当前为 PNG 无损模式，暂不生效）'
+                      : 'JPEG 输出画质：${_settings.downscaleQuality}',
+                ),
+                Slider(
+                  value: _settings.downscaleQuality.toDouble(),
+                  min: 30,
+                  max: 100,
+                  divisions: 14,
+                  label: '${_settings.downscaleQuality}',
+                  onChanged: (v) async {
+                    await _updateSettings(
+                        _settings.copyWith(downscaleQuality: v.round()));
+                    setSheetState(() {});
+                  },
+                ),
+                const SizedBox(height: 4),
+                Text('并行处理任务数：${_settings.downscaleConcurrency} 路'),
+                Slider(
+                  value: _settings.downscaleConcurrency.toDouble(),
+                  min: 1,
+                  max: 6,
+                  divisions: 5,
+                  label: '${_settings.downscaleConcurrency} 路',
+                  onChanged: (v) async {
+                    await _updateSettings(
+                        _settings.copyWith(downscaleConcurrency: v.round()));
                     setSheetState(() {});
                   },
                 ),

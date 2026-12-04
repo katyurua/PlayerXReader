@@ -234,6 +234,157 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           ),
                         ),
                       ],
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.photo_size_select_large_rounded),
+                        title: const Text('自动 Downscale 缩小大图'),
+                        subtitle: const Text('拿到源文件后第一时间将短边超限图片缩小再缓存/渲染'),
+                        value: _settings.autoDownscale,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(autoDownscale: v)),
+                      ),
+                      if (_settings.autoDownscale) ...[
+                        ListTile(
+                          title: const Text('目标分辨率（以短边计）'),
+                          subtitle: Text('${_settings.downscaleShortEdge}p（短边超过此值才处理）'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final chosen = await showModalBottomSheet<int>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: ComicSettings.downscaleShortEdgeOptions
+                                      .map(
+                                        (px) => ListTile(
+                                          title: Text('${px}p'),
+                                          trailing: _settings.downscaleShortEdge == px
+                                              ? const Icon(Icons.check)
+                                              : null,
+                                          onTap: () => Navigator.pop(ctx, px),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(
+                                  _settings.copyWith(downscaleShortEdge: chosen));
+                            }
+                          },
+                        ),
+                        ListTile(
+                          title: const Text('Downscale 算法'),
+                          subtitle: Text(_settings.downscaleAlgorithm.label),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final chosen = await showModalBottomSheet<ComicDownscaleAlgorithm>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: ComicDownscaleAlgorithm.values
+                                      .map(
+                                        (alg) => ListTile(
+                                          title: Text(alg.label),
+                                          subtitle: Text(
+                                            alg.desc,
+                                            style: const TextStyle(fontSize: 12),
+                                          ),
+                                          trailing: _settings.downscaleAlgorithm == alg
+                                              ? const Icon(Icons.check)
+                                              : null,
+                                          onTap: () => Navigator.pop(ctx, alg),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(
+                                  _settings.copyWith(downscaleAlgorithm: chosen));
+                            }
+                          },
+                        ),
+                        ListTile(
+                          title: const Text('Downscale 输出格式'),
+                          subtitle: Text(_settings.downscaleFormat.label),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final chosen = await showModalBottomSheet<ComicDownscaleFormat>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: ComicDownscaleFormat.values
+                                      .map(
+                                        (fmt) => ListTile(
+                                          title: Text(fmt.label),
+                                          subtitle: Text(
+                                            fmt.desc,
+                                            style: const TextStyle(fontSize: 12),
+                                          ),
+                                          trailing: _settings.downscaleFormat == fmt
+                                              ? const Icon(Icons.check)
+                                              : null,
+                                          onTap: () => Navigator.pop(ctx, fmt),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(
+                                  _settings.copyWith(downscaleFormat: chosen));
+                            }
+                          },
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _settings.downscaleFormat == ComicDownscaleFormat.png
+                                    ? 'JPEG 输出画质：${_settings.downscaleQuality}（PNG 无损模式下不生效）'
+                                    : 'JPEG 输出画质：${_settings.downscaleQuality}',
+                              ),
+                              Slider(
+                                value: _settings.downscaleQuality.toDouble(),
+                                min: 30,
+                                max: 100,
+                                divisions: 14,
+                                label: '${_settings.downscaleQuality}',
+                                onChanged: (v) => _update(
+                                    _settings.copyWith(downscaleQuality: v.round())),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('并行 Downscale 任务数：${_settings.downscaleConcurrency} 路'),
+                              Slider(
+                                value: _settings.downscaleConcurrency.toDouble(),
+                                min: 1,
+                                max: 6,
+                                divisions: 5,
+                                label: '${_settings.downscaleConcurrency} 路',
+                                onChanged: (v) => _update(
+                                    _settings.copyWith(downscaleConcurrency: v.round())),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

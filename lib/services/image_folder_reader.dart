@@ -3,6 +3,8 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import '../models/browser_item.dart';
+import '../models/comic_settings.dart';
+import 'comic_downscale_service.dart';
 import 'remote_server_repository.dart';
 import 'streaming_zip_reader.dart';
 
@@ -24,6 +26,23 @@ class ImageFolderReader implements ComicPageSource {
 
   @override
   int maxCacheBytes = 512 * 1024 * 1024;
+  ComicSettings _settings = const ComicSettings();
+
+  @override
+  void applySettings(ComicSettings settings) {
+    final changed = _settings.autoDownscale != settings.autoDownscale ||
+        _settings.downscaleShortEdge != settings.downscaleShortEdge ||
+        _settings.downscaleAlgorithm != settings.downscaleAlgorithm ||
+        _settings.downscaleFormat != settings.downscaleFormat ||
+        _settings.downscaleQuality != settings.downscaleQuality;
+    _settings = settings;
+    prefetchCount = settings.prefetchPages;
+    maxCacheBytes = settings.cacheSizeMb * 1024 * 1024;
+    if (changed) {
+      _memCache.clear();
+      pageRatios.clear();
+    }
+  }
 
   @override
   String get sourceKey => images.isEmpty ? 'gallery' : images.first.cacheKey;
@@ -75,11 +94,20 @@ class ImageFolderReader implements ComicPageSource {
         if (bytes == null || bytes.isEmpty) {
           return (bytes: null, error: '读取图片返回空数据 (${item.name})');
         }
+        final processed = await ComicDownscaleService.instance.processIfNeeded(
+          bytes,
+          enabled: _settings.autoDownscale,
+          targetShortEdge: _settings.downscaleShortEdge,
+          algorithm: _settings.downscaleAlgorithm,
+          concurrency: _settings.downscaleConcurrency,
+          format: _settings.downscaleFormat,
+          quality: _settings.downscaleQuality,
+        );
         if (_memCache.length >= _maxMemPages) {
           _memCache.remove(_memCache.keys.first);
         }
-        _memCache[index] = bytes;
-        return (bytes: bytes, error: null);
+        _memCache[index] = processed;
+        return (bytes: processed, error: null);
       } catch (e) {
         return (bytes: null, error: '加载失败 (${item.name}): $e');
       } finally {

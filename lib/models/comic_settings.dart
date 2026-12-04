@@ -19,6 +19,41 @@ enum ComicScaleAlgorithm {
   }
 }
 
+enum ComicDownscaleAlgorithm {
+  nearest('最快 (邻近插值 Nearest)', '速度极快、CPU 占用极低，适合快速浏览'),
+  linear('第二快 (双线性 Bilinear)', '速度很快且画面平滑，适合绝大多数漫画'),
+  bicubic('高质量 (双三次 Bicubic)', '细节更锐利平滑，兼顾画质与性能'),
+  lanczos('最高质量 (Lanczos-3)', '三阶 Sinc 卷积重采样，抗锯齿与网点还原最佳');
+
+  final String label;
+  final String desc;
+  const ComicDownscaleAlgorithm(this.label, this.desc);
+
+  static ComicDownscaleAlgorithm fromName(String? name) {
+    for (final v in ComicDownscaleAlgorithm.values) {
+      if (v.name == name) return v;
+    }
+    return ComicDownscaleAlgorithm.linear;
+  }
+}
+
+enum ComicDownscaleFormat {
+  jpeg('JPEG (体积小、编码最快)', '按下方画质参数压缩输出 JPEG，适合绝大多数漫画'),
+  png('PNG (无损、保留透明)', '无损输出并保留透明通道，体积较大'),
+  auto('自动 (透明用 PNG，其余 JPEG)', '检测到透明像素时输出 PNG，否则输出指定画质 JPEG');
+
+  final String label;
+  final String desc;
+  const ComicDownscaleFormat(this.label, this.desc);
+
+  static ComicDownscaleFormat fromName(String? name) {
+    for (final v in ComicDownscaleFormat.values) {
+      if (v.name == name) return v;
+    }
+    return ComicDownscaleFormat.jpeg;
+  }
+}
+
 enum ComicSharpenFilter {
   standard('标准锐化 (十字增强)', [0, -1, 0, -1, 5, -1, 0, -1, 0]),
   strong('强力锐化 (八邻域边缘)', [-1, -1, -1, -1, 9, -1, -1, -1, -1]),
@@ -39,6 +74,7 @@ enum ComicSharpenFilter {
 class ComicSettings {
   static const _prefsKey = 'comic_settings_v2';
   static const List<int> cacheSizeOptionsMb = [32, 64, 128, 256, 512, 1024, 2048];
+  static const List<int> downscaleShortEdgeOptions = [720, 900, 1080, 1440, 2160];
 
   final int verticalDividerPx; // 1..10
   final int slideshowSeconds; // 1..60
@@ -49,6 +85,14 @@ class ComicSettings {
   final ComicSharpenFilter sharpenFilter;
   final double sharpenStrength; // 0.1..2.0
 
+  // 自动 Downscale 设置
+  final bool autoDownscale;
+  final int downscaleShortEdge; // 以短边计，默认 1080
+  final ComicDownscaleAlgorithm downscaleAlgorithm;
+  final int downscaleConcurrency; // 并行任务数 1..6
+  final ComicDownscaleFormat downscaleFormat;
+  final int downscaleQuality; // 30..100, default 70
+
   const ComicSettings({
     this.verticalDividerPx = 2,
     this.slideshowSeconds = 5,
@@ -58,6 +102,12 @@ class ComicSettings {
     this.sharpenEnabled = false,
     this.sharpenFilter = ComicSharpenFilter.standard,
     this.sharpenStrength = 0.6,
+    this.autoDownscale = false,
+    this.downscaleShortEdge = 1080,
+    this.downscaleAlgorithm = ComicDownscaleAlgorithm.linear,
+    this.downscaleConcurrency = 2,
+    this.downscaleFormat = ComicDownscaleFormat.jpeg,
+    this.downscaleQuality = 70,
   });
 
   ComicSettings copyWith({
@@ -69,6 +119,12 @@ class ComicSettings {
     bool? sharpenEnabled,
     ComicSharpenFilter? sharpenFilter,
     double? sharpenStrength,
+    bool? autoDownscale,
+    int? downscaleShortEdge,
+    ComicDownscaleAlgorithm? downscaleAlgorithm,
+    int? downscaleConcurrency,
+    ComicDownscaleFormat? downscaleFormat,
+    int? downscaleQuality,
   }) {
     return ComicSettings(
       verticalDividerPx: (verticalDividerPx ?? this.verticalDividerPx).clamp(1, 10),
@@ -79,6 +135,12 @@ class ComicSettings {
       sharpenEnabled: sharpenEnabled ?? this.sharpenEnabled,
       sharpenFilter: sharpenFilter ?? this.sharpenFilter,
       sharpenStrength: (sharpenStrength ?? this.sharpenStrength).clamp(0.1, 2.0),
+      autoDownscale: autoDownscale ?? this.autoDownscale,
+      downscaleShortEdge: (downscaleShortEdge ?? this.downscaleShortEdge).clamp(480, 2160),
+      downscaleAlgorithm: downscaleAlgorithm ?? this.downscaleAlgorithm,
+      downscaleConcurrency: (downscaleConcurrency ?? this.downscaleConcurrency).clamp(1, 6),
+      downscaleFormat: downscaleFormat ?? this.downscaleFormat,
+      downscaleQuality: (downscaleQuality ?? this.downscaleQuality).clamp(30, 100),
     );
   }
 
@@ -91,6 +153,12 @@ class ComicSettings {
         'sharpenEnabled': sharpenEnabled,
         'sharpenFilter': sharpenFilter.name,
         'sharpenStrength': sharpenStrength,
+        'autoDownscale': autoDownscale,
+        'downscaleShortEdge': downscaleShortEdge,
+        'downscaleAlgorithm': downscaleAlgorithm.name,
+        'downscaleConcurrency': downscaleConcurrency,
+        'downscaleFormat': downscaleFormat.name,
+        'downscaleQuality': downscaleQuality,
       };
 
   factory ComicSettings.fromJson(Map<String, dynamic> json) {
@@ -103,6 +171,12 @@ class ComicSettings {
       sharpenEnabled: json['sharpenEnabled'] as bool? ?? false,
       sharpenFilter: ComicSharpenFilter.fromName(json['sharpenFilter'] as String?),
       sharpenStrength: ((json['sharpenStrength'] as num?)?.toDouble() ?? 0.6).clamp(0.1, 2.0),
+      autoDownscale: json['autoDownscale'] as bool? ?? false,
+      downscaleShortEdge: ((json['downscaleShortEdge'] as num?)?.toInt() ?? 1080).clamp(480, 2160),
+      downscaleAlgorithm: ComicDownscaleAlgorithm.fromName(json['downscaleAlgorithm'] as String?),
+      downscaleConcurrency: ((json['downscaleConcurrency'] as num?)?.toInt() ?? 2).clamp(1, 6),
+      downscaleFormat: ComicDownscaleFormat.fromName(json['downscaleFormat'] as String?),
+      downscaleQuality: ((json['downscaleQuality'] as num?)?.toInt() ?? 70).clamp(30, 100),
     );
   }
 

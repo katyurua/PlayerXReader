@@ -8,8 +8,10 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
+import '../models/comic_settings.dart';
 import '../utils/cache_key_utils.dart';
 import 'app_database.dart';
+import 'comic_downscale_service.dart';
 import 'remote_server_repository.dart';
 import 'smb_service.dart';
 
@@ -54,6 +56,7 @@ abstract class ComicPageSource {
   set prefetchCount(int value);
   int get maxCacheBytes;
   set maxCacheBytes(int value);
+  void applySettings(ComicSettings settings);
   Map<int, double> get pageRatios;
   Uint8List? getCachedPageSync(int index);
   Future<Uint8List?> getPage(int index, {bool prefetchNeighbors = true});
@@ -84,6 +87,23 @@ class StreamingZipReader implements ComicPageSource {
 
   int prefetchCount = 1;
   int maxCacheBytes = 1024 * 1024 * 1024;
+  ComicSettings _settings = const ComicSettings();
+
+  @override
+  void applySettings(ComicSettings settings) {
+    final changed = _settings.autoDownscale != settings.autoDownscale ||
+        _settings.downscaleShortEdge != settings.downscaleShortEdge ||
+        _settings.downscaleAlgorithm != settings.downscaleAlgorithm ||
+        _settings.downscaleFormat != settings.downscaleFormat ||
+        _settings.downscaleQuality != settings.downscaleQuality;
+    _settings = settings;
+    prefetchCount = settings.prefetchPages;
+    maxCacheBytes = settings.cacheSizeMb * 1024 * 1024;
+    if (changed) {
+      _memCache.clear();
+      pageRatios.clear();
+    }
+  }
   late final String _safeArchiveId;
 
   StreamingZipReader._(this.item, this.totalSize) {
@@ -443,7 +463,10 @@ class StreamingZipReader implements ComicPageSource {
 
   Future<File> _pageFile(int index) async {
     final dir = await _cacheDir();
-    return File(p.join(dir.path, '${_safeArchiveId}_p$index.img'));
+    final dsTag = _settings.autoDownscale
+        ? '_ds${_settings.downscaleShortEdge}_${_settings.downscaleAlgorithm.name}_${_settings.downscaleFormat.name}_q${_settings.downscaleQuality}'
+        : '';
+    return File(p.join(dir.path, '${_safeArchiveId}_p$index$dsTag.img'));
   }
 
   Future<void> _enforceDiskLimit() async {
@@ -537,6 +560,15 @@ class StreamingZipReader implements ComicPageSource {
         if (decoded.isEmpty) {
           return (bytes: null, error: '解压后图片数据为空 (${entry.name})');
         }
+        decoded = await ComicDownscaleService.instance.processIfNeeded(
+          decoded,
+          enabled: _settings.autoDownscale,
+          targetShortEdge: _settings.downscaleShortEdge,
+          algorithm: _settings.downscaleAlgorithm,
+          concurrency: _settings.downscaleConcurrency,
+          format: _settings.downscaleFormat,
+          quality: _settings.downscaleQuality,
+        );
         _putMem(index, decoded);
         unawaited(() async {
           try {
