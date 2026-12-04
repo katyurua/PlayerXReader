@@ -853,5 +853,66 @@
   "seekEngineFfmpeg": "FFmpeg 兼容模式（默认）",
   "seekEngineFfmpegDesc": "目前稳定流程：固定缩放尺寸 + 64MB 代理缓存，兼容所有编码与封装",
   "seekEngineNative": "Android 原生硬解模式（极速）",
-  "seekEngineNativeDesc": "使用系统 MediaMetadataRetriever 硬解最近关键帧并内存直出，速度更快发热更低；不兼容格式自动回退 FFmpeg"
+  "seekEngineNativeDesc": "使用系统 MediaMetadataRetriever 硬解最近关键帧并内存直出，速度更快发热更低；不兼容格式自动回退 FFmpeg",
+  "seekEngineFfmpegHybrid": "FFmpeg 兼容 + 两阶段混合模式",
+  "seekEngineFfmpegHybridDesc": "阶段1抽前24个全片锚点，阶段2用FFmpeg连续流式批抽剩余帧，吞吐极高（局域网流量略增）",
+  "seekEngineNativeHybrid": "Android 原生硬解 + 两阶段混合模式",
+  "seekEngineNativeHybridDesc": "阶段1抽前24个全片锚点，阶段2按时间轴顺序推进原生硬解，高缓存命中；不兼容自动回退FFmpeg",
+  "seekFixedScaleTitle": "固定缩放参数（仅 FFmpeg 模式）",
+  "seekFixedScaleSub": "首帧探测宽高后锁定固定 scale 参数，省去每帧滤镜求值（原生硬解无需此项）",
+  "proxyCacheMbTitle": "代理内存块缓存上限",
+  "proxyCacheMbSub": "{mb} MB（FFmpeg 与原生硬解共用，增大可提升容器头与索引命中率）",
+  "@proxyCacheMbSub": {
+    "placeholders": {
+      "mb": {
+        "type": "int"
+      }
+    }
+  },
+  "thumbNativeTitle": "缩略图使用 Android 原生硬解",
+  "thumbNativeSub": "默认关闭；开启后优先用系统硬解抽取目录视频缩略图，失败时自动无缝回退 FFmpeg",
+  "thumbDebugTitle": "缩略图调试悬浮层",
+  "thumbDebugSub": "在文件浏览器界面叠加半透明灰底白字实时缩略图提取日志与性能统计",
+  "thumbDebugLine1": "队列:{q} 并发:{active} | 内存:{mem} 磁盘:{disk}",
+  "@thumbDebugLine1": {
+    "placeholders": {
+      "q": {
+        "type": "int"
+      },
+      "active": {
+        "type": "int"
+      },
+      "mem": {
+        "type": "int"
+      },
+      "disk": {
+        "type": "int"
+      }
+    }
+  },
+  "thumbDebugLine2": "新生成 Native:{nat} FFmpeg:{ff} 失败:{fail}",
+  "@thumbDebugLine2": {
+    "placeholders": {
+      "nat": {
+        "type": "int"
+      },
+      "ff": {
+        "type": "int"
+      },
+      "fail": {
+        "type": "int"
+      }
+    }
+  },
+  "thumbDebugLine3": "均耗时:{avg}ms/张 末张:{last}ms",
+  "@thumbDebugLine3": {
+    "placeholders": {
+      "avg": {
+        "type": "String"
+      },
+      "last": {
+        "type": "int"
+      }
+    }
+  }
 }

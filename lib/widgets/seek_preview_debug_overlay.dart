@@ -69,7 +69,7 @@ class SeekPreviewDebugOverlay extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'PREVIEW DEBUG | ${s.status} | ${s.engine == SeekPreviewEngine.nativeRetriever ? "Native" : "FFmpeg"} / ${_qualityLabel(context, s.quality)} / ${_levelLabel(context, s.level)}',
+                          'PREVIEW DEBUG | ${s.status} | ${s.engine.name} / ${_qualityLabel(context, s.quality)} / ${_levelLabel(context, s.level)}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 4),

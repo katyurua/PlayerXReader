@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../models/browser_settings.dart';
+import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
 import '../services/app_database.dart';
 import '../services/media_history_service.dart';
@@ -14,6 +15,7 @@ import '../services/remote_server_repository.dart';
 import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/browser_item_cards.dart';
+import '../widgets/thumbnail_debug_overlay.dart';
 import 'comic_reader_screen.dart';
 import 'player_screen.dart';
 
@@ -91,6 +93,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   String? _error;
   _ViewMode _viewMode = _ViewMode.list;
   BrowserSettings _browserSettings = const BrowserSettings();
+  bool _thumbDebugOverlay = false;
   _DirSortConfig _sortConfig = const _DirSortConfig();
   static final Map<String, _DirSortConfig> _savedSortConfigs = {};
   static final Map<String, _ViewMode> _savedViewModes = {};
@@ -707,7 +710,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
             ),
           ],
         ),
-        body: _buildBody(),
+        body: Stack(
+        children: [
+          _buildBody(),
+          if (_thumbDebugOverlay) const ThumbnailDebugOverlay(),
+        ],
+      ),
       ),
     );
   }

@@ -57,9 +57,11 @@ class SeekPreviewDebugStats {
 }
 
 /// 进度条拖动预览服务（长边 240p 内存 + 异步磁盘持久化分层预生成）。
-/// 支持两种抽帧引擎：
-/// - `ffmpeg`（默认）：目前稳定工作的 FFmpeg 抽帧流程，并在首帧后锁定固定缩放尺寸减少滤镜表达式求值开销。
+/// 支持四种抽帧引擎：
+/// - `ffmpeg`（默认）：目前稳定工作的 FFmpeg 抽帧流程，可选首帧后锁定固定缩放尺寸。
 /// - `nativeRetriever`：Android 原生 `MediaMetadataRetriever` 硬解最近关键帧并内存直出 JPEG，不兼容时自动回退 FFmpeg。
+/// - `ffmpegHybrid`：FFmpeg 兼容 + 两阶段混合模式（阶段1抽24个全片锚点，阶段2流式批抽）。
+/// - `nativeHybrid`：Android 原生硬解 + 两阶段混合模式（阶段1抽24个全片锚点，阶段2时间轴顺序推进硬解）。
 class SeekPreviewService {
   SeekPreviewService._();
 
@@ -84,6 +86,7 @@ class SeekPreviewService {
   SeekPreviewQuality _currentQuality = SeekPreviewQuality.performance;
   SeekPreviewLevel _currentLevel = SeekPreviewLevel.aggressive;
   SeekPreviewEngine _currentEngine = SeekPreviewEngine.ffmpeg;
+  bool _useFixedScale = true;
   String? _fixedScaleFilter;
 
   int _diskLoadedCount = 0;
@@ -184,7 +187,7 @@ class SeekPreviewService {
 
   /// 从已生成 JPEG 字节的 SOF0..SOF3 头快速提取输出宽高，用于锁定后续帧的固定 scale 滤镜。
   void _tryLockFixedScaleFromJpeg(Uint8List b) {
-    if (_fixedScaleFilter != null || b.length < 24) return;
+    if (!_useFixedScale || _fixedScaleFilter != null || b.length < 24) return;
     if (b[0] != 0xFF || b[1] != 0xD8) return;
     int i = 2;
     while (i + 9 < b.length) {
@@ -486,12 +489,14 @@ class SeekPreviewService {
     required SeekPreviewLevel level,
     SeekPreviewQuality quality = SeekPreviewQuality.performance,
     SeekPreviewEngine engine = SeekPreviewEngine.ffmpeg,
+    bool fixedScale = true,
     int maxCacheMb = 1024,
   }) async {
     await stopAndClear();
     _currentLevel = level;
     _currentQuality = quality;
     _currentEngine = engine;
+    _useFixedScale = fixedScale;
     if (!item.isVideo || level == SeekPreviewLevel.off || durationMs <= 2000) {
       _statusText = level == SeekPreviewLevel.off ? '已关闭' : '无需预览';
       _emitDebugStats();
@@ -525,16 +530,12 @@ class SeekPreviewService {
       return;
     }
 
-    _pendingQueue
-      ..clear()
-      ..addAll(remainingOrder);
-
     final (workers, delayMs, startupDelayMs) = _levelParams(level);
     _statusText = '等待延迟启动(${startupDelayMs}ms)';
     _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路 (${engine.name})');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动拖动预览(${engine.name}/${quality.name}/${level.name}, $workers路): ${item.name}, 总帧数=$_totalFrames, 待生成=${_pendingQueue.length}',
+      '启动拖动预览(${engine.name}/${quality.name}/${level.name}, $workers路): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
     );
 
     await Future.delayed(Duration(milliseconds: startupDelayMs));
@@ -542,7 +543,6 @@ class SeekPreviewService {
 
     _extractStartMs = DateTime.now().millisecondsSinceEpoch;
     _statusText = _pausedForBuffering ? '缓冲让路暂停中' : '后台抽帧中';
-    _emitDebugStats();
 
     final isLocal = item.sourceType == MediaSourceType.local;
     final String src = isLocal
@@ -557,23 +557,127 @@ class SeekPreviewService {
 
     final tmp = await getTemporaryDirectory();
     final useNative =
-        engine == SeekPreviewEngine.nativeRetriever && Platform.isAndroid;
+        (engine == SeekPreviewEngine.nativeRetriever ||
+            engine == SeekPreviewEngine.nativeHybrid) &&
+        Platform.isAndroid;
+    final isHybrid = engine == SeekPreviewEngine.ffmpegHybrid ||
+        engine == SeekPreviewEngine.nativeHybrid;
 
-    final workerFutures = List.generate(
-      workers,
-      (wId) => _runWorker(
-        sid: sid,
-        workerId: wId,
-        src: src,
-        isLocal: isLocal,
-        useNative: useNative,
-        tmpDirPath: tmp.path,
-        cacheDirPath: videoDir.path,
-        delayMs: delayMs,
-        itemName: item.name,
-      ),
-    );
-    await Future.wait(workerFutures);
+    if (isHybrid && remainingOrder.length > 24) {
+      // 阶段 1：先按分层步长抽取前 24 个全片骨架锚点
+      final stage1 = remainingOrder.take(24).toList();
+      final stage2Raw = remainingOrder.skip(24).toList();
+      _pendingQueue
+        ..clear()
+        ..addAll(stage1);
+      _statusText = '阶段1: 骨架锚点(${stage1.length})';
+      _emitDebugStats();
+
+      await Future.wait(
+        List.generate(
+          workers,
+          (wId) => _runWorker(
+            sid: sid,
+            workerId: wId,
+            src: src,
+            isLocal: isLocal,
+            useNative: useNative,
+            tmpDirPath: tmp.path,
+            cacheDirPath: videoDir.path,
+            delayMs: delayMs,
+            itemName: item.name,
+          ),
+        ),
+      );
+      if (sid != _sessionId || !_running) return;
+
+      // 阶段 2：按模式执行顺序批抽 / 时间轴顺序推进
+      final stage2Remaining =
+          stage2Raw.where((idx) => !_memFrames.containsKey(idx)).toList()
+            ..sort();
+      if (stage2Remaining.isNotEmpty) {
+        if (engine == SeekPreviewEngine.ffmpegHybrid) {
+          _statusText = '阶段2: FFmpeg流式批抽';
+          _addDebugLog('进入阶段2 FFmpeg流式批抽 (${stage2Remaining.length}帧)');
+          await _runFfmpegStreamStage2(
+            sid: sid,
+            src: src,
+            tmpDirPath: tmp.path,
+            cacheDirPath: videoDir.path,
+            targetIndices: stage2Remaining,
+          );
+          // 如有流式未覆盖到的个别帧，放入兜底队列单帧补齐
+          final missed = stage2Remaining
+              .where((idx) => !_memFrames.containsKey(idx))
+              .toList();
+          if (missed.isNotEmpty && sid == _sessionId && _running) {
+            _pendingQueue
+              ..clear()
+              ..addAll(missed);
+            await Future.wait(
+              List.generate(
+                workers,
+                (wId) => _runWorker(
+                  sid: sid,
+                  workerId: wId,
+                  src: src,
+                  isLocal: isLocal,
+                  useNative: false,
+                  tmpDirPath: tmp.path,
+                  cacheDirPath: videoDir.path,
+                  delayMs: delayMs,
+                  itemName: item.name,
+                ),
+              ),
+            );
+          }
+        } else {
+          // nativeHybrid 阶段 2：已按时间升序排列，顺着时间轴推进原生硬解（高代理块缓存命中）
+          _statusText = '阶段2: 原生顺序硬解';
+          _addDebugLog('进入阶段2 原生顺序硬解 (${stage2Remaining.length}帧)');
+          _pendingQueue
+            ..clear()
+            ..addAll(stage2Remaining);
+          await Future.wait(
+            List.generate(
+              workers,
+              (wId) => _runWorker(
+                sid: sid,
+                workerId: wId,
+                src: src,
+                isLocal: isLocal,
+                useNative: useNative,
+                tmpDirPath: tmp.path,
+                cacheDirPath: videoDir.path,
+                delayMs: delayMs,
+                itemName: item.name,
+              ),
+            ),
+          );
+        }
+      }
+    } else {
+      _pendingQueue
+        ..clear()
+        ..addAll(remainingOrder);
+      _emitDebugStats();
+      await Future.wait(
+        List.generate(
+          workers,
+          (wId) => _runWorker(
+            sid: sid,
+            workerId: wId,
+            src: src,
+            isLocal: isLocal,
+            useNative: useNative,
+            tmpDirPath: tmp.path,
+            cacheDirPath: videoDir.path,
+            delayMs: delayMs,
+            itemName: item.name,
+          ),
+        ),
+      );
+    }
 
     await _diskWriteChain;
     unawaited(_enforceDiskQuota(maxCacheMb, activeDirName: dirName));
@@ -593,6 +697,116 @@ class SeekPreviewService {
         'PREVIEW',
         '预览抽帧结束: ${item.name}, 已缓存 ${_memFrames.length}/$_totalFrames 帧',
       );
+    }
+  }
+
+  /// 阶段 2（FFmpeg 混合流式批抽）：
+  /// 按连续时间段单次拉流输出 fps=1/interval 序列帧，同时边生成边读入内存并落盘。
+  Future<void> _runFfmpegStreamStage2({
+    required int sid,
+    required String src,
+    required String tmpDirPath,
+    required String cacheDirPath,
+    required List<int> targetIndices,
+  }) async {
+    if (targetIndices.isEmpty || _intervalSec <= 0) return;
+    final batchDir = Directory(p.join(tmpDirPath, '_pxr_stream_s$sid'));
+    if (await batchDir.exists()) {
+      await batchDir.delete(recursive: true).catchError((_) => batchDir);
+    }
+    await batchDir.create(recursive: true);
+
+    final startIdx = targetIndices.first;
+    final endIdx = targetIndices.last;
+    final startSec = startIdx * _intervalSec;
+    final durSec = max(1.0, (endIdx - startIdx + 1) * _intervalSec);
+    final fpsExpr = '1/${_intervalSec.toStringAsFixed(4)}';
+    final scalePart = _fixedScaleFilter ??
+        "scale='if(gte(iw,ih),240,-2)':'if(gte(iw,ih),-2,240)':flags=fast_bilinear,format=yuv420p";
+    final outPattern = p.join(batchDir.path, 'f_%05d.jpg');
+
+    final args = <String>[
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-fflags', '+nobuffer+discardcorrupt',
+      '-flags2', 'fast',
+      '-threads', '2',
+      '-skip_loop_filter', 'all',
+      '-skip_frame', 'nokey',
+      '-noaccurate_seek',
+      if (startSec > 0.2) ...['-ss', startSec.toStringAsFixed(2)],
+      '-t', durSec.toStringAsFixed(2),
+      '-i', src,
+      '-an', '-sn', '-dn',
+      '-vf', 'fps=$fpsExpr,$scalePart',
+      '-strict', 'unofficial',
+      '-q:v', '8',
+      '-y',
+      outPattern,
+    ];
+
+    final targetSet = targetIndices.toSet();
+    final consumed = <int>{};
+    bool ffmpegDone = false;
+    final sw = Stopwatch()..start();
+
+    Future<void> scanProduced({bool flushLast = false}) async {
+      if (!await batchDir.exists()) return;
+      final files = await batchDir
+          .list(followLinks: false)
+          .where((e) => e is File && e.path.endsWith('.jpg'))
+          .cast<File>()
+          .toList();
+      files.sort((a, b) => a.path.compareTo(b.path));
+      final limit = flushLast ? files.length : max(0, files.length - 1);
+      for (int i = 0; i < limit; i++) {
+        final f = files[i];
+        final name = p.basenameWithoutExtension(f.path);
+        final seq = int.tryParse(name.replaceFirst('f_', ''));
+        if (seq == null || consumed.contains(seq)) continue;
+        final mappedIdx = startIdx + seq - 1;
+        consumed.add(seq);
+        if (!targetSet.contains(mappedIdx) || _memFrames.containsKey(mappedIdx)) {
+          await f.delete().catchError((_) => f);
+          continue;
+        }
+        try {
+          final b = await f.readAsBytes();
+          if (b.length > 300 && sid == _sessionId && _running) {
+            _memFrames[mappedIdx] = b;
+            _memoryBytes += b.length;
+            _generatedCount++;
+            _lastFrameMs = max(1, sw.elapsedMilliseconds ~/ max(1, _generatedCount));
+            _totalExtractMs += _lastFrameMs;
+            _tryLockFixedScaleFromJpeg(b);
+            final targetFile = File(p.join(cacheDirPath, _frameFileName(mappedIdx)));
+            _enqueueDiskWrite(() async {
+              await targetFile.writeAsBytes(b, flush: false);
+            });
+          }
+        } catch (_) {}
+        await f.delete().catchError((_) => f);
+      }
+      _emitDebugStats();
+    }
+
+    final poller = Timer.periodic(const Duration(milliseconds: 450), (_) {
+      if (!ffmpegDone && sid == _sessionId && _running) {
+        unawaited(scanProduced());
+      }
+    });
+
+    try {
+      await FFmpegKit.executeWithArguments(args);
+    } finally {
+      ffmpegDone = true;
+      poller.cancel();
+      if (sid == _sessionId && _running) {
+        await scanProduced(flushLast: true);
+      }
+      if (await batchDir.exists()) {
+        await batchDir.delete(recursive: true).catchError((_) => batchDir);
+      }
     }
   }
 
@@ -640,6 +854,7 @@ class SeekPreviewService {
         if (sid != _sessionId || !_running || _pendingQueue.isEmpty) break;
 
         final idx = _pendingQueue.removeFirst();
+        if (_memFrames.containsKey(idx)) continue;
         final sec = idx * _intervalSec;
         final sw = Stopwatch()..start();
         Uint8List? bytes;
@@ -678,7 +893,7 @@ class SeekPreviewService {
           if (await outFile.exists()) {
             await outFile.delete().catchError((_) => outFile);
           }
-          final vf = _fixedScaleFilter ??
+          final vf = (_useFixedScale ? _fixedScaleFilter : null) ??
               "scale='if(gte(iw,ih),240,-2)':'if(gte(iw,ih),-2,240)':flags=fast_bilinear,format=yuv420p";
 
           final args = <String>[
@@ -799,6 +1014,10 @@ class SeekPreviewService {
           if (await f.exists()) {
             await f.delete().catchError((_) => f);
           }
+        }
+        final batchDir = Directory(p.join(tmp.path, '_pxr_stream_s$prevSid'));
+        if (await batchDir.exists()) {
+          await batchDir.delete(recursive: true).catchError((_) => batchDir);
         }
       } catch (_) {}
       AppLogger.instance.log('PREVIEW', '已停止后台预览抽帧并释放内存（已抽帧保留在磁盘缓存）');

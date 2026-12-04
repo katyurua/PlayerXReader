@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n_ext.dart';
 import '../../models/playback_settings.dart';
+import '../../services/smb_stream_proxy.dart';
 import '../../services/thumbnail_service.dart';
 
 class PlaybackSettingsScreen extends StatefulWidget {
@@ -382,6 +383,33 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       ),
                       const Divider(height: 1),
                       SwitchListTile(
+                        secondary: const Icon(Icons.aspect_ratio_rounded),
+                        title: Text(context.l10n.seekFixedScaleTitle),
+                        subtitle: Text(context.l10n.seekFixedScaleSub),
+                        value: _settings.seekPreviewFixedScale,
+                        onChanged: (v) => _update(
+                          _settings.copyWith(seekPreviewFixedScale: v),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.memory_outlined),
+                        title: Text(context.l10n.proxyCacheMbTitle),
+                        subtitle: Text(context.l10n.proxyCacheMbSub(_settings.proxyCacheMb)),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickIntOption(
+                          title: context.l10n.proxyCacheMbTitle,
+                          options: PlaybackSettings.proxyCacheOptionsMb,
+                          current: _settings.proxyCacheMb,
+                          unit: 'MB',
+                          onSelected: (v) async {
+                            await _update(_settings.copyWith(proxyCacheMb: v));
+                            await SmbStreamProxy.instance.reloadSettings();
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
                         secondary: const Icon(Icons.bug_report_outlined),
                         title: Text(context.l10n.seekPreviewDebugTitle),
                         subtitle: Text(context.l10n.seekPreviewDebugSub),
@@ -422,6 +450,29 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                               _settings.copyWith(thumbnailConcurrency: v),
                             );
                           },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.hardware_rounded),
+                        title: Text(context.l10n.thumbNativeTitle),
+                        subtitle: Text(context.l10n.thumbNativeSub),
+                        value: _settings.thumbNativeEngine,
+                        onChanged: (v) async {
+                          ThumbnailService.instance.setNativeEngine(v);
+                          await _update(
+                            _settings.copyWith(thumbNativeEngine: v),
+                          );
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.bug_report_outlined),
+                        title: Text(context.l10n.thumbDebugTitle),
+                        subtitle: Text(context.l10n.thumbDebugSub),
+                        value: _settings.thumbDebugOverlay,
+                        onChanged: (v) => _update(
+                          _settings.copyWith(thumbDebugOverlay: v),
                         ),
                       ),
                       const Divider(height: 1),

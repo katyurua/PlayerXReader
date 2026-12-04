@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:dart_smb2/dart_smb2.dart';
 import '../models/smb_server.dart';
+import '../models/playback_settings.dart';
 import '../models/smb_settings.dart';
 import 'app_logger.dart';
 import 'smb_service.dart';
@@ -22,7 +23,7 @@ class SmbStreamProxy {
 
   int _blockSize = 128 * 1024;
   int _readAheadBlocks = 2;
-  static const int _maxCachedBlocks = 512; // ~64 MB
+  int _maxCacheBytes = 64 * 1024 * 1024;
   final _blockCache = LinkedHashMap<String, Uint8List>();
   final _inFlightBlocks = <String, Future<Uint8List>>{};
   int _playbackGeneration = 0;
@@ -41,12 +42,17 @@ class SmbStreamProxy {
 
   Future<void> reloadSettings() async {
     final s = await SmbSettings.load();
+    final ps = await PlaybackSettings.load();
     final newSize = s.blockSizeKb * 1024;
     if (newSize != _blockSize) {
       _blockSize = newSize;
       _blockCache.clear();
     }
     _readAheadBlocks = s.readAheadBlocks;
+    _maxCacheBytes = ps.proxyCacheMb * 1024 * 1024;
+    while (estimatedCacheBytes > _maxCacheBytes && _blockCache.isNotEmpty) {
+      _blockCache.remove(_blockCache.keys.first);
+    }
   }
 
   int get estimatedCacheBytes {
@@ -137,7 +143,8 @@ class SmbStreamProxy {
               offset: offset,
               length: toRead,
             );
-      if (_blockCache.length >= _maxCachedBlocks) {
+      final maxBlocks = max(16, _maxCacheBytes ~/ _blockSize);
+      while (_blockCache.length >= maxBlocks && _blockCache.isNotEmpty) {
         _blockCache.remove(_blockCache.keys.first);
       }
       _blockCache[key] = bytes;

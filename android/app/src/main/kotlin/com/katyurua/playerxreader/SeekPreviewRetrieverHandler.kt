@@ -105,6 +105,62 @@ class SeekPreviewRetrieverHandler(messenger: BinaryMessenger) : MethodChannel.Me
                     }
                 }
             }
+            "extractSingleFrame" -> {
+                val source = call.argument<String>("source") ?: ""
+                val isLocal = call.argument<Boolean>("isLocal") ?: false
+                val timeUs = (call.argument<Number>("timeUs"))?.toLong() ?: 0L
+                val maxEdge = (call.argument<Number>("maxEdge"))?.toInt() ?: 320
+                val quality = (call.argument<Number>("quality"))?.toInt() ?: 80
+                executor.execute {
+                    val r = MediaMetadataRetriever()
+                    var bmp: Bitmap? = null
+                    var scaled: Bitmap? = null
+                    try {
+                        if (isLocal) {
+                            r.setDataSource(source)
+                        } else {
+                            r.setDataSource(source, HashMap<String, String>())
+                        }
+                        bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            r.getScaledFrameAtTime(
+                                timeUs,
+                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                maxEdge,
+                                maxEdge
+                            )
+                        } else {
+                            r.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        }
+                        if (bmp == null) {
+                            mainHandler.post { result.success(null) }
+                            return@execute
+                        }
+                        val outBmp: Bitmap = if (max(bmp.width, bmp.height) > maxEdge + 4) {
+                            val scale = maxEdge.toFloat() / max(bmp.width, bmp.height).toFloat()
+                            val w = max(2, (bmp.width * scale).roundToInt())
+                            val h = max(2, (bmp.height * scale).roundToInt())
+                            scaled = Bitmap.createScaledBitmap(bmp, w, h, true)
+                            scaled
+                        } else {
+                            bmp
+                        }
+                        val baos = ByteArrayOutputStream()
+                        outBmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(30, 95), baos)
+                        val bytes = baos.toByteArray()
+                        mainHandler.post { result.success(bytes) }
+                    } catch (_: Throwable) {
+                        mainHandler.post { result.success(null) }
+                    } finally {
+                        if (scaled != null && scaled != bmp) {
+                            scaled.recycle()
+                        }
+                        bmp?.recycle()
+                        try {
+                            r.release()
+                        } catch (_: Throwable) {}
+                    }
+                }
+            }
             "releasePrefix" -> {
                 val prefix = call.argument<String>("prefix") ?: ""
                 executor.execute {

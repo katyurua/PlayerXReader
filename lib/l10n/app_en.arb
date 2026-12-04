@@ -852,5 +852,66 @@
   "seekEngineFfmpeg": "FFmpeg Compatible (Default)",
   "seekEngineFfmpegDesc": "Stable FFmpeg path with fixed scale & 64MB proxy cache; widest format support",
   "seekEngineNative": "Android Native Hardware (Fast)",
-  "seekEngineNativeDesc": "Uses MediaMetadataRetriever hardware decode with zero temp file IO; auto-falls back to FFmpeg if unsupported"
+  "seekEngineNativeDesc": "Uses MediaMetadataRetriever hardware decode with zero temp file IO; auto-falls back to FFmpeg if unsupported",
+  "seekEngineFfmpegHybrid": "FFmpeg + Two-Stage Hybrid",
+  "seekEngineFfmpegHybridDesc": "Stage 1 grabs 24 global anchors; Stage 2 streams remaining frames in batches via FFmpeg",
+  "seekEngineNativeHybrid": "Android Native + Two-Stage Hybrid",
+  "seekEngineNativeHybridDesc": "Stage 1 grabs 24 global anchors; Stage 2 advances sequentially via hardware decode",
+  "seekFixedScaleTitle": "Lock Fixed Scale Filter (FFmpeg only)",
+  "seekFixedScaleSub": "Locks scale=WxH after frame 1 to skip expression parsing (not needed by native mode)",
+  "proxyCacheMbTitle": "Proxy Memory Block Cache",
+  "proxyCacheMbSub": "{mb} MB (shared by FFmpeg & Native; improves header/index cache hits)",
+  "@proxyCacheMbSub": {
+    "placeholders": {
+      "mb": {
+        "type": "int"
+      }
+    }
+  },
+  "thumbNativeTitle": "Use Android Native Decode for Thumbnails",
+  "thumbNativeSub": "Off by default; uses hardware MediaMetadataRetriever first and falls back to FFmpeg on failure",
+  "thumbDebugTitle": "Thumbnail Debug Overlay",
+  "thumbDebugSub": "Show translucent gray HUD with live thumbnail extraction stats and logs in file browser",
+  "thumbDebugLine1": "Queue:{q} Active:{active} | RAM:{mem} Disk:{disk}",
+  "@thumbDebugLine1": {
+    "placeholders": {
+      "q": {
+        "type": "int"
+      },
+      "active": {
+        "type": "int"
+      },
+      "mem": {
+        "type": "int"
+      },
+      "disk": {
+        "type": "int"
+      }
+    }
+  },
+  "thumbDebugLine2": "New Native:{nat} FFmpeg:{ff} Fail:{fail}",
+  "@thumbDebugLine2": {
+    "placeholders": {
+      "nat": {
+        "type": "int"
+      },
+      "ff": {
+        "type": "int"
+      },
+      "fail": {
+        "type": "int"
+      }
+    }
+  },
+  "thumbDebugLine3": "Avg:{avg}ms/thumb Last:{last}ms",
+  "@thumbDebugLine3": {
+    "placeholders": {
+      "avg": {
+        "type": "String"
+      },
+      "last": {
+        "type": "int"
+      }
+    }
+  }
 }

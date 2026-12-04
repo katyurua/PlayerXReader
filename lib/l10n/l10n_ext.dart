@@ -196,6 +196,10 @@ extension SeekPreviewEngineL10n on SeekPreviewEngine {
         return l.seekEngineFfmpeg;
       case SeekPreviewEngine.nativeRetriever:
         return l.seekEngineNative;
+      case SeekPreviewEngine.ffmpegHybrid:
+        return l.seekEngineFfmpegHybrid;
+      case SeekPreviewEngine.nativeHybrid:
+        return l.seekEngineNativeHybrid;
     }
   }
 
@@ -205,6 +209,10 @@ extension SeekPreviewEngineL10n on SeekPreviewEngine {
         return l.seekEngineFfmpegDesc;
       case SeekPreviewEngine.nativeRetriever:
         return l.seekEngineNativeDesc;
+      case SeekPreviewEngine.ffmpegHybrid:
+        return l.seekEngineFfmpegHybridDesc;
+      case SeekPreviewEngine.nativeHybrid:
+        return l.seekEngineNativeHybridDesc;
     }
   }
 }

@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
@@ -17,6 +19,38 @@ import 'media_history_service.dart';
 import 'remote_server_repository.dart';
 import 'smb_stream_proxy.dart';
 import 'streaming_zip_reader.dart';
+
+class ThumbnailDebugStats {
+  final String status;
+  final bool nativeEngine;
+  final int maxWorkers;
+  final int activeWorkers;
+  final int queuedTasks;
+  final int memoryHits;
+  final int diskHits;
+  final int nativeExtracted;
+  final int ffmpegExtracted;
+  final int failedCount;
+  final double avgExtractMs;
+  final int lastExtractMs;
+  final List<String> logs;
+
+  const ThumbnailDebugStats({
+    this.status = '空闲',
+    this.nativeEngine = false,
+    this.maxWorkers = 1,
+    this.activeWorkers = 0,
+    this.queuedTasks = 0,
+    this.memoryHits = 0,
+    this.diskHits = 0,
+    this.nativeExtracted = 0,
+    this.ffmpegExtracted = 0,
+    this.failedCount = 0,
+    this.avgExtractMs = 0,
+    this.lastExtractMs = 0,
+    this.logs = const [],
+  });
+}
 
 class _ThumbTask {
   final BrowserItem item;
@@ -48,6 +82,21 @@ class _ThumbTask {
 class ThumbnailService {
   ThumbnailService._();
   static final ThumbnailService instance = ThumbnailService._();
+  static const MethodChannel _nativeChannel =
+      MethodChannel('com.katyurua.playerxreader/seek_preview');
+
+  final ValueNotifier<ThumbnailDebugStats> debugStats = ValueNotifier(
+    const ThumbnailDebugStats(),
+  );
+  bool _useNativeEngine = false;
+  int _memHits = 0;
+  int _diskHits = 0;
+  int _nativeExtracted = 0;
+  int _ffmpegExtracted = 0;
+  int _failedCount = 0;
+  int _totalExtractMs = 0;
+  int _lastExtractMs = 0;
+  final List<String> _debugLogs = [];
 
   final _memoryCache = LinkedHashMap<String, Uint8List>();
   final _inFlight = <String, Future<Uint8List?>>{};
@@ -64,6 +113,46 @@ class ThumbnailService {
 
   int get currentGeneration => _generation;
   bool get isPausedForPlayback => _pausedForPlayback;
+
+  void _addDebugLog(String msg) {
+    final now = DateTime.now();
+    final hh = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
+    final ss = now.second.toString().padLeft(2, '0');
+    _debugLogs.add('[$hh:$mm:$ss] $msg');
+    if (_debugLogs.length > 7) {
+      _debugLogs.removeAt(0);
+    }
+    _emitDebugStats();
+  }
+
+  void _emitDebugStats() {
+    final totalDone = _nativeExtracted + _ffmpegExtracted;
+    final avg = totalDone > 0 ? _totalExtractMs / totalDone : 0.0;
+    final st = _pausedForPlayback
+        ? '播放暂停'
+        : (_activeWorkers > 0 || _taskQueue.isNotEmpty ? '提取中' : '空闲');
+    debugStats.value = ThumbnailDebugStats(
+      status: st,
+      nativeEngine: _useNativeEngine,
+      maxWorkers: _maxWorkers,
+      activeWorkers: _activeWorkers,
+      queuedTasks: _taskQueue.length,
+      memoryHits: _memHits,
+      diskHits: _diskHits,
+      nativeExtracted: _nativeExtracted,
+      ffmpegExtracted: _ffmpegExtracted,
+      failedCount: _failedCount,
+      avgExtractMs: avg,
+      lastExtractMs: _lastExtractMs,
+      logs: List.unmodifiable(_debugLogs),
+    );
+  }
+
+  void setNativeEngine(bool enabled) {
+    _useNativeEngine = enabled;
+    _emitDebugStats();
+  }
 
   void markVisible(String key) {
     _visibleKeys.add(key);
@@ -547,7 +636,10 @@ class ThumbnailService {
   }
 
   Future<void> _pumpQueue() async {
-    _maxWorkers = (await PlaybackSettings.load()).thumbnailConcurrency;
+    final ps = await PlaybackSettings.load();
+    _maxWorkers = ps.thumbnailConcurrency;
+    _useNativeEngine = ps.thumbNativeEngine;
+    _emitDebugStats();
     while (_activeWorkers < _maxWorkers && _taskQueue.isNotEmpty) {
       final task = _taskQueue.removeFirst();
       _activeWorkers++;
@@ -573,7 +665,23 @@ class ThumbnailService {
       final progress = await MediaHistoryService.instance.getProgress(key);
       final posMs = task.forceAtMs ?? progress.positionMs;
 
-      final bytes = await _extractWithFfmpeg(
+      Uint8List? bytes;
+      bool usedNative = false;
+      if (_useNativeEngine && Platform.isAndroid && !task.isFallback) {
+        bytes = await _extractWithNative(
+          item,
+          targetGen,
+          atMs: posMs,
+          knownDurationMs: progress.durationMs,
+        );
+        if (bytes != null && bytes.length > 500) {
+          usedNative = true;
+        } else {
+          _addDebugLog('Native失败->FFmpeg兜底: ${item.name}');
+        }
+      }
+
+      bytes ??= await _extractWithFfmpeg(
         item,
         targetGen,
         atMs: posMs,
@@ -585,9 +693,20 @@ class ThumbnailService {
         _failedKeys.remove(key);
         _putMemory(key, bytes);
         unawaited(_writeToDisk(key, bytes, overwrite: task.forceAtMs != null));
+        final costMs = task.stopwatch.elapsedMilliseconds;
+        _lastExtractMs = costMs;
+        _totalExtractMs += costMs;
+        if (usedNative) {
+          _nativeExtracted++;
+        } else {
+          _ffmpegExtracted++;
+        }
+        _addDebugLog(
+          '${usedNative ? "Native" : (task.isFallback ? "FFmpeg(兜底)" : "FFmpeg")} ${costMs}ms ${bytes.length ~/ 1024}KB ${item.name}',
+        );
         AppLogger.instance.log(
           'THUMB',
-          'FFmpeg${task.isFallback ? "(Fallback)" : ""} 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${task.stopwatch.elapsedMilliseconds}ms)',
+          '${usedNative ? "Native" : "FFmpeg"}${task.isFallback ? "(Fallback)" : ""} 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${costMs}ms)',
         );
         if (!task.completer.isCompleted) task.completer.complete(bytes);
       } else if (!task.isFallback &&
@@ -603,6 +722,8 @@ class ThumbnailService {
       } else {
         if (targetGen == _generation && !_pausedForPlayback) {
           _failedKeys.add(key);
+          _failedCount++;
+          _addDebugLog('失败: ${item.name}');
         }
         AppLogger.instance.log(
           'THUMB',
@@ -636,6 +757,7 @@ class ThumbnailService {
         _inFlight.remove(key);
       }
       _activeWorkers = (_activeWorkers - 1).clamp(0, _maxWorkers);
+      _emitDebugStats();
       unawaited(_pumpQueue());
     }
   }
@@ -656,6 +778,49 @@ class ThumbnailService {
     } finally {
       await reader?.close();
     }
+  }
+
+  Future<Uint8List?> _extractWithNative(
+    BrowserItem item,
+    int targetGen, {
+    int atMs = 0,
+    int knownDurationMs = 0,
+  }) async {
+    if (targetGen != _generation || _pausedForPlayback || !Platform.isAndroid) {
+      return null;
+    }
+    final isLocal = item.sourceType == MediaSourceType.local;
+    final String src = isLocal
+        ? item.path
+        : SmbStreamProxy.instance.buildUrl(
+            serverId: item.smbServerId!,
+            smbPath: item.path,
+            size: item.size,
+            isThumbnail: true,
+            isWebDav: item.sourceType == MediaSourceType.webdav,
+          );
+    final int timeUs;
+    if (atMs > 0) {
+      timeUs = atMs * 1000;
+    } else if (knownDurationMs > 6000) {
+      timeUs = (knownDurationMs * 0.5).round() * 1000;
+    } else {
+      timeUs = 3000000; // 3s 处避开黑场片头
+    }
+    try {
+      final res = await _nativeChannel.invokeMethod<Uint8List>(
+        'extractSingleFrame',
+        {
+          'source': src,
+          'isLocal': isLocal,
+          'timeUs': timeUs,
+          'maxEdge': 320,
+          'quality': 80,
+        },
+      );
+      if (res != null && res.length > 500) return res;
+    } catch (_) {}
+    return null;
   }
 
   Future<Uint8List?> _extractWithFfmpeg(
