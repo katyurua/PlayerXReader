@@ -99,6 +99,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   double _dragAccumulatedDx = 0.0;
   Duration _dragStartPosition = Duration.zero;
   Duration _dragTargetPosition = Duration.zero;
+  double _dragSignedDeltaMs = 0.0;
+  double _dragSmoothedSpeed = 0.45;
   DateTime _lastDragTime = DateTime.now();
   Timer? _seekDebounceTimer;
 
@@ -426,7 +428,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       }
     }));
     _subs.add(_player.stream.buffering.listen((b) {
-      SeekPreviewService.instance.setBufferingPaused(b || _isSliderDragging);
+      SeekPreviewService.instance.setBufferingPaused(b || _isSliderDragging || (_isDraggingSeek && _seekDragActive));
       if (mounted) setState(() => _isBuffering = b);
     }));
 
@@ -803,32 +805,52 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   /// - `4.x`：跳过全部 B 帧（`bidir`），进一步减轻解码压力
   /// - `>= 6.0x`：仅解码关键帧（`nonkey`），保障超高倍速流畅度
   Future<void> _applyPlaybackRate(double rate) async {
-    await _player.setRate(rate);
+    final String skipFrame;
+    final String frameDrop;
+    if (rate >= 6.0) {
+      skipFrame = 'nonkey';
+      frameDrop = 'decoder+vo';
+    } else if (rate >= 4.0) {
+      skipFrame = 'bidir';
+      frameDrop = 'decoder+vo';
+    } else if (rate >= 2.5) {
+      skipFrame = 'nonref';
+      frameDrop = 'decoder+vo';
+    } else {
+      skipFrame = 'default';
+      frameDrop = 'vo';
+    }
+
     if (_player.platform is NativePlayer) {
       final native = _player.platform as NativePlayer;
-      final String skipFrame;
-      final String frameDrop;
-      if (rate >= 6.0) {
-        skipFrame = 'nonkey';
-        frameDrop = 'decoder+vo';
-      } else if (rate >= 4.0) {
-        skipFrame = 'bidir';
-        frameDrop = 'decoder+vo';
-      } else if (rate >= 2.5) {
-        skipFrame = 'nonref';
-        frameDrop = 'decoder+vo';
-      } else {
-        skipFrame = 'default';
-        frameDrop = 'vo';
-      }
+      final speedStr = rate.toStringAsFixed(2);
       try {
-        await native.setProperty('vd-lavc-skipframe', skipFrame);
-        await native.setProperty('framedrop', frameDrop);
-      } catch (_) {}
-      AppLogger.instance.log(
-        'PLAYER',
-        '设置倍速 ${formatPlaybackSpeed(rate)} -> 跳帧策略: $skipFrame ($frameDrop)',
-      );
+        if (rate < 2.5) {
+          await native.setProperty('vd-lavc-skipframe', skipFrame);
+          await native.setProperty('framedrop', frameDrop);
+        }
+        await native.setProperty('speed', speedStr);
+        await _player.setRate(rate);
+        if (rate >= 2.5) {
+          await native.setProperty('vd-lavc-skipframe', skipFrame);
+          await native.setProperty('framedrop', frameDrop);
+        }
+        final actualStr = await native.getProperty('speed');
+        final actual = double.tryParse(actualStr.trim());
+        if (actual == null || (actual - rate).abs() > 0.02) {
+          await native.setProperty('speed', speedStr);
+          await _player.setRate(rate);
+        }
+        AppLogger.instance.log(
+          'PLAYER',
+          '设置倍速 ${formatPlaybackSpeed(rate)} (actual=$actualStr) -> 跳帧策略: $skipFrame ($frameDrop)',
+        );
+      } catch (e) {
+        await _player.setRate(rate);
+        AppLogger.instance.log('PLAYER', '设置倍速异常回退 setRate($rate): $e');
+      }
+    } else {
+      await _player.setRate(rate);
     }
   }
 
@@ -1020,6 +1042,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
+  String _fmtSwipePreviewLabel(Duration target, Duration start) {
+    final diffSec = (target - start).inSeconds;
+    final sign = diffSec >= 0 ? '+' : '';
+    return '${_fmt(target)} ($sign${diffSec}s)';
+  }
+
   Future<void> _exitPlayer() async {
     if (_isExiting) return;
     _isExiting = true;
@@ -1195,6 +1223,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     _isDraggingSeek = true;
                     _seekDragActive = false;
                     _dragAccumulatedDx = 0.0;
+                    _dragSignedDeltaMs = 0.0;
+                    _dragSmoothedSpeed = 0.45;
                     _wasPlayingBeforeSeekDrag = false;
                     _dragStartPosition = _position;
                     _dragTargetPosition = _position;
@@ -1204,6 +1234,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     if (!_isDraggingSeek || _duration.inMilliseconds <= 0) {
                       return;
                     }
+                    final previewEnabled =
+                        _playbackSettings.seekPreviewLevel != SeekPreviewLevel.off &&
+                            _currentItem.isVideo;
                     if (!_seekDragActive) {
                       _dragAccumulatedDx += details.delta.dx;
                       if (_dragAccumulatedDx.abs() < _seekDragThresholdPx) {
@@ -1214,8 +1247,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       if (_wasPlayingBeforeSeekDrag) {
                         _player.pause();
                       }
+                      SeekPreviewService.instance.setBufferingPaused(true);
                       _dragStartPosition = _position;
                       _dragTargetPosition = _position;
+                      _dragSignedDeltaMs = 0.0;
+                      _dragSmoothedSpeed = 0.45;
                       _lastDragTime = DateTime.now();
                     }
 
@@ -1224,35 +1260,43 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     _lastDragTime = now;
 
                     final fracDx = details.delta.dx / size.width;
-                    final speedScreenPerSec = fracDx.abs() / (dtMs / 1000.0);
+                    final instantSpeed = fracDx.abs() / (dtMs / 1000.0);
+                    _dragSmoothedSpeed =
+                        _dragSmoothedSpeed * 0.65 + instantSpeed * 0.35;
 
-                    // Instantaneous adaptive granularity:
-                    // - Slow (<0.25 screen/s): fine-grained ~25s per screen width
-                    // - Medium (0.25..0.9 screen/s): smooth ramp
-                    // - Fast (>=0.9 screen/s): up to 50% of total duration per screen width
-                    final totalSec = _duration.inSeconds.toDouble();
-                    final double spanPerScreen;
-                    if (speedScreenPerSec < 0.25) {
-                      spanPerScreen = 25.0;
-                    } else if (speedScreenPerSec < 0.9) {
-                      final t = (speedScreenPerSec - 0.25) / 0.65;
-                      final fastSpan = (totalSec * 0.45).clamp(60.0, 1800.0);
-                      spanPerScreen = 25.0 + t * (fastSpan - 25.0);
-                    } else {
-                      spanPerScreen = (totalSec * 0.50).clamp(90.0, 2400.0);
-                    }
+                    // 单次滑动最大跳转范围为视频总时长的 2%，线性速度增益区间 [0.45, 1.35]：
+                    // 慢速微调精细线性，快速滑动约半屏即可达 2% 上限。
+                    final totalMs = _duration.inMilliseconds;
+                    final maxSwipeDeltaMs = (totalMs * 0.02).round().clamp(1, totalMs);
+                    final baseSpanMs = maxSwipeDeltaMs / 0.65;
+                    final speedT = ((_dragSmoothedSpeed - 0.08) / 1.12).clamp(0.0, 1.0);
+                    final gain = 0.45 + 0.90 * speedT;
 
-                    final deltaMs = (fracDx * spanPerScreen * 1000).round();
-                    final nextMs = (_dragTargetPosition.inMilliseconds + deltaMs)
-                        .clamp(0, _duration.inMilliseconds);
+                    final stepMs = fracDx * baseSpanMs * gain;
+                    _dragSignedDeltaMs = (_dragSignedDeltaMs + stepMs)
+                        .clamp(-maxSwipeDeltaMs.toDouble(), maxSwipeDeltaMs.toDouble());
+                    final nextMs = (_dragStartPosition.inMilliseconds +
+                            _dragSignedDeltaMs.round())
+                        .clamp(0, totalMs);
                     _dragTargetPosition = Duration(milliseconds: nextMs);
                     final diffSec =
                         (_dragTargetPosition - _dragStartPosition).inSeconds;
                     final sign = diffSec >= 0 ? '+' : '';
+                    final memFrame = previewEnabled
+                        ? SeekPreviewService.instance
+                            .getFrameForPositionMs(_dragTargetPosition.inMilliseconds)
+                        : null;
                     setState(() {
                       _position = _dragTargetPosition;
-                      _gestureHint =
-                          '${_fmt(_dragTargetPosition)} / ${_fmt(_duration)} ($sign${diffSec}s)';
+                      if (previewEnabled) {
+                        if (memFrame != null) {
+                          _seekPreviewBytes = memFrame;
+                        }
+                        _gestureHint = null;
+                      } else {
+                        _gestureHint =
+                            '${_fmt(_dragTargetPosition)} / ${_fmt(_duration)} ($sign${diffSec}s)';
+                      }
                     });
                   },
                   onHorizontalDragEnd: (_) {
@@ -1263,7 +1307,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       _isDraggingSeek = false;
                       _seekDragActive = false;
                       _dragAccumulatedDx = 0.0;
+                      _dragSignedDeltaMs = 0.0;
                       _wasPlayingBeforeSeekDrag = false;
+                      SeekPreviewService.instance.setBufferingPaused(false);
                       if (wasActive) {
                         _seekDebounceTimer?.cancel();
                         _seekDebounceTimer = Timer(
@@ -1278,18 +1324,26 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         );
                       }
                     }
-                    setState(() => _gestureHint = null);
+                    setState(() {
+                      _gestureHint = null;
+                      _seekPreviewBytes = null;
+                    });
                   },
                   onHorizontalDragCancel: () {
                     final shouldResume = _seekDragActive && _wasPlayingBeforeSeekDrag;
                     _isDraggingSeek = false;
                     _seekDragActive = false;
                     _dragAccumulatedDx = 0.0;
+                    _dragSignedDeltaMs = 0.0;
                     _wasPlayingBeforeSeekDrag = false;
+                    SeekPreviewService.instance.setBufferingPaused(false);
                     if (shouldResume) {
                       _player.play();
                     }
-                    setState(() => _gestureHint = null);
+                    setState(() {
+                      _gestureHint = null;
+                      _seekPreviewBytes = null;
+                    });
                   },
                   onVerticalDragUpdate: (details) async {
                     final delta = -details.delta.dy / size.height;
@@ -1370,11 +1424,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           if (_playbackSettings.seekPreviewDebug && _currentItem.isVideo)
             const SeekPreviewDebugOverlay(),
 
-          if (_isSliderDragging &&
+          if ((_isSliderDragging || (_isDraggingSeek && _seekDragActive)) &&
               _playbackSettings.seekPreviewLevel != SeekPreviewLevel.off &&
               _currentItem.isVideo)
             SeekPreviewOverlay(
-              timeLabel: _fmt(Duration(milliseconds: _sliderValueMs.round())),
+              timeLabel: _isSliderDragging
+                  ? _fmt(Duration(milliseconds: _sliderValueMs.round()))
+                  : _fmtSwipePreviewLabel(_dragTargetPosition, _dragStartPosition),
               imageBytes: _seekPreviewBytes,
             ),
 

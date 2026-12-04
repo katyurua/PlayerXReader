@@ -2,8 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-/// 播放器拖动进度条悬浮预览卡片：
-/// 窗口形状与尺寸自适应预览图（长边 240p）的真实宽高比，横屏/竖屏均不裁剪。
+/// 播放器拖动/手势滑动悬浮预览：
+/// 无深色外框与边框，通过柔和阴影将自适应宽高比的预览图（长边 240p）与下方时间文字从视频画面中区分开。
 class SeekPreviewOverlay extends StatelessWidget {
   final String timeLabel;
   final Uint8List? imageBytes;
@@ -20,27 +20,30 @@ class SeekPreviewOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     return IgnorePointer(
       child: Center(
-        child: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: const Color(0xDD141923),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white24, width: 0.8),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.5),
-                blurRadius: 16,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.48),
+                    blurRadius: 18,
+                    spreadRadius: 1,
+                    offset: const Offset(0, 4),
+                  ),
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.24),
+                    blurRadius: 6,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
               ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ClipRRect(
+              child: ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: imageBytes != null
-                    ? Container(
-                        color: const Color(0xFF0E1015),
+                    ? ConstrainedBox(
                         constraints: const BoxConstraints(
                           maxWidth: 184,
                           maxHeight: 184,
@@ -54,7 +57,7 @@ class SeekPreviewOverlay extends StatelessWidget {
                     : Container(
                         width: 160,
                         height: 90,
-                        color: const Color(0xFF0E1015),
+                        color: Colors.black.withValues(alpha: 0.28),
                         child: Center(
                           child: loading
                               ? const SizedBox(
@@ -64,23 +67,35 @@ class SeekPreviewOverlay extends StatelessWidget {
                                 )
                               : const Icon(
                                   Icons.movie_outlined,
-                                  color: Colors.white38,
+                                  color: Colors.white54,
                                   size: 28,
                                 ),
                         ),
                       ),
               ),
-              const SizedBox(height: 6),
-              Text(
-                timeLabel,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              timeLabel,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                shadows: [
+                  Shadow(
+                    color: Colors.black.withValues(alpha: 0.7),
+                    blurRadius: 8,
+                    offset: const Offset(0, 1.5),
+                  ),
+                  Shadow(
+                    color: Colors.black.withValues(alpha: 0.4),
+                    blurRadius: 16,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
