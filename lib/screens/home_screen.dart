@@ -73,7 +73,7 @@ class _HomeScreenState extends State<HomeScreen> {
               setState(() => _tabIndex = idx);
             }
           },
-          destinations: const [
+          destinations: [
             NavigationDestination(
               icon: Icon(Icons.dns_outlined, size: 28),
               selectedIcon: Icon(Icons.dns_rounded, size: 28),
