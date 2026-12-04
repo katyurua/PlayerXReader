@@ -169,6 +169,45 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     }
   }
 
+  Future<void> _pickSeekPreviewEngine() async {
+    final chosen = await showModalBottomSheet<SeekPreviewEngine>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                context.l10n.seekPreviewEngineTitle,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const Divider(height: 1),
+            ...SeekPreviewEngine.values.map(
+              (eng) => ListTile(
+                title: Text(eng.l10nTitle(context.l10n)),
+                subtitle: Text(
+                  eng.l10nDesc(context.l10n),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                isThreeLine: true,
+                trailing: eng == _settings.seekPreviewEngine
+                    ? Icon(Icons.check,
+                        color: Theme.of(context).colorScheme.primary)
+                    : null,
+                onTap: () => Navigator.pop(ctx, eng),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null) {
+      await _update(_settings.copyWith(seekPreviewEngine: chosen));
+    }
+  }
+
   Future<void> _pickSeekPreviewQuality() async {
     final chosen = await showModalBottomSheet<SeekPreviewQuality>(
       context: context,
@@ -332,6 +371,14 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         subtitle: Text(_settings.seekPreviewQuality.l10nTitle(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _pickSeekPreviewQuality,
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.developer_board_rounded),
+                        title: Text(context.l10n.seekPreviewEngineTitle),
+                        subtitle: Text(_settings.seekPreviewEngine.l10nTitle(context.l10n)),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _pickSeekPreviewEngine,
                       ),
                       const Divider(height: 1),
                       SwitchListTile(

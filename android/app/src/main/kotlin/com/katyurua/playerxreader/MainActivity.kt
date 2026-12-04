@@ -15,9 +15,11 @@ class MainActivity : FlutterActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
+    private var seekPreviewHandler: SeekPreviewRetrieverHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        seekPreviewHandler = SeekPreviewRetrieverHandler(flutterEngine.dartExecutor.binaryMessenger)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
 
@@ -102,6 +104,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         PlaybackForegroundService.onMediaCommand = null
         PlaybackForegroundService.onDebugLog = null
+        seekPreviewHandler?.dispose()
+        seekPreviewHandler = null
         methodChannel?.setMethodCallHandler(null)
         methodChannel = null
         super.onDestroy()

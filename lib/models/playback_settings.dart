@@ -5,6 +5,8 @@ enum SeekPreviewLevel { off, conservative, balanced, aggressive }
 
 enum SeekPreviewQuality { accurate, balanced, performance }
 
+enum SeekPreviewEngine { ffmpeg, nativeRetriever }
+
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';
   static const List<int> bufferSizeOptionsMb = [
@@ -22,6 +24,7 @@ class PlaybackSettings {
   final bool rememberAudioPosition;
   final SeekPreviewLevel seekPreviewLevel;
   final SeekPreviewQuality seekPreviewQuality;
+  final SeekPreviewEngine seekPreviewEngine;
   final bool seekPreviewDebug;
   final int seekPreviewCacheMb;
 
@@ -40,6 +43,7 @@ class PlaybackSettings {
     this.rememberAudioPosition = false,
     this.seekPreviewLevel = SeekPreviewLevel.aggressive,
     this.seekPreviewQuality = SeekPreviewQuality.performance,
+    this.seekPreviewEngine = SeekPreviewEngine.ffmpeg,
     this.seekPreviewDebug = false,
     this.seekPreviewCacheMb = 1024,
     this.preferredAudioLangs = '',
@@ -55,6 +59,7 @@ class PlaybackSettings {
     bool? rememberAudioPosition,
     SeekPreviewLevel? seekPreviewLevel,
     SeekPreviewQuality? seekPreviewQuality,
+    SeekPreviewEngine? seekPreviewEngine,
     bool? seekPreviewDebug,
     int? seekPreviewCacheMb,
     String? preferredAudioLangs,
@@ -71,6 +76,7 @@ class PlaybackSettings {
           rememberAudioPosition ?? this.rememberAudioPosition,
       seekPreviewLevel: seekPreviewLevel ?? this.seekPreviewLevel,
       seekPreviewQuality: seekPreviewQuality ?? this.seekPreviewQuality,
+      seekPreviewEngine: seekPreviewEngine ?? this.seekPreviewEngine,
       seekPreviewDebug: seekPreviewDebug ?? this.seekPreviewDebug,
       seekPreviewCacheMb: (seekPreviewCacheMb ?? this.seekPreviewCacheMb).clamp(128, 2048),
       preferredAudioLangs: preferredAudioLangs ?? this.preferredAudioLangs,
@@ -88,6 +94,7 @@ class PlaybackSettings {
         'rememberAudioPosition': rememberAudioPosition,
         'seekPreviewLevel': seekPreviewLevel.name,
         'seekPreviewQuality': seekPreviewQuality.name,
+        'seekPreviewEngine': seekPreviewEngine.name,
         'seekPreviewDebug': seekPreviewDebug,
         'seekPreviewCacheMb': seekPreviewCacheMb,
         'preferredAudioLangs': preferredAudioLangs,
@@ -110,6 +117,10 @@ class PlaybackSettings {
       seekPreviewQuality: SeekPreviewQuality.values.firstWhere(
         (m) => m.name == (json['seekPreviewQuality'] as String?),
         orElse: () => SeekPreviewQuality.performance,
+      ),
+      seekPreviewEngine: SeekPreviewEngine.values.firstWhere(
+        (m) => m.name == (json['seekPreviewEngine'] as String?),
+        orElse: () => SeekPreviewEngine.ffmpeg,
       ),
       seekPreviewDebug: json['seekPreviewDebug'] as bool? ?? false,
       seekPreviewCacheMb:

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -21,6 +22,7 @@ class SeekPreviewDebugStats {
   final String status;
   final SeekPreviewQuality quality;
   final SeekPreviewLevel level;
+  final SeekPreviewEngine engine;
   final int totalFrames;
   final int cachedFrames;
   final int diskLoadedFrames;
@@ -36,8 +38,9 @@ class SeekPreviewDebugStats {
 
   const SeekPreviewDebugStats({
     this.status = '空闲',
-    this.quality = SeekPreviewQuality.accurate,
-    this.level = SeekPreviewLevel.off,
+    this.quality = SeekPreviewQuality.performance,
+    this.level = SeekPreviewLevel.aggressive,
+    this.engine = SeekPreviewEngine.ffmpeg,
     this.totalFrames = 0,
     this.cachedFrames = 0,
     this.diskLoadedFrames = 0,
@@ -54,11 +57,16 @@ class SeekPreviewDebugStats {
 }
 
 /// 进度条拖动预览服务（长边 240p 内存 + 异步磁盘持久化分层预生成）。
+/// 支持两种抽帧引擎：
+/// - `ffmpeg`（默认）：目前稳定工作的 FFmpeg 抽帧流程，并在首帧后锁定固定缩放尺寸减少滤镜表达式求值开销。
+/// - `nativeRetriever`：Android 原生 `MediaMetadataRetriever` 硬解最近关键帧并内存直出 JPEG，不兼容时自动回退 FFmpeg。
 class SeekPreviewService {
   SeekPreviewService._();
 
   static final SeekPreviewService instance = SeekPreviewService._();
 
+  static const MethodChannel _nativeChannel =
+      MethodChannel('com.katyurua.playerxreader/seek_preview');
   static const String _cacheFolderName = 'seek_preview_cache';
   static const String _manifestFileName = 'manifest.json';
 
@@ -73,8 +81,10 @@ class SeekPreviewService {
   double _intervalSec = 1.0;
   int _totalFrames = 0;
   int _durationMs = 0;
-  SeekPreviewQuality _currentQuality = SeekPreviewQuality.accurate;
-  SeekPreviewLevel _currentLevel = SeekPreviewLevel.off;
+  SeekPreviewQuality _currentQuality = SeekPreviewQuality.performance;
+  SeekPreviewLevel _currentLevel = SeekPreviewLevel.aggressive;
+  SeekPreviewEngine _currentEngine = SeekPreviewEngine.ffmpeg;
+  String? _fixedScaleFilter;
 
   int _diskLoadedCount = 0;
   int _generatedCount = 0;
@@ -107,7 +117,10 @@ class SeekPreviewService {
 
   void _emitDebugStats() {
     final elapsedSec = _extractStartMs > 0
-        ? max(0.1, (DateTime.now().millisecondsSinceEpoch - _extractStartMs) / 1000.0)
+        ? max(
+            0.1,
+            (DateTime.now().millisecondsSinceEpoch - _extractStartMs) / 1000.0,
+          )
         : 0.0;
     final fps = (_generatedCount > 0 && elapsedSec > 0)
         ? _generatedCount / elapsedSec
@@ -118,6 +131,7 @@ class SeekPreviewService {
       status: _statusText,
       quality: _currentQuality,
       level: _currentLevel,
+      engine: _currentEngine,
       totalFrames: _totalFrames,
       cachedFrames: _memFrames.length,
       diskLoadedFrames: _diskLoadedCount,
@@ -166,6 +180,30 @@ class SeekPreviewService {
       }
     }
     return bestIdx >= 0 ? _memFrames[bestIdx] : null;
+  }
+
+  /// 从已生成 JPEG 字节的 SOF0..SOF3 头快速提取输出宽高，用于锁定后续帧的固定 scale 滤镜。
+  void _tryLockFixedScaleFromJpeg(Uint8List b) {
+    if (_fixedScaleFilter != null || b.length < 24) return;
+    if (b[0] != 0xFF || b[1] != 0xD8) return;
+    int i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] != 0xFF) break;
+      final marker = b[i + 1];
+      if (marker == 0xD9 || marker == 0xDA) break;
+      if (marker >= 0xC0 && marker <= 0xC3) {
+        final h = (b[i + 5] << 8) | b[i + 6];
+        final w = (b[i + 7] << 8) | b[i + 8];
+        if (w > 0 && h > 0 && (w % 2 == 0) && (h % 2 == 0)) {
+          _fixedScaleFilter = 'scale=$w:$h:flags=fast_bilinear,format=yuv420p';
+        }
+        return;
+      }
+      if (i + 3 >= b.length) break;
+      final segLen = (b[i + 2] << 8) | b[i + 3];
+      if (segLen < 2) break;
+      i += 2 + segLen;
+    }
   }
 
   static Future<Directory> _rootCacheDir() async {
@@ -233,9 +271,6 @@ class SeekPreviewService {
     }
   }
 
-  /// O(N log N) 分层步长抽帧序列：
-  /// 例如 total=1000 -> 第一轮 step=100 (0,100,200..900)，
-  /// 第二轮 step=50 跳过已生成 (50,150..950)，第三轮 step=25，以此类推直到 step=1。
   List<int> _buildHierarchicalOrder(int total) {
     if (total <= 0) return const [];
     final visited = Uint8List(total);
@@ -269,7 +304,6 @@ class SeekPreviewService {
     }
   }
 
-  /// 从文件名 `{idx}_{timestampMs}.jpg` 中快速解析帧序号。
   int? _parseFrameIndexFromFilename(String filename) {
     final lower = filename.toLowerCase();
     if (!lower.endsWith('.jpg')) return null;
@@ -347,6 +381,7 @@ class SeekPreviewService {
                   _memFrames[pair.$1] = bytes;
                   _memoryBytes += bytes.length;
                   _diskLoadedCount++;
+                  _tryLockFixedScaleFromJpeg(bytes);
                 }
               } catch (_) {}
             }));
@@ -449,12 +484,14 @@ class SeekPreviewService {
     required BrowserItem item,
     required int durationMs,
     required SeekPreviewLevel level,
-    SeekPreviewQuality quality = SeekPreviewQuality.accurate,
+    SeekPreviewQuality quality = SeekPreviewQuality.performance,
+    SeekPreviewEngine engine = SeekPreviewEngine.ffmpeg,
     int maxCacheMb = 1024,
   }) async {
     await stopAndClear();
     _currentLevel = level;
     _currentQuality = quality;
+    _currentEngine = engine;
     if (!item.isVideo || level == SeekPreviewLevel.off || durationMs <= 2000) {
       _statusText = level == SeekPreviewLevel.off ? '已关闭' : '无需预览';
       _emitDebugStats();
@@ -485,10 +522,6 @@ class SeekPreviewService {
       _running = false;
       _statusText = '全部已由磁盘命中';
       _addDebugLog('全部 ${_memFrames.length} 帧均已命中，跳过抽帧');
-      AppLogger.instance.log(
-        'PREVIEW',
-        '全部预览帧已由磁盘缓存秒加载: ${item.name} (${_memFrames.length}/$_totalFrames 帧)',
-      );
       return;
     }
 
@@ -498,10 +531,10 @@ class SeekPreviewService {
 
     final (workers, delayMs, startupDelayMs) = _levelParams(level);
     _statusText = '等待延迟启动(${startupDelayMs}ms)';
-    _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路抽帧');
+    _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路 (${engine.name})');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动拖动预览(${quality.name}/${level.name}, $workers路): ${item.name}, 总帧数=$_totalFrames, 待生成=${_pendingQueue.length}, 间隔=${_intervalSec.toStringAsFixed(2)}s',
+      '启动拖动预览(${engine.name}/${quality.name}/${level.name}, $workers路): ${item.name}, 总帧数=$_totalFrames, 待生成=${_pendingQueue.length}',
     );
 
     await Future.delayed(Duration(milliseconds: startupDelayMs));
@@ -511,7 +544,8 @@ class SeekPreviewService {
     _statusText = _pausedForBuffering ? '缓冲让路暂停中' : '后台抽帧中';
     _emitDebugStats();
 
-    final String src = item.sourceType == MediaSourceType.local
+    final isLocal = item.sourceType == MediaSourceType.local;
+    final String src = isLocal
         ? item.path
         : SmbStreamProxy.instance.buildUrl(
             serverId: item.smbServerId!,
@@ -522,9 +556,22 @@ class SeekPreviewService {
           );
 
     final tmp = await getTemporaryDirectory();
+    final useNative =
+        engine == SeekPreviewEngine.nativeRetriever && Platform.isAndroid;
+
     final workerFutures = List.generate(
       workers,
-      (wId) => _runWorker(sid, wId, src, tmp.path, videoDir.path, delayMs, item.name),
+      (wId) => _runWorker(
+        sid: sid,
+        workerId: wId,
+        src: src,
+        isLocal: isLocal,
+        useNative: useNative,
+        tmpDirPath: tmp.path,
+        cacheDirPath: videoDir.path,
+        delayMs: delayMs,
+        itemName: item.name,
+      ),
     );
     await Future.wait(workerFutures);
 
@@ -535,6 +582,13 @@ class SeekPreviewService {
       _running = false;
       _statusText = '全部生成完成';
       _addDebugLog('抽帧完成: ${_memFrames.length}/$_totalFrames 帧');
+      if (useNative) {
+        unawaited(
+          _nativeChannel
+              .invokeMethod('releasePrefix', {'prefix': 's${sid}_'})
+              .catchError((_) {}),
+        );
+      }
       AppLogger.instance.log(
         'PREVIEW',
         '预览抽帧结束: ${item.name}, 已缓存 ${_memFrames.length}/$_totalFrames 帧',
@@ -542,17 +596,42 @@ class SeekPreviewService {
     }
   }
 
-  Future<void> _runWorker(
-    int sid,
-    int workerId,
-    String src,
-    String tmpDirPath,
-    String cacheDirPath,
-    int delayMs,
-    String itemName,
-  ) async {
+  Future<void> _runWorker({
+    required int sid,
+    required int workerId,
+    required String src,
+    required bool isLocal,
+    required bool useNative,
+    required String tmpDirPath,
+    required String cacheDirPath,
+    required int delayMs,
+    required String itemName,
+  }) async {
     final outPath = p.join(tmpDirPath, '_pxr_seek_preview_w$workerId.jpg');
     final outFile = File(outPath);
+    final nativeKey = 's${sid}_w$workerId';
+    bool nativeActive = false;
+    int nativeFailStreak = 0;
+
+    if (useNative) {
+      try {
+        final ok = await _nativeChannel.invokeMethod<bool>('initWorker', {
+          'key': nativeKey,
+          'source': src,
+          'isLocal': isLocal,
+        });
+        nativeActive = ok == true;
+        if (!nativeActive && sid == _sessionId) {
+          _addDebugLog('W$workerId 原生初始化失败，自动回退 FFmpeg');
+        }
+      } catch (e) {
+        nativeActive = false;
+        if (sid == _sessionId) {
+          _addDebugLog('W$workerId 原生异常回退 FFmpeg');
+        }
+      }
+    }
+
     try {
       while (sid == _sessionId && _running && _pendingQueue.isNotEmpty) {
         while (_pausedForBuffering && sid == _sessionId && _running) {
@@ -562,57 +641,105 @@ class SeekPreviewService {
 
         final idx = _pendingQueue.removeFirst();
         final sec = idx * _intervalSec;
-        if (await outFile.exists()) {
-          await outFile.delete().catchError((_) => outFile);
+        final sw = Stopwatch()..start();
+        Uint8List? bytes;
+
+        if (nativeActive) {
+          try {
+            final res = await _nativeChannel.invokeMethod<Uint8List>(
+              'extractFrame',
+              {
+                'key': nativeKey,
+                'timeUs': (sec * 1000000).round(),
+                'maxEdge': 240,
+                'quality': 75,
+              },
+            );
+            if (sid != _sessionId || !_running) break;
+            if (res != null && res.length > 300) {
+              bytes = res;
+              nativeFailStreak = 0;
+            } else {
+              nativeFailStreak++;
+              if (nativeFailStreak >= 3) {
+                nativeActive = false;
+                _addDebugLog('W$workerId 原生连续失败，切换回 FFmpeg');
+              }
+            }
+          } catch (_) {
+            nativeFailStreak++;
+            if (nativeFailStreak >= 3) {
+              nativeActive = false;
+            }
+          }
         }
 
-        final args = <String>[
-          '-hide_banner',
-          '-loglevel', 'error',
-          '-fflags', '+nobuffer+discardcorrupt',
-          '-flags2', 'fast',
-          '-threads', '2',
-          '-probesize', '32768',
-          '-analyzeduration', '50000',
-          '-reinit_filter', '0',
-          '-skip_loop_filter', 'all',
-          '-skip_frame', 'nokey',
-          '-noaccurate_seek',
-          if (sec > 0.2) ...['-ss', sec.toStringAsFixed(2)],
-          '-i', src,
-          '-an', '-sn', '-dn',
-          '-frames:v', '1',
-          '-vf', "scale='if(gte(iw,ih),240,-2)':'if(gte(iw,ih),-2,240)':flags=fast_bilinear,format=yuv420p",
-          '-strict', 'unofficial',
-          '-q:v', '8',
-          '-y',
-          outPath,
-        ];
+        if (bytes == null && !nativeActive && sid == _sessionId && _running) {
+          if (await outFile.exists()) {
+            await outFile.delete().catchError((_) => outFile);
+          }
+          final vf = _fixedScaleFilter ??
+              "scale='if(gte(iw,ih),240,-2)':'if(gte(iw,ih),-2,240)':flags=fast_bilinear,format=yuv420p";
 
-        final sw = Stopwatch()..start();
-        final session = await FFmpegKit.executeWithArguments(args);
+          final args = <String>[
+            '-hide_banner',
+            '-loglevel', 'error',
+            '-fflags', '+nobuffer+discardcorrupt',
+            '-flags2', 'fast',
+            '-threads', '2',
+            '-probesize', '32768',
+            '-analyzeduration', '50000',
+            '-reinit_filter', '0',
+            '-skip_loop_filter', 'all',
+            '-skip_frame', 'nokey',
+            '-noaccurate_seek',
+            if (sec > 0.2) ...['-ss', sec.toStringAsFixed(2)],
+            '-i', src,
+            '-an', '-sn', '-dn',
+            '-frames:v', '1',
+            '-vf', vf,
+            '-strict', 'unofficial',
+            '-q:v', '8',
+            '-y',
+            outPath,
+          ];
+
+          final session = await FFmpegKit.executeWithArguments(args);
+          if (sid != _sessionId || !_running) break;
+          final rc = await session.getReturnCode();
+          if (ReturnCode.isSuccess(rc) && await outFile.exists()) {
+            final readBytes = await outFile.readAsBytes();
+            if (readBytes.length > 300) {
+              bytes = readBytes;
+              _tryLockFixedScaleFromJpeg(readBytes);
+            }
+          }
+        }
+
         sw.stop();
         if (sid != _sessionId || !_running) break;
-        final rc = await session.getReturnCode();
-        if (ReturnCode.isSuccess(rc) && await outFile.exists()) {
-          final bytes = await outFile.readAsBytes();
-          if (bytes.length > 300) {
-            _memFrames[idx] = bytes;
-            _memoryBytes += bytes.length;
-            _generatedCount++;
-            _lastFrameMs = sw.elapsedMilliseconds;
-            _totalExtractMs += _lastFrameMs;
-            final kb = (bytes.length / 1024).toStringAsFixed(1);
-            _addDebugLog('W$workerId #$idx (${sec.toStringAsFixed(1)}s) ${_lastFrameMs}ms ${kb}KB');
 
-            final targetFile = File(p.join(cacheDirPath, _frameFileName(idx)));
-            _enqueueDiskWrite(() async {
-              await targetFile.writeAsBytes(bytes, flush: false);
-            });
-          }
+        if (bytes != null) {
+          _memFrames[idx] = bytes;
+          _memoryBytes += bytes.length;
+          _generatedCount++;
+          _lastFrameMs = sw.elapsedMilliseconds;
+          _totalExtractMs += _lastFrameMs;
+          final kb = (bytes.length / 1024).toStringAsFixed(1);
+          final tag = nativeActive ? 'N' : 'F';
+          _addDebugLog(
+            '$tag$workerId #$idx (${sec.toStringAsFixed(1)}s) ${_lastFrameMs}ms ${kb}KB',
+          );
+
+          final targetFile = File(p.join(cacheDirPath, _frameFileName(idx)));
+          final bytesToSave = bytes;
+          _enqueueDiskWrite(() async {
+            await targetFile.writeAsBytes(bytesToSave, flush: false);
+          });
         } else {
           _addDebugLog('W$workerId #$idx 失败 (${sw.elapsedMilliseconds}ms)');
         }
+
         if (delayMs > 0) {
           await Future.delayed(Duration(milliseconds: delayMs));
         }
@@ -626,14 +753,23 @@ class SeekPreviewService {
       if (await outFile.exists()) {
         await outFile.delete().catchError((_) => outFile);
       }
+      if (useNative) {
+        unawaited(
+          _nativeChannel
+              .invokeMethod('releasePrefix', {'prefix': nativeKey})
+              .catchError((_) {}),
+        );
+      }
     }
   }
 
   Future<void> stopAndClear() async {
+    final prevSid = _sessionId;
     final wasRunning = _running;
     _sessionId++;
     _running = false;
     _pausedForBuffering = false;
+    _fixedScaleFilter = null;
     _pendingQueue.clear();
     _memFrames.clear();
     _totalFrames = 0;
@@ -647,6 +783,13 @@ class SeekPreviewService {
     _recentLogs.clear();
     _emitDebugStats();
     if (wasRunning) {
+      if (Platform.isAndroid) {
+        unawaited(
+          _nativeChannel
+              .invokeMethod('releasePrefix', {'prefix': 's${prevSid}_'})
+              .catchError((_) {}),
+        );
+      }
       await FFmpegKit.cancel().catchError((_) {});
       await _diskWriteChain;
       try {

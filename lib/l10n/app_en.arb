@@ -847,5 +847,10 @@
   "libFfmpegKitDesc": "Fast single-keyframe thumbnail extraction & stream probing",
   "libNativeThumbDesc": "Fast native thumbnail extraction for local videos",
   "libArchiveImageDesc": "Streaming CBZ/ZIP comic parser & image downscale/sharpening",
-  "libSecureStorageDesc": "Hardware-backed Android Keystore credential encryption"
+  "libSecureStorageDesc": "Hardware-backed Android Keystore credential encryption",
+  "seekPreviewEngineTitle": "Seek Preview Engine",
+  "seekEngineFfmpeg": "FFmpeg Compatible (Default)",
+  "seekEngineFfmpegDesc": "Stable FFmpeg path with fixed scale & 64MB proxy cache; widest format support",
+  "seekEngineNative": "Android Native Hardware (Fast)",
+  "seekEngineNativeDesc": "Uses MediaMetadataRetriever hardware decode with zero temp file IO; auto-falls back to FFmpeg if unsupported"
 }

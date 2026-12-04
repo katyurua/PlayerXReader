@@ -848,5 +848,10 @@
   "libFfmpegKitDesc": "视频单关键帧极速缩略图抽取与流探测（libavformat + libavcodec + libswscale）",
   "libNativeThumbDesc": "本地视频原生缩略图快速提取",
   "libArchiveImageDesc": "CBZ / ZIP 流式漫画解析与图像锐化卷积滤镜",
-  "libSecureStorageDesc": "Android Keystore 硬件级 SMB 凭据密文存储"
+  "libSecureStorageDesc": "Android Keystore 硬件级 SMB 凭据密文存储",
+  "seekPreviewEngineTitle": "拖动预览抽帧引擎",
+  "seekEngineFfmpeg": "FFmpeg 兼容模式（默认）",
+  "seekEngineFfmpegDesc": "目前稳定流程：固定缩放尺寸 + 64MB 代理缓存，兼容所有编码与封装",
+  "seekEngineNative": "Android 原生硬解模式（极速）",
+  "seekEngineNativeDesc": "使用系统 MediaMetadataRetriever 硬解最近关键帧并内存直出，速度更快发热更低；不兼容格式自动回退 FFmpeg"
 }
