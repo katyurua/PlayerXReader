@@ -13,7 +13,7 @@ class ImageFolderReader implements ComicPageSource {
   ImageFolderReader(this.images);
 
   final _memCache = LinkedHashMap<int, Uint8List>();
-  final _inFlight = <int, Future<Uint8List?>>{};
+  final _inFlight = <int, Future<({Uint8List? bytes, String? error})>>{};
   static const int _maxMemPages = 8;
 
   @override
@@ -36,30 +36,52 @@ class ImageFolderReader implements ComicPageSource {
 
   @override
   Future<Uint8List?> getPage(int index, {bool prefetchNeighbors = true}) async {
-    if (index < 0 || index >= images.length) return null;
+    final res = await getPageResult(index, prefetchNeighbors: prefetchNeighbors);
+    return res.bytes;
+  }
+
+  @override
+  Future<({Uint8List? bytes, String? error})> getPageResult(
+    int index, {
+    bool prefetchNeighbors = true,
+  }) async {
+    if (index < 0 || index >= images.length) {
+      return (bytes: null, error: '页码越界 (${index + 1}/${images.length})');
+    }
     final mem = _memCache[index];
     if (mem != null) {
       if (prefetchNeighbors) _triggerPrefetch(index);
-      return mem;
+      return (bytes: mem, error: null);
     }
     final existing = _inFlight[index];
     if (existing != null) return existing;
 
     final future = () async {
+      final item = images[index];
       try {
+        if (item.sourceType != MediaSourceType.local && item.size <= 0) {
+          return (bytes: null, error: '远程文件大小未知或为空 (${item.name})');
+        }
+        if (item.size > 40 * 1024 * 1024) {
+          return (
+            bytes: null,
+            error: '图片超过 40 MB 上限 (${(item.size / (1024 * 1024)).toStringAsFixed(1)} MB)',
+          );
+        }
         final bytes = await RemoteServerRepository.instance.readFileBytes(
-          images[index],
+          item,
           maxBytes: 40 * 1024 * 1024,
         );
-        if (bytes != null && bytes.isNotEmpty) {
-          if (_memCache.length >= _maxMemPages) {
-            _memCache.remove(_memCache.keys.first);
-          }
-          _memCache[index] = bytes;
+        if (bytes == null || bytes.isEmpty) {
+          return (bytes: null, error: '读取图片返回空数据 (${item.name})');
         }
-        return bytes;
-      } catch (_) {
-        return null;
+        if (_memCache.length >= _maxMemPages) {
+          _memCache.remove(_memCache.keys.first);
+        }
+        _memCache[index] = bytes;
+        return (bytes: bytes, error: null);
+      } catch (e) {
+        return (bytes: null, error: '加载失败 (${item.name}): $e');
       } finally {
         _inFlight.remove(index);
       }
@@ -67,7 +89,7 @@ class ImageFolderReader implements ComicPageSource {
 
     _inFlight[index] = future;
     final res = await future;
-    if (res != null && prefetchNeighbors) {
+    if (res.bytes != null && prefetchNeighbors) {
       _triggerPrefetch(index);
     }
     return res;
@@ -79,7 +101,7 @@ class ImageFolderReader implements ComicPageSource {
       if (idx < images.length &&
           !_memCache.containsKey(idx) &&
           !_inFlight.containsKey(idx)) {
-        unawaited(getPage(idx, prefetchNeighbors: false));
+        unawaited(getPageResult(idx, prefetchNeighbors: false));
       }
     }
   }

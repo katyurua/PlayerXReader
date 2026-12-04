@@ -121,6 +121,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     }
   }
 
+  void _teardownWebSession() {
+    if (_webSessionToken != null) {
+      SmbStreamProxy.instance.unregisterComicSource(_webSessionToken!);
+      _webSessionToken = null;
+    }
+    _webViewUrl = null;
+  }
+
   Future<void> _loadComic() async {
     _stopSlideshow();
     setState(() {
@@ -158,8 +166,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _pageController?.dispose();
       _pageController = PageController(initialPage: savedPage);
 
-      // Pre-warm initial page and neighbors before rendering
-      if (reader.pageCount > 0) {
+      // 仅非条漫模式在加载时预热首图；条漫模式交由 WebView 映射本地 HTTP 地址按需加载
+      if (_mode != ComicReadingMode.vertical && reader.pageCount > 0) {
         final initBytes = await reader.getPage(savedPage);
         if (initBytes != null && mounted) {
           await precacheImage(MemoryImage(initBytes), context).catchError((_) {});
@@ -171,16 +179,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         await reader.close();
         return;
       }
-      if (_webSessionToken != null) {
-        SmbStreamProxy.instance.unregisterComicSource(_webSessionToken!);
+      _teardownWebSession();
+      String? token;
+      String? webUrl;
+      if (_mode == ComicReadingMode.vertical) {
+        token = '${DateTime.now().microsecondsSinceEpoch}_${reader.sourceKey.hashCode}';
+        SmbStreamProxy.instance.registerComicSource(token, reader);
+        webUrl = SmbStreamProxy.instance.buildComicViewUrl(
+          token: token,
+          startPage: savedPage,
+          dividerPx: _settings.verticalDividerPx,
+        );
       }
-      final token = '${DateTime.now().microsecondsSinceEpoch}_${reader.sourceKey.hashCode}';
-      SmbStreamProxy.instance.registerComicSource(token, reader);
-      final webUrl = SmbStreamProxy.instance.buildComicViewUrl(
-        token: token,
-        startPage: savedPage,
-        dividerPx: _settings.verticalDividerPx,
-      );
       setState(() {
         _reader = reader;
         _webSessionToken = token;
@@ -553,7 +563,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       minScale: 1.0,
                       maxScale: 4.0,
                       panEnabled: _isZoomed,
-                      child: PageView.builder(
+                      child: KeyedSubtree(
+                        key: ValueKey('page_mode_${_mode.name}_$_comicIndex'),
+                        child: SizedBox.expand(
+                          child: PageView.builder(
                               controller: _pageController,
                               allowImplicitScrolling: true,
                               physics: _isZoomed
@@ -579,6 +592,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                                 ),
                               ),
                             ),
+                        ),
+                      ),
                     ),
                   ),
                 );
@@ -628,16 +643,32 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                           onSelected: (m) async {
                             await AppDatabase.instance.setKv('comic_reading_mode_v1', m.name);
                             if (!mounted) return;
-                            setState(() {
-                              _mode = m;
-                              if (m != ComicReadingMode.vertical) {
+                            _transformCtrl.value = Matrix4.identity();
+                            _isZoomed = false;
+                            if (m == ComicReadingMode.vertical) {
+                              final reader = _reader;
+                              if (reader != null) {
+                                _teardownWebSession();
+                                final token =
+                                    '${DateTime.now().microsecondsSinceEpoch}_${reader.sourceKey.hashCode}';
+                                SmbStreamProxy.instance.registerComicSource(token, reader);
+                                _webSessionToken = token;
+                                _webViewUrl = SmbStreamProxy.instance.buildComicViewUrl(
+                                  token: token,
+                                  startPage: _currentPage,
+                                  dividerPx: _settings.verticalDividerPx,
+                                );
+                              }
+                              setState(() => _mode = m);
+                            } else {
+                              _teardownWebSession();
+                              setState(() {
+                                _mode = m;
                                 _pageController?.dispose();
                                 _pageController =
                                     PageController(initialPage: _currentPage);
-                              }
-                            });
-                            if (m == ComicReadingMode.vertical) {
-                              _jumpToPage(_currentPage);
+                              });
+                              _precacheNeighbors(_currentPage);
                             }
                           },
                           itemBuilder: (_) => const [
@@ -745,7 +776,7 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
   static final Map<String, double> _aspectRatios = {};
   static final Map<String, Uint8List> _sharpenCache = {};
   Uint8List? _syncBytes;
-  Future<Uint8List?>? _future;
+  Future<({Uint8List? bytes, String? error})>? _future;
 
   String get _ratioKey => '${widget.reader.sourceKey}:${widget.pageIndex}';
   String get _sharpenKey =>
@@ -805,11 +836,12 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
     }();
   }
 
-  Future<Uint8List?> _loadProcessed() async {
-    final raw = await widget.reader.getPage(widget.pageIndex);
-    if (raw == null) return null;
+  Future<({Uint8List? bytes, String? error})> _loadProcessed() async {
+    final res = await widget.reader.getPageResult(widget.pageIndex);
+    final raw = res.bytes;
+    if (raw == null) return (bytes: null, error: res.error ?? '图片加载失败');
     _recordRatio(raw);
-    if (!widget.settings.sharpenEnabled) return raw;
+    if (!widget.settings.sharpenEnabled) return (bytes: raw, error: null);
     final kernel = widget.settings.sharpenFilter.kernel;
     final amount = widget.settings.sharpenStrength;
     final result = await Isolate.run(() {
@@ -822,7 +854,7 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
       _sharpenCache.remove(_sharpenCache.keys.first);
     }
     _sharpenCache[_sharpenKey] = result;
-    return result;
+    return (bytes: result, error: null);
   }
 
   Widget _buildPlaceholder() {
@@ -843,31 +875,65 @@ class _StreamingComicPageState extends State<_StreamingComicPage> {
     );
   }
 
+  Widget _buildErrorBox(String reason) {
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.broken_image_outlined, color: Colors.redAccent, size: 42),
+          const SizedBox(height: 10),
+          Text(
+            '第 ${widget.pageIndex + 1} 页加载失败
+$reason',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () {
+              setState(() {
+                _syncBytes = null;
+                _future = _loadProcessed();
+              });
+            },
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('重试'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMemoryImage(Uint8List bytes) {
+    return Image.memory(
+      bytes,
+      fit: widget.fit,
+      cacheWidth: widget.decodeWidth,
+      filterQuality: widget.filterQuality,
+      gaplessPlayback: true,
+      errorBuilder: (_, error, __) => _buildErrorBox('图片解码失败: $error'),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_syncBytes != null) {
-      return Image.memory(
-        _syncBytes!,
-        fit: widget.fit,
-        cacheWidth: widget.decodeWidth,
-        filterQuality: widget.filterQuality,
-        gaplessPlayback: true,
-      );
+      return _buildMemoryImage(_syncBytes!);
     }
-    return FutureBuilder<Uint8List?>(
+    return FutureBuilder<({Uint8List? bytes, String? error})>(
       future: _future,
       builder: (context, snap) {
-        final data = snap.data;
-        if (data != null) {
-          return Image.memory(
-            data,
-            fit: widget.fit,
-            cacheWidth: widget.decodeWidth,
-            filterQuality: widget.filterQuality,
-            gaplessPlayback: true,
-          );
+        if (snap.connectionState != ConnectionState.done) {
+          return _buildPlaceholder();
         }
-        return _buildPlaceholder();
+        final res = snap.data;
+        if (res != null && res.bytes != null) {
+          return _buildMemoryImage(res.bytes!);
+        }
+        return _buildErrorBox(
+          res?.error ?? (snap.error?.toString() ?? '图片加载失败'),
+        );
       },
     );
   }

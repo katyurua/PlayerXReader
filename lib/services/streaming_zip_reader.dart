@@ -57,6 +57,10 @@ abstract class ComicPageSource {
   Map<int, double> get pageRatios;
   Uint8List? getCachedPageSync(int index);
   Future<Uint8List?> getPage(int index, {bool prefetchNeighbors = true});
+  Future<({Uint8List? bytes, String? error})> getPageResult(
+    int index, {
+    bool prefetchNeighbors = true,
+  });
   Future<void> close();
 }
 
@@ -74,7 +78,7 @@ class StreamingZipReader implements ComicPageSource {
   static final Set<String> knownNonComicKeys = {};
 
   final _memCache = LinkedHashMap<int, Uint8List>();
-  final _inFlight = <int, Future<Uint8List?>>{};
+  final _inFlight = <int, Future<({Uint8List? bytes, String? error})>>{};
   final Map<int, double> pageRatios = {};
   static const int _maxMemPages = 10;
 
@@ -459,13 +463,25 @@ class StreamingZipReader implements ComicPageSource {
     } catch (_) {}
   }
 
-  Future<Uint8List?> getPage(int index, {bool prefetchNeighbors = true}) {
-    if (index < 0 || index >= entries.length) return Future.value(null);
+  @override
+  Future<Uint8List?> getPage(int index, {bool prefetchNeighbors = true}) async {
+    final res = await getPageResult(index, prefetchNeighbors: prefetchNeighbors);
+    return res.bytes;
+  }
+
+  @override
+  Future<({Uint8List? bytes, String? error})> getPageResult(
+    int index, {
+    bool prefetchNeighbors = true,
+  }) {
+    if (index < 0 || index >= entries.length) {
+      return Future.value((bytes: null, error: '页码越界 (${index + 1}/${entries.length})'));
+    }
     final mem = _memCache.remove(index);
     if (mem != null) {
       _memCache[index] = mem;
       if (prefetchNeighbors) _prefetchAround(index);
-      return Future.value(mem);
+      return Future.value((bytes: mem, error: null));
     }
 
     return _inFlight.putIfAbsent(index, () async {
@@ -478,20 +494,25 @@ class StreamingZipReader implements ComicPageSource {
             _putMem(index, bytes);
             unawaited(diskFile.setLastModified(DateTime.now()).catchError((_) => diskFile));
             if (prefetchNeighbors) _prefetchAround(index);
-            return bytes;
+            return (bytes: bytes, error: null);
           }
         }
 
         // 2. Stream single entry from local or SMB archive
         final entry = entries[index];
         final lh = await _readRange(entry.localHeaderOffset, 30);
-        if (lh.length < 30) return null;
+        if (lh.length < 30) {
+          return (bytes: null, error: 'ZIP 本地文件头读取不完整 (${lh.length}/30 B)');
+        }
         final bd = ByteData.sublistView(lh);
         final nameLen = bd.getUint16(26, Endian.little);
         final extraLen = bd.getUint16(28, Endian.little);
         final dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen;
 
         final compData = await _readRange(dataOffset, entry.compressedSize);
+        if (compData.isEmpty && entry.compressedSize > 0) {
+          return (bytes: null, error: '远程读取返回空数据 (${entry.name})');
+        }
         Uint8List decoded;
         if (entry.compressionMethod == 0) {
           decoded = compData;
@@ -506,9 +527,12 @@ class StreamingZipReader implements ComicPageSource {
             decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
           }
         } else {
-          throw UnsupportedError('不支持的 ZIP 压缩方式: ${entry.compressionMethod}');
+          return (bytes: null, error: '不支持的 ZIP 压缩方式: ${entry.compressionMethod}');
         }
 
+        if (decoded.isEmpty) {
+          return (bytes: null, error: '解压后图片数据为空 (${entry.name})');
+        }
         _putMem(index, decoded);
         unawaited(() async {
           try {
@@ -518,9 +542,9 @@ class StreamingZipReader implements ComicPageSource {
         }());
 
         if (prefetchNeighbors) _prefetchAround(index);
-        return decoded;
-      } catch (_) {
-        return null;
+        return (bytes: decoded, error: null);
+      } catch (e) {
+        return (bytes: null, error: '加载失败: $e');
       } finally {
         _inFlight.remove(index);
       }
