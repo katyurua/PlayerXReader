@@ -23,6 +23,7 @@ import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/audio_player_view.dart';
 import '../widgets/player_sheets.dart';
+import '../widgets/seek_preview_debug_overlay.dart';
 import '../widgets/seek_preview_overlay.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -541,6 +542,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               item: item,
               durationMs: durMs,
               level: _playbackSettings.seekPreviewLevel,
+              quality: _playbackSettings.seekPreviewQuality,
               maxCacheMb: _playbackSettings.seekPreviewCacheMb,
             ),
           );
@@ -1361,6 +1363,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 child: CircularProgressIndicator(color: Colors.white),
               ),
             ),
+
+          if (_playbackSettings.seekPreviewDebug && _currentItem.isVideo)
+            const SeekPreviewDebugOverlay(),
 
           if (_isSliderDragging &&
               _playbackSettings.seekPreviewLevel != SeekPreviewLevel.off &&

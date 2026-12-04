@@ -194,6 +194,67 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     }
   }
 
+  String _seekPreviewQualityTitle(SeekPreviewQuality q) {
+    switch (q) {
+      case SeekPreviewQuality.accurate:
+        return '精确（1s/帧，上限 1000 帧）';
+      case SeekPreviewQuality.balanced:
+        return '均衡（4s/帧，上限 500 帧）';
+      case SeekPreviewQuality.performance:
+        return '性能（10s/帧，上限 300 帧）';
+    }
+  }
+
+  String _seekPreviewQualityDesc(SeekPreviewQuality q) {
+    switch (q) {
+      case SeekPreviewQuality.accurate:
+        return '高密度采样：1000 秒内每 1 秒 1 帧，超长视频均分 1000 帧，拖动预览最细腻';
+      case SeekPreviewQuality.balanced:
+        return '居中采样：每 4 秒 1 帧，上限 500 帧，兼顾预览精度、生成速度与磁盘占用';
+      case SeekPreviewQuality.performance:
+        return '省资源采样：每 10 秒 1 帧，上限 300 帧，生成极快且磁盘/内存占用极低';
+    }
+  }
+
+  Future<void> _pickSeekPreviewQuality() async {
+    final chosen = await showModalBottomSheet<SeekPreviewQuality>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                '进度条预览采样精度档位',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const Divider(height: 1),
+            ...SeekPreviewQuality.values.map(
+              (q) => ListTile(
+                title: Text(_seekPreviewQualityTitle(q)),
+                subtitle: Text(
+                  _seekPreviewQualityDesc(q),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                isThreeLine: true,
+                trailing: q == _settings.seekPreviewQuality
+                    ? Icon(Icons.check,
+                        color: Theme.of(context).colorScheme.primary)
+                    : null,
+                onTap: () => Navigator.pop(ctx, q),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null) {
+      await _update(_settings.copyWith(seekPreviewQuality: chosen));
+    }
+  }
+
   Future<void> _pickSeekPreviewLevel() async {
     final chosen = await showModalBottomSheet<SeekPreviewLevel>(
       context: context,
@@ -306,10 +367,27 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.preview_rounded),
-                        title: const Text('进度条拖动预览'),
+                        title: const Text('进度条拖动预览（生成速度）'),
                         subtitle: Text(_seekPreviewTitle(_settings.seekPreviewLevel)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _pickSeekPreviewLevel,
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.tune_rounded),
+                        title: const Text('进度条预览采样档位'),
+                        subtitle: Text(_seekPreviewQualityTitle(_settings.seekPreviewQuality)),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _pickSeekPreviewQuality,
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.bug_report_outlined),
+                        title: const Text('拖动预览调试悬浮层'),
+                        subtitle: const Text('在播放界面叠加半透明灰底白字实时预览日志与性能统计'),
+                        value: _settings.seekPreviewDebug,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(seekPreviewDebug: v)),
                       ),
                       const Divider(height: 1),
                       ListTile(

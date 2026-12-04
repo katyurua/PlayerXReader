@@ -1,0 +1,109 @@
+import 'package:flutter/material.dart';
+
+import '../models/playback_settings.dart';
+import '../services/seek_preview_service.dart';
+
+/// 进度条预览调试悬浮层：半透明灰色背景 + 白色文字，实时显示生成进度、性能数据与日志。
+class SeekPreviewDebugOverlay extends StatelessWidget {
+  const SeekPreviewDebugOverlay({super.key});
+
+  String _qualityLabel(SeekPreviewQuality q) {
+    switch (q) {
+      case SeekPreviewQuality.accurate:
+        return '精确(1s/1000)';
+      case SeekPreviewQuality.balanced:
+        return '均衡(4s/500)';
+      case SeekPreviewQuality.performance:
+        return '性能(10s/300)';
+    }
+  }
+
+  String _levelLabel(SeekPreviewLevel lv) {
+    switch (lv) {
+      case SeekPreviewLevel.off:
+        return '关闭';
+      case SeekPreviewLevel.conservative:
+        return '保守1路';
+      case SeekPreviewLevel.balanced:
+        return '均衡2路';
+      case SeekPreviewLevel.aggressive:
+        return '激进3路';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: SafeArea(
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 52, left: 12, right: 12),
+            child: ValueListenableBuilder<SeekPreviewDebugStats>(
+              valueListenable: SeekPreviewService.instance.debugStats,
+              builder: (_, s, __) {
+                final pct = s.totalFrames > 0
+                    ? (s.cachedFrames * 100.0 / s.totalFrames).clamp(0.0, 100.0)
+                    : 0.0;
+                final memMb = (s.memoryBytes / (1024 * 1024)).toStringAsFixed(2);
+                return Container(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xA64A4D52), // 半透明灰色背景
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.white24, width: 0.8),
+                  ),
+                  child: DefaultTextStyle(
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      height: 1.35,
+                      fontFamily: 'monospace',
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'PREVIEW DEBUG | ${s.status} | ${_qualityLabel(s.quality)} / ${_levelLabel(s.level)}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        LinearProgressIndicator(
+                          value: s.totalFrames > 0 ? (s.cachedFrames / s.totalFrames).clamp(0.0, 1.0) : 0.0,
+                          minHeight: 4,
+                          backgroundColor: Colors.white24,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '进度: ${s.cachedFrames}/${s.totalFrames} (${pct.toStringAsFixed(1)}%)  队列: ${s.pendingFrames}  间隔: ${s.intervalSec.toStringAsFixed(2)}s',
+                        ),
+                        Text(
+                          '命中磁盘: ${s.diskLoadedFrames}  新生成: ${s.generatedFrames}  内存: ${memMb}MB',
+                        ),
+                        Text(
+                          '均耗时: ${s.avgFrameMs.toStringAsFixed(0)}ms/帧  末帧: ${s.lastFrameMs}ms  速率: ${s.framesPerSec.toStringAsFixed(2)} 帧/s',
+                        ),
+                        if (s.logs.isNotEmpty) ...[
+                          const Divider(color: Colors.white24, height: 8),
+                          for (final line in s.logs)
+                            Text(
+                              line,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

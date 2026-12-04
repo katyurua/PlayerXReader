@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -16,22 +17,54 @@ import '../utils/cache_key_utils.dart';
 import 'app_logger.dart';
 import 'smb_stream_proxy.dart';
 
+class SeekPreviewDebugStats {
+  final String status;
+  final SeekPreviewQuality quality;
+  final SeekPreviewLevel level;
+  final int totalFrames;
+  final int cachedFrames;
+  final int diskLoadedFrames;
+  final int generatedFrames;
+  final int pendingFrames;
+  final double intervalSec;
+  final int memoryBytes;
+  final double avgFrameMs;
+  final int lastFrameMs;
+  final double framesPerSec;
+  final bool pausedForBuffering;
+  final List<String> logs;
+
+  const SeekPreviewDebugStats({
+    this.status = '空闲',
+    this.quality = SeekPreviewQuality.accurate,
+    this.level = SeekPreviewLevel.off,
+    this.totalFrames = 0,
+    this.cachedFrames = 0,
+    this.diskLoadedFrames = 0,
+    this.generatedFrames = 0,
+    this.pendingFrames = 0,
+    this.intervalSec = 0,
+    this.memoryBytes = 0,
+    this.avgFrameMs = 0,
+    this.lastFrameMs = 0,
+    this.framesPerSec = 0,
+    this.pausedForBuffering = false,
+    this.logs = const [],
+  });
+}
+
 /// 进度条拖动预览服务（长边 240p 内存 + 异步磁盘持久化分层预生成）。
-///
-/// 1. 采样规则：时长 <= 1000s 按 1s/帧生成；> 1000s 均分 1000 帧（严格 <= 1000 帧）。
-/// 2. 分层采样顺序：O(N log N) 二分步长（如 1000 帧先取 0,100,200...900，
-///    再取 50,150...950，再取 25,75... 直到步长 1），并持久化 `manifest.json` 查找表。
-/// 3. 磁盘持久化：每帧生成后异步写入 `{idx}_{timestampMs}.jpg`；
-///    下次播放若文件修改日期与大小未变，则直接复用 `manifest.json` 与已有帧并仅补全剩余帧。
-/// 4. 独立 LRU 容量控制：支持设置 128~2048 MB（默认 1024 MB），超限时按最近访问淘汰旧视频缓存。
 class SeekPreviewService {
   SeekPreviewService._();
 
   static final SeekPreviewService instance = SeekPreviewService._();
 
-  static const int maxFrames = 1000;
   static const String _cacheFolderName = 'seek_preview_cache';
   static const String _manifestFileName = 'manifest.json';
+
+  final ValueNotifier<SeekPreviewDebugStats> debugStats = ValueNotifier(
+    const SeekPreviewDebugStats(),
+  );
 
   int _sessionId = 0;
   bool _running = false;
@@ -40,6 +73,18 @@ class SeekPreviewService {
   double _intervalSec = 1.0;
   int _totalFrames = 0;
   int _durationMs = 0;
+  SeekPreviewQuality _currentQuality = SeekPreviewQuality.accurate;
+  SeekPreviewLevel _currentLevel = SeekPreviewLevel.off;
+
+  int _diskLoadedCount = 0;
+  int _generatedCount = 0;
+  int _memoryBytes = 0;
+  int _totalExtractMs = 0;
+  int _lastFrameMs = 0;
+  int _extractStartMs = 0;
+  String _statusText = '空闲';
+  final List<String> _recentLogs = [];
+
   final Map<int, Uint8List> _memFrames = {};
   final Queue<int> _pendingQueue = Queue<int>();
   Future<void> _diskWriteChain = Future.value();
@@ -48,8 +93,53 @@ class SeekPreviewService {
   double get intervalSec => _intervalSec;
   int get cachedCount => _memFrames.length;
 
+  void _addDebugLog(String msg) {
+    final now = DateTime.now();
+    final hh = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
+    final ss = now.second.toString().padLeft(2, '0');
+    _recentLogs.add('[$hh:$mm:$ss] $msg');
+    if (_recentLogs.length > 8) {
+      _recentLogs.removeAt(0);
+    }
+    _emitDebugStats();
+  }
+
+  void _emitDebugStats() {
+    final elapsedSec = _extractStartMs > 0
+        ? max(0.1, (DateTime.now().millisecondsSinceEpoch - _extractStartMs) / 1000.0)
+        : 0.0;
+    final fps = (_generatedCount > 0 && elapsedSec > 0)
+        ? _generatedCount / elapsedSec
+        : 0.0;
+    final avgMs = _generatedCount > 0 ? _totalExtractMs / _generatedCount : 0.0;
+
+    debugStats.value = SeekPreviewDebugStats(
+      status: _statusText,
+      quality: _currentQuality,
+      level: _currentLevel,
+      totalFrames: _totalFrames,
+      cachedFrames: _memFrames.length,
+      diskLoadedFrames: _diskLoadedCount,
+      generatedFrames: _generatedCount,
+      pendingFrames: _pendingQueue.length,
+      intervalSec: _intervalSec,
+      memoryBytes: _memoryBytes,
+      avgFrameMs: avgMs,
+      lastFrameMs: _lastFrameMs,
+      framesPerSec: fps,
+      pausedForBuffering: _pausedForBuffering,
+      logs: List.unmodifiable(_recentLogs),
+    );
+  }
+
   void setBufferingPaused(bool paused) {
+    if (_pausedForBuffering == paused) return;
     _pausedForBuffering = paused;
+    if (_running) {
+      _statusText = paused ? '缓冲让路暂停中' : '后台抽帧中';
+      _addDebugLog(paused ? '主播放缓冲/拖动中，暂停抽帧' : '恢复后台抽帧');
+    }
   }
 
   int indexForPositionMs(int positionMs) {
@@ -66,7 +156,7 @@ class SeekPreviewService {
     if (exact != null) return exact;
 
     int bestIdx = -1;
-    int bestDist = maxFrames + 1;
+    int bestDist = _totalFrames + 100;
     for (final k in _memFrames.keys) {
       final d = (k - targetIdx).abs();
       if (d < bestDist) {
@@ -112,7 +202,20 @@ class SeekPreviewService {
     } catch (_) {}
   }
 
-  void _configureSchedule(int durationMs) {
+  (double baseIntervalSec, int maxFrames) _qualityParams(
+    SeekPreviewQuality quality,
+  ) {
+    switch (quality) {
+      case SeekPreviewQuality.accurate:
+        return (1.0, 1000);
+      case SeekPreviewQuality.balanced:
+        return (4.0, 500);
+      case SeekPreviewQuality.performance:
+        return (10.0, 300);
+    }
+  }
+
+  void _configureSchedule(int durationMs, SeekPreviewQuality quality) {
     _durationMs = durationMs;
     final durSec = durationMs / 1000.0;
     if (durSec <= 0) {
@@ -120,9 +223,10 @@ class SeekPreviewService {
       _intervalSec = 1.0;
       return;
     }
-    if (durSec <= maxFrames) {
-      _intervalSec = 1.0;
-      _totalFrames = durSec.floor().clamp(1, maxFrames);
+    final (baseInterval, maxFrames) = _qualityParams(quality);
+    if (durSec <= baseInterval * maxFrames) {
+      _intervalSec = baseInterval;
+      _totalFrames = (durSec / baseInterval).floor().clamp(1, maxFrames);
     } else {
       _intervalSec = durSec / maxFrames;
       _totalFrames = maxFrames;
@@ -185,6 +289,7 @@ class SeekPreviewService {
     required Directory videoDir,
     required BrowserItem item,
     required int durationMs,
+    required SeekPreviewQuality quality,
     required int sid,
   }) async {
     final modifiedMs = item.modified?.millisecondsSinceEpoch ?? 0;
@@ -197,6 +302,7 @@ class SeekPreviewService {
             jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
         final savedMod = (jsonMap['modifiedMs'] as num?)?.toInt() ?? -1;
         final savedSize = (jsonMap['size'] as num?)?.toInt() ?? -1;
+        final savedQuality = jsonMap['quality'] as String?;
         final savedTotal = (jsonMap['totalFrames'] as num?)?.toInt() ?? 0;
         final savedInterval = (jsonMap['intervalSec'] as num?)?.toDouble() ?? 0.0;
         final savedDur = (jsonMap['durationMs'] as num?)?.toInt() ?? 0;
@@ -204,6 +310,7 @@ class SeekPreviewService {
 
         if (savedMod == modifiedMs &&
             savedSize == item.size &&
+            savedQuality == quality.name &&
             savedTotal > 0 &&
             savedInterval > 0 &&
             rawOrder != null &&
@@ -213,13 +320,11 @@ class SeekPreviewService {
           _totalFrames = savedTotal;
           _intervalSec = savedInterval;
 
-          // 更新访问时间用于 LRU
           jsonMap['lastAccessMs'] = nowMs;
           _enqueueDiskWrite(() async {
             await manifestFile.writeAsString(jsonEncode(jsonMap));
           });
 
-          // 批量并发读取已有缓存帧文件
           final frameFiles = <(int, File)>[];
           await for (final entity in videoDir.list(followLinks: false)) {
             if (entity is File) {
@@ -240,6 +345,8 @@ class SeekPreviewService {
                 final bytes = await pair.$2.readAsBytes();
                 if (bytes.length > 300 && sid == _sessionId && _running) {
                   _memFrames[pair.$1] = bytes;
+                  _memoryBytes += bytes.length;
+                  _diskLoadedCount++;
                 }
               } catch (_) {}
             }));
@@ -251,6 +358,7 @@ class SeekPreviewService {
             'PREVIEW',
             '命中磁盘缓存: ${item.name}, 已加载 ${_memFrames.length}/$_totalFrames 帧, 剩余待生成 ${remaining.length} 帧',
           );
+          _addDebugLog('命中磁盘缓存: $_diskLoadedCount/$_totalFrames 帧, 续抽 ${remaining.length} 帧');
           return remaining;
         }
       } catch (e) {
@@ -258,18 +366,18 @@ class SeekPreviewService {
       }
     }
 
-    // 未命中或文件已修改：重建目录与时间锚点查找表
     if (await videoDir.exists()) {
       await videoDir.delete(recursive: true).catchError((_) => videoDir);
     }
     await videoDir.create(recursive: true);
 
-    _configureSchedule(durationMs);
+    _configureSchedule(durationMs, quality);
     final order = _buildHierarchicalOrder(_totalFrames);
     final manifest = <String, dynamic>{
       'cacheKey': item.cacheKey,
       'modifiedMs': modifiedMs,
       'size': item.size,
+      'quality': quality.name,
       'durationMs': _durationMs,
       'intervalSec': _intervalSec,
       'totalFrames': _totalFrames,
@@ -277,6 +385,7 @@ class SeekPreviewService {
       'lastAccessMs': nowMs,
     };
     await manifestFile.writeAsString(jsonEncode(manifest));
+    _addDebugLog('新建索引表: $_totalFrames 帧, 间隔 ${_intervalSec.toStringAsFixed(2)}s');
     return order;
   }
 
@@ -340,15 +449,22 @@ class SeekPreviewService {
     required BrowserItem item,
     required int durationMs,
     required SeekPreviewLevel level,
+    SeekPreviewQuality quality = SeekPreviewQuality.accurate,
     int maxCacheMb = 1024,
   }) async {
     await stopAndClear();
+    _currentLevel = level;
+    _currentQuality = quality;
     if (!item.isVideo || level == SeekPreviewLevel.off || durationMs <= 2000) {
+      _statusText = level == SeekPreviewLevel.off ? '已关闭' : '无需预览';
+      _emitDebugStats();
       return;
     }
 
     final sid = ++_sessionId;
     _running = true;
+    _statusText = '加载索引与缓存中';
+    _emitDebugStats();
 
     final rootDir = await _rootCacheDir();
     final dirName = CacheKeyUtils.safeFileStem(item.cacheKey);
@@ -358,6 +474,7 @@ class SeekPreviewService {
       videoDir: videoDir,
       item: item,
       durationMs: durationMs,
+      quality: quality,
       sid: sid,
     );
     if (sid != _sessionId || !_running) return;
@@ -366,6 +483,8 @@ class SeekPreviewService {
 
     if (remainingOrder.isEmpty) {
       _running = false;
+      _statusText = '全部已由磁盘命中';
+      _addDebugLog('全部 ${_memFrames.length} 帧均已命中，跳过抽帧');
       AppLogger.instance.log(
         'PREVIEW',
         '全部预览帧已由磁盘缓存秒加载: ${item.name} (${_memFrames.length}/$_totalFrames 帧)',
@@ -378,13 +497,19 @@ class SeekPreviewService {
       ..addAll(remainingOrder);
 
     final (workers, delayMs, startupDelayMs) = _levelParams(level);
+    _statusText = '等待延迟启动(${startupDelayMs}ms)';
+    _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路抽帧');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动拖动预览(${level.name}, $workers路): ${item.name}, 总帧数=$_totalFrames, 待生成=${_pendingQueue.length}, 间隔=${_intervalSec.toStringAsFixed(2)}s',
+      '启动拖动预览(${quality.name}/${level.name}, $workers路): ${item.name}, 总帧数=$_totalFrames, 待生成=${_pendingQueue.length}, 间隔=${_intervalSec.toStringAsFixed(2)}s',
     );
 
     await Future.delayed(Duration(milliseconds: startupDelayMs));
     if (sid != _sessionId || !_running) return;
+
+    _extractStartMs = DateTime.now().millisecondsSinceEpoch;
+    _statusText = _pausedForBuffering ? '缓冲让路暂停中' : '后台抽帧中';
+    _emitDebugStats();
 
     final String src = item.sourceType == MediaSourceType.local
         ? item.path
@@ -403,11 +528,13 @@ class SeekPreviewService {
     );
     await Future.wait(workerFutures);
 
-    // 等待本轮异步落盘收尾并检查磁盘配额
     await _diskWriteChain;
     unawaited(_enforceDiskQuota(maxCacheMb, activeDirName: dirName));
 
     if (sid == _sessionId) {
+      _running = false;
+      _statusText = '全部生成完成';
+      _addDebugLog('抽帧完成: ${_memFrames.length}/$_totalFrames 帧');
       AppLogger.instance.log(
         'PREVIEW',
         '预览抽帧结束: ${item.name}, 已缓存 ${_memFrames.length}/$_totalFrames 帧',
@@ -439,7 +566,6 @@ class SeekPreviewService {
           await outFile.delete().catchError((_) => outFile);
         }
 
-        // 最小开销 FFmpeg 参数：单线程、极小探测、仅关键帧、长边自适应 240p
         final args = <String>[
           '-hide_banner',
           '-loglevel', 'error',
@@ -459,18 +585,29 @@ class SeekPreviewService {
           outPath,
         ];
 
+        final sw = Stopwatch()..start();
         final session = await FFmpegKit.executeWithArguments(args);
+        sw.stop();
         if (sid != _sessionId || !_running) break;
         final rc = await session.getReturnCode();
         if (ReturnCode.isSuccess(rc) && await outFile.exists()) {
           final bytes = await outFile.readAsBytes();
           if (bytes.length > 300) {
             _memFrames[idx] = bytes;
+            _memoryBytes += bytes.length;
+            _generatedCount++;
+            _lastFrameMs = sw.elapsedMilliseconds;
+            _totalExtractMs += _lastFrameMs;
+            final kb = (bytes.length / 1024).toStringAsFixed(1);
+            _addDebugLog('W$workerId #$idx (${sec.toStringAsFixed(1)}s) ${_lastFrameMs}ms ${kb}KB');
+
             final targetFile = File(p.join(cacheDirPath, _frameFileName(idx)));
             _enqueueDiskWrite(() async {
               await targetFile.writeAsBytes(bytes, flush: false);
             });
           }
+        } else {
+          _addDebugLog('W$workerId #$idx 失败 (${sw.elapsedMilliseconds}ms)');
         }
         if (delayMs > 0) {
           await Future.delayed(Duration(milliseconds: delayMs));
@@ -478,6 +615,7 @@ class SeekPreviewService {
       }
     } catch (e) {
       if (sid == _sessionId) {
+        _addDebugLog('W$workerId 异常: $e');
         AppLogger.instance.log('PREVIEW', 'Worker#$workerId 异常($itemName): $e');
       }
     } finally {
@@ -495,9 +633,17 @@ class SeekPreviewService {
     _pendingQueue.clear();
     _memFrames.clear();
     _totalFrames = 0;
+    _diskLoadedCount = 0;
+    _generatedCount = 0;
+    _memoryBytes = 0;
+    _totalExtractMs = 0;
+    _lastFrameMs = 0;
+    _extractStartMs = 0;
+    _statusText = '已停止';
+    _recentLogs.clear();
+    _emitDebugStats();
     if (wasRunning) {
       await FFmpegKit.cancel().catchError((_) {});
-      // 等待已经在队列里的帧异步落盘，避免写入半截文件
       await _diskWriteChain;
       try {
         final tmp = await getTemporaryDirectory();

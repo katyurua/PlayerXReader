@@ -3,6 +3,8 @@ import '../services/app_database.dart';
 
 enum SeekPreviewLevel { off, conservative, balanced, aggressive }
 
+enum SeekPreviewQuality { accurate, balanced, performance }
+
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';
   static const List<int> bufferSizeOptionsMb = [
@@ -19,6 +21,8 @@ class PlaybackSettings {
   final bool backgroundPlayback;
   final bool rememberAudioPosition;
   final SeekPreviewLevel seekPreviewLevel;
+  final SeekPreviewQuality seekPreviewQuality;
+  final bool seekPreviewDebug;
   final int seekPreviewCacheMb;
 
   /// 偏好音频语言（MKVToolNix / ISO 639-2 标准代码，逗号分隔按优先级排列，如 `jpn,chi,eng`）。
@@ -35,6 +39,8 @@ class PlaybackSettings {
     this.backgroundPlayback = true,
     this.rememberAudioPosition = false,
     this.seekPreviewLevel = SeekPreviewLevel.off,
+    this.seekPreviewQuality = SeekPreviewQuality.accurate,
+    this.seekPreviewDebug = false,
     this.seekPreviewCacheMb = 1024,
     this.preferredAudioLangs = '',
     this.preferredSubtitleLangs = '',
@@ -48,6 +54,8 @@ class PlaybackSettings {
     bool? backgroundPlayback,
     bool? rememberAudioPosition,
     SeekPreviewLevel? seekPreviewLevel,
+    SeekPreviewQuality? seekPreviewQuality,
+    bool? seekPreviewDebug,
     int? seekPreviewCacheMb,
     String? preferredAudioLangs,
     String? preferredSubtitleLangs,
@@ -62,6 +70,8 @@ class PlaybackSettings {
       rememberAudioPosition:
           rememberAudioPosition ?? this.rememberAudioPosition,
       seekPreviewLevel: seekPreviewLevel ?? this.seekPreviewLevel,
+      seekPreviewQuality: seekPreviewQuality ?? this.seekPreviewQuality,
+      seekPreviewDebug: seekPreviewDebug ?? this.seekPreviewDebug,
       seekPreviewCacheMb: (seekPreviewCacheMb ?? this.seekPreviewCacheMb).clamp(128, 2048),
       preferredAudioLangs: preferredAudioLangs ?? this.preferredAudioLangs,
       preferredSubtitleLangs:
@@ -77,6 +87,8 @@ class PlaybackSettings {
         'backgroundPlayback': backgroundPlayback,
         'rememberAudioPosition': rememberAudioPosition,
         'seekPreviewLevel': seekPreviewLevel.name,
+        'seekPreviewQuality': seekPreviewQuality.name,
+        'seekPreviewDebug': seekPreviewDebug,
         'seekPreviewCacheMb': seekPreviewCacheMb,
         'preferredAudioLangs': preferredAudioLangs,
         'preferredSubtitleLangs': preferredSubtitleLangs,
@@ -95,6 +107,11 @@ class PlaybackSettings {
         (m) => m.name == (json['seekPreviewLevel'] as String?),
         orElse: () => SeekPreviewLevel.off,
       ),
+      seekPreviewQuality: SeekPreviewQuality.values.firstWhere(
+        (m) => m.name == (json['seekPreviewQuality'] as String?),
+        orElse: () => SeekPreviewQuality.accurate,
+      ),
+      seekPreviewDebug: json['seekPreviewDebug'] as bool? ?? false,
       seekPreviewCacheMb:
           ((json['seekPreviewCacheMb'] as num?)?.toInt() ?? 1024).clamp(128, 2048),
       preferredAudioLangs: json['preferredAudioLangs'] as String? ?? '',
