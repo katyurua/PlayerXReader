@@ -108,13 +108,18 @@ Future<void> showPlayerSpeedSheet({
   );
 }
 
-String _formatTrackLabel(String? title, String? language, String id) {
+String _formatTrackLabel(
+  BuildContext ctx,
+  String? title,
+  String? language,
+  String id,
+) {
   final t = title?.trim();
   final l = language?.trim();
   if ((t == null || t.isEmpty) && (l == null || l.isEmpty)) {
     if (id == 'auto') return ctx.l10n.autoOption;
     if (id == 'no') return ctx.l10n.offOption;
-    return id.isEmpty ? '未知轨道' : '轨道 #$id';
+    return id.isEmpty ? ctx.l10n.unknownTrack : ctx.l10n.trackNumber(id);
   }
   final parts = <String>[];
   if (t != null && t.isNotEmpty) parts.add(t);
@@ -273,6 +278,7 @@ Future<void> showPlayerTracksSheet({
                                     final a = tracks.audio[i];
                                     return _buildCompactTrackRow(
                                       label: _formatTrackLabel(
+                                        ctx,
                                           a.title, a.language, a.id),
                                       selected: currentAudio == a,
                                       onTap: () {
@@ -404,6 +410,8 @@ Future<void> showPlayerTracksSheet({
                                     ...tracks.subtitle.map(
                                       (s) => _buildCompactTrackRow(
                                         label: _formatTrackLabel(
+                                          ctx,
+                                        ctx,
                                             s.title, s.language, s.id),
                                         selected: activeExtKey == null &&
                                             currentSub == s,

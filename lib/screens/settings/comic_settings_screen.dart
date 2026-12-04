@@ -108,7 +108,7 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                                 children: ComicScaleAlgorithm.values
                                     .map(
                                       (alg) => ListTile(
-                                        title: Text(alg.l10nLabel(context.l10n)),
+                                        title: Text(alg.label),
                                         trailing: _settings.scaleAlgorithm == alg
                                             ? const Icon(Icons.check)
                                             : null,

@@ -489,7 +489,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 spacing: 8,
                 children: ComicScaleAlgorithm.values.map((alg) {
                   return ChoiceChip(
-                    label: Text(alg.l10nLabel(context.l10n)),
+                    label: Text(alg.label),
                     selected: _settings.scaleAlgorithm == alg,
                     onSelected: (_) async {
                       await _updateSettings(_settings.copyWith(scaleAlgorithm: alg));
