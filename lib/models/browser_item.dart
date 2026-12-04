@@ -41,7 +41,7 @@ class BrowserItem {
   static const _videoExtensions = <String>{
     '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v',
     '.ts', '.m2ts', '.mts', '.3gp', '.3g2', '.mpg', '.mpeg', '.vob',
-    '.ogv', '.rm', '.rmvb', '.asf', '.divx', '.f4v', '.mxf', '.iso',
+    '.ogv', '.rm', '.rmvb', '.asf', '.divx', '.f4v', '.mxf',
   };
 
   static const _audioExtensions = <String>{

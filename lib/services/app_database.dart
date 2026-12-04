@@ -46,7 +46,7 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _dbVersion = 2;
+  static const int _dbVersion = 3;
   Database? _db;
   Future<Database>? _opening;
 
@@ -113,6 +113,7 @@ class AppDatabase {
           CREATE TABLE comic_progress (
             cache_key TEXT PRIMARY KEY,
             last_page INTEGER NOT NULL DEFAULT 0,
+            total_pages INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL DEFAULT 0
           )
         ''');
@@ -151,6 +152,13 @@ class AppDatabase {
           await db.execute(
             'CREATE INDEX IF NOT EXISTS idx_recent_visits_at ON recent_visits(visited_at DESC)',
           );
+        }
+        if (oldVersion < 3) {
+          try {
+            await db.execute(
+              'ALTER TABLE comic_progress ADD COLUMN total_pages INTEGER NOT NULL DEFAULT 0',
+            );
+          } catch (_) {}
         }
       },
     );
@@ -240,30 +248,71 @@ class AppDatabase {
 
   // ---- Comic Progress ----
 
-  Future<int> getComicPage(String cacheKey) async {
+  Future<({int lastPage, int totalPages})?> getComicProgress(
+      String cacheKey) async {
     final db = await database;
     final rows = await db.query(
       'comic_progress',
-      columns: ['last_page'],
+      columns: ['last_page', 'total_pages'],
       where: 'cache_key = ?',
       whereArgs: [cacheKey],
       limit: 1,
     );
-    if (rows.isEmpty) return 0;
-    return (rows.first['last_page'] as num?)?.toInt() ?? 0;
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return (
+      lastPage: (r['last_page'] as num?)?.toInt() ?? 0,
+      totalPages: (r['total_pages'] as num?)?.toInt() ?? 0,
+    );
   }
 
-  Future<void> saveComicPage(String cacheKey, int page) async {
+  Future<int> getComicPage(String cacheKey) async {
+    final p = await getComicProgress(cacheKey);
+    return p?.lastPage ?? 0;
+  }
+
+  Future<void> saveComicPage(
+    String cacheKey,
+    int page, {
+    int totalPages = 0,
+  }) async {
     final db = await database;
     await db.insert(
       'comic_progress',
       {
         'cache_key': cacheKey,
         'last_page': page,
+        'total_pages': totalPages,
         'updated_at': DateTime.now().millisecondsSinceEpoch,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  Future<void> deleteComicProgress(String cacheKey) async {
+    final db = await database;
+    await db.delete(
+      'comic_progress',
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+    );
+  }
+
+  Future<void> deleteComicProgressBatch(List<String> cacheKeys) async {
+    if (cacheKeys.isEmpty) return;
+    final db = await database;
+    final batch = db.batch();
+    for (final k in cacheKeys) {
+      batch.delete('comic_progress', where: 'cache_key = ?', whereArgs: [k]);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  Future<void> clearAllHistory() async {
+    final db = await database;
+    await db.delete('media_history');
+    await db.delete('comic_progress');
+    await db.delete('recent_visits');
   }
 
   // ---- Archive Metadata (non-comic detection & modified date validation) ----

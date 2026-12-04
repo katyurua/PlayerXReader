@@ -46,6 +46,15 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                 Card(
                   child: Column(
                     children: [
+                      SwitchListTile(
+                        secondary: const Icon(Icons.bookmark_outline_rounded),
+                        title: const Text('自动从上次位置继续阅读'),
+                        subtitle: const Text('关闭时每次打开漫画均从第 1 页开始；开启则续读上次页数'),
+                        value: _settings.rememberComicPosition,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(rememberComicPosition: v)),
+                      ),
+                      const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.view_day_outlined),
                         title: const Text('条漫渲染模式'),

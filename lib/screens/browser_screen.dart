@@ -357,6 +357,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           ),
         ),
       );
+      if (mounted) setState(() => _refreshNonce++);
       return;
     }
 
@@ -710,6 +711,100 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
+  Future<void> _onItemLongPress(BrowserItem item) async {
+    if (!item.isComic && !item.isVideo) return;
+    final isComic = item.isComic;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded),
+              title: Text(isComic ? '清除此文件的浏览记录' : '清除此文件的播放记录'),
+              subtitle: Text(
+                item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12),
+              ),
+              onTap: () => Navigator.pop(ctx, 'single'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cleaning_services_outlined),
+              title: Text(isComic ? '清除当前目录中所有漫画的浏览记录' : '清除当前目录中所有视频的播放记录'),
+              subtitle: const Text(
+                '仅清除当前目录（不包含子目录）',
+                style: TextStyle(fontSize: 12),
+              ),
+              onTap: () => Navigator.pop(ctx, 'dir'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+
+    if (action == 'single') {
+      if (isComic) {
+        await AppDatabase.instance.deleteComicProgress(item.cacheKey);
+      } else {
+        await MediaHistoryService.instance.deleteProgress(item.cacheKey);
+      }
+      if (mounted) {
+        setState(() => _refreshNonce++);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(isComic ? '已清除该漫画浏览记录' : '已清除该视频播放记录')),
+        );
+      }
+      return;
+    }
+
+    if (action == 'dir') {
+      final targetKeys = _items
+          .where((e) => !e.isDirectory && (isComic ? e.isComic : e.isVideo))
+          .map((e) => e.cacheKey)
+          .toList();
+      if (targetKeys.isEmpty) return;
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(isComic ? '确认清除当前目录漫画记录' : '确认清除当前目录视频记录'),
+          content: Text(
+            '确定要清除当前目录下 ${targetKeys.length} 个${isComic ? "漫画" : "视频"}文件的${isComic ? "浏览" : "播放"}记录吗？
+（仅清除当前目录，不会影响子目录和源文件）',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确认清除'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      if (isComic) {
+        await AppDatabase.instance.deleteComicProgressBatch(targetKeys);
+      } else {
+        await MediaHistoryService.instance.deleteProgressBatch(targetKeys);
+      }
+      if (mounted) {
+        setState(() => _refreshNonce++);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('已清除当前目录 ${targetKeys.length} 个${isComic ? "漫画" : "视频"}记录'),
+          ),
+        );
+      }
+    }
+  }
+
   Widget _buildBody() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
@@ -762,6 +857,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 browserSettings: _browserSettings,
                 albumMode: true,
                 onTap: () => _openItem(_items[i]),
+                onLongPress: () => _onItemLongPress(_items[i]),
               ),
             )
           : _viewMode == _ViewMode.bookshelf
@@ -782,6 +878,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 isHighlighted: _isItemHighlighted(_items[i]),
                 isBookshelf: true,
                 onTap: () => _openItem(_items[i]),
+                onLongPress: () => _onItemLongPress(_items[i]),
               ),
             )
           : _viewMode == _ViewMode.grid
@@ -802,6 +899,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     isHighlighted: _isItemHighlighted(_items[i]),
                     isBookshelf: false,
                     onTap: () => _openItem(_items[i]),
+                    onLongPress: () => _onItemLongPress(_items[i]),
                   ),
                 )
               : ListView.separated(
@@ -815,6 +913,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     isHighlighted: _isItemHighlighted(_items[i]),
                     browserSettings: _browserSettings,
                     onTap: () => _openItem(_items[i]),
+                    onLongPress: () => _onItemLongPress(_items[i]),
                   ),
                 ),
     );

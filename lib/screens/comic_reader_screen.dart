@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -51,6 +52,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   String? _webSessionToken;
   String? _webViewUrl;
   ComicSettings _settings = const ComicSettings();
+  int _bgDownscaleSession = 0;
+  final Queue<int> _bgDownscaleQueue = Queue<int>();
+  final Set<int> _bgDownscaleActive = {};
+  final Set<int> _bgDownscaleDone = {};
 
   bool _slideshowActive = false;
   Timer? _slideshowTimer;
@@ -130,6 +135,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _currentPage = bestPage;
       _pageNotifier.value = bestPage;
       _savePage(bestPage);
+      if (_settings.autoDownscale) _scheduleFullDownscale(bestPage);
     }
   }
 
@@ -141,8 +147,110 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _webViewUrl = null;
   }
 
+  void _stopBackgroundDownscale() {
+    _bgDownscaleSession++;
+    _bgDownscaleQueue.clear();
+    _bgDownscaleActive.clear();
+    _bgDownscaleDone.clear();
+  }
+
+  /// 生成 2:1 双向优先队列：如 anchor=33 -> 33,34,35,32,36,37,31,38,39,30,40,41...
+  List<int> _buildDownscalePriorityOrder(int anchor, int totalPages) {
+    final order = <int>[];
+    if (totalPages <= 0) return order;
+    final a = anchor.clamp(0, totalPages - 1);
+    order.add(a);
+    int fwd = 1;
+    int bwd = 1;
+    while (a + fwd < totalPages || a - bwd >= 0) {
+      for (int k = 0; k < 2; k++) {
+        if (a + fwd < totalPages) order.add(a + fwd);
+        fwd++;
+      }
+      if (a - bwd >= 0) order.add(a - bwd);
+      bwd++;
+    }
+    return order;
+  }
+
+  /// 开启自动 Downscale 时后台全量预转换：
+  /// 翻页时立刻清空等待队列，不打断正在处理中的任务，并跳过正在处理或已完成的页。
+  void _scheduleFullDownscale(int anchorPage) {
+    final reader = _reader;
+    if (!mounted ||
+        reader == null ||
+        !_settings.autoDownscale ||
+        _totalPages <= 0) {
+      return;
+    }
+    final sid = _bgDownscaleSession;
+    _bgDownscaleQueue.clear();
+    final order = _buildDownscalePriorityOrder(anchorPage, _totalPages);
+    for (final idx in order) {
+      if (_bgDownscaleActive.contains(idx) || _bgDownscaleDone.contains(idx)) {
+        continue;
+      }
+      if (reader.getCachedPageSync(idx) != null) {
+        _bgDownscaleDone.add(idx);
+        continue;
+      }
+      _bgDownscaleQueue.addLast(idx);
+    }
+
+    final maxWorkers = _settings.downscaleConcurrency.clamp(1, 6);
+    while (_bgDownscaleActive.length < maxWorkers &&
+        _bgDownscaleQueue.isNotEmpty) {
+      _launchNextDownscaleTask(sid);
+    }
+  }
+
+  void _launchNextDownscaleTask(int sid) {
+    if (!mounted ||
+        sid != _bgDownscaleSession ||
+        !_settings.autoDownscale ||
+        _bgDownscaleQueue.isEmpty) {
+      return;
+    }
+    final reader = _reader;
+    if (reader == null) return;
+    final idx = _bgDownscaleQueue.removeFirst();
+    if (_bgDownscaleActive.contains(idx) || _bgDownscaleDone.contains(idx)) {
+      if (_bgDownscaleQueue.isNotEmpty) {
+        _launchNextDownscaleTask(sid);
+      }
+      return;
+    }
+
+    _bgDownscaleActive.add(idx);
+    reader.getPageResult(idx, prefetchNeighbors: false).then((res) {
+      _bgDownscaleActive.remove(idx);
+      if (sid == _bgDownscaleSession && res.bytes != null) {
+        _bgDownscaleDone.add(idx);
+      }
+      if (!mounted ||
+          sid != _bgDownscaleSession ||
+          !_settings.autoDownscale) {
+        return;
+      }
+      final maxWorkers = _settings.downscaleConcurrency.clamp(1, 6);
+      while (_bgDownscaleActive.length < maxWorkers &&
+          _bgDownscaleQueue.isNotEmpty) {
+        _launchNextDownscaleTask(sid);
+      }
+    }).catchError((_) {
+      _bgDownscaleActive.remove(idx);
+      if (mounted &&
+          sid == _bgDownscaleSession &&
+          _settings.autoDownscale &&
+          _bgDownscaleQueue.isNotEmpty) {
+        _launchNextDownscaleTask(sid);
+      }
+    });
+  }
+
   Future<void> _loadComic() async {
     _stopSlideshow();
+    _stopBackgroundDownscale();
     ComicDownscaleService.instance.resetStats();
     ComicDownscaleService.instance.syncConfig(_settings);
     setState(() {
@@ -164,8 +272,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       } else {
         reader = await StreamingZipReader.open(_currentComic)
           ..applySettings(_settings);
-        final rawPage =
-            await AppDatabase.instance.getComicPage(_currentComic.cacheKey);
+        final rawPage = _settings.rememberComicPosition
+            ? await AppDatabase.instance.getComicPage(_currentComic.cacheKey)
+            : 0;
         savedPage =
             rawPage.clamp(0, reader.pageCount == 0 ? 0 : reader.pageCount - 1);
       }
@@ -213,6 +322,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         _verticalAnchorPage = savedPage;
         _loading = false;
       });
+      await _savePage(savedPage);
+      if (_settings.autoDownscale) {
+        _scheduleFullDownscale(savedPage);
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -225,7 +338,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   Future<void> _savePage(int page) async {
     if (widget.isImageGallery) return;
-    await AppDatabase.instance.saveComicPage(_currentComic.cacheKey, page);
+    await AppDatabase.instance.saveComicPage(
+      _currentComic.cacheKey,
+      page,
+      totalPages: _totalPages,
+    );
   }
 
   void _precacheNeighbors(int page) {
@@ -255,6 +372,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _precacheNeighbors(target);
     if (!_useWebViewStrip) setState(() {});
     _savePage(target);
+    if (_settings.autoDownscale) _scheduleFullDownscale(target);
     if (_mode != ComicReadingMode.vertical &&
         _pageController != null &&
         _pageController!.hasClients) {
@@ -392,6 +510,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     final restartSlide =
         _slideshowActive && next.slideshowSeconds != _settings.slideshowSeconds;
     final engineChanged = next.verticalEngine != _settings.verticalEngine;
+    final dsChanged = next.autoDownscale != _settings.autoDownscale ||
+        next.downscaleShortEdge != _settings.downscaleShortEdge ||
+        next.downscaleAlgorithm != _settings.downscaleAlgorithm ||
+        next.downscaleFormat != _settings.downscaleFormat ||
+        next.downscaleQuality != _settings.downscaleQuality;
     ComicDownscaleService.instance.syncConfig(next);
     if (_reader != null) {
       _reader!.applySettings(next);
@@ -407,6 +530,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       }
     }
     setState(() {});
+    if (dsChanged) {
+      _stopBackgroundDownscale();
+      if (next.autoDownscale) {
+        _scheduleFullDownscale(_currentPage);
+      }
+    }
     await next.save();
     if (restartSlide) _startSlideshow();
   }
@@ -422,6 +551,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
             children: [
               Text('阅读器设置', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('自动从上次位置继续阅读'),
+                subtitle: const Text('关闭时每次打开均从第 1 页开始'),
+                value: _settings.rememberComicPosition,
+                onChanged: (v) async {
+                  await _updateSettings(
+                      _settings.copyWith(rememberComicPosition: v));
+                  setSheetState(() {});
+                },
+              ),
               Text('条漫渲染模式：${_settings.verticalEngine.label}'),
               const SizedBox(height: 6),
               Wrap(
@@ -640,6 +780,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   @override
   void dispose() {
+    _stopBackgroundDownscale();
     _slideshowTimer?.cancel();
     _pageNotifier.dispose();
     _transformCtrl.dispose();
@@ -797,6 +938,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                                 _pageNotifier.value = i;
                                 _savePage(i);
                                 _precacheNeighbors(i);
+                                if (_settings.autoDownscale) _scheduleFullDownscale(i);
                               },
                               itemBuilder: (_, i) => Center(
                                 child: _StreamingComicPage(

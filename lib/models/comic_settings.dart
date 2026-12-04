@@ -110,6 +110,7 @@ class ComicSettings {
   final int downscaleQuality; // 30..100, default 70
   final bool downscaleDebug;
   final ComicVerticalEngine verticalEngine;
+  final bool rememberComicPosition;
 
   const ComicSettings({
     this.verticalDividerPx = 2,
@@ -128,6 +129,7 @@ class ComicSettings {
     this.downscaleQuality = 70,
     this.downscaleDebug = false,
     this.verticalEngine = ComicVerticalEngine.native,
+    this.rememberComicPosition = false,
   });
 
   ComicSettings copyWith({
@@ -147,6 +149,7 @@ class ComicSettings {
     int? downscaleQuality,
     bool? downscaleDebug,
     ComicVerticalEngine? verticalEngine,
+    bool? rememberComicPosition,
   }) {
     return ComicSettings(
       verticalDividerPx: (verticalDividerPx ?? this.verticalDividerPx).clamp(1, 10),
@@ -165,6 +168,7 @@ class ComicSettings {
       downscaleQuality: (downscaleQuality ?? this.downscaleQuality).clamp(30, 100),
       downscaleDebug: downscaleDebug ?? this.downscaleDebug,
       verticalEngine: verticalEngine ?? this.verticalEngine,
+      rememberComicPosition: rememberComicPosition ?? this.rememberComicPosition,
     );
   }
 
@@ -185,6 +189,7 @@ class ComicSettings {
         'downscaleQuality': downscaleQuality,
         'downscaleDebug': downscaleDebug,
         'verticalEngine': verticalEngine.name,
+        'rememberComicPosition': rememberComicPosition,
       };
 
   factory ComicSettings.fromJson(Map<String, dynamic> json) {
@@ -205,6 +210,7 @@ class ComicSettings {
       downscaleQuality: ((json['downscaleQuality'] as num?)?.toInt() ?? 70).clamp(30, 100),
       downscaleDebug: json['downscaleDebug'] as bool? ?? false,
       verticalEngine: ComicVerticalEngine.fromName(json['verticalEngine'] as String?),
+      rememberComicPosition: json['rememberComicPosition'] as bool? ?? false,
     );
   }
 

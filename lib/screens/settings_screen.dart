@@ -5,6 +5,7 @@ import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../models/smb_settings.dart';
+import '../services/app_database.dart';
 import '../services/seek_preview_service.dart';
 import '../services/smb_service.dart';
 import '../services/smb_stream_proxy.dart';
@@ -109,6 +110,35 @@ class SettingsScreen extends StatelessWidget {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('已清除所选缓存')),
+      );
+    }
+  }
+
+  Future<void> _confirmClearAllHistory(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清空所有浏览记录'),
+        content: const Text(
+          '确定要清空所有视频播放进度、漫画阅读页数记录与最近访问历史吗？\n（不会删除任何本地或网络文件）',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认清空'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await AppDatabase.instance.clearAllHistory();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已清空所有浏览记录')),
       );
     }
   }
@@ -247,6 +277,13 @@ class SettingsScreen extends StatelessWidget {
                   subtitle: const Text('选择清除缩略图或视频缓存'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _showClearCacheDialog(context),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.history_toggle_off_rounded),
+                  title: const Text('清空所有浏览记录'),
+                  subtitle: const Text('清空视频播放进度、漫画页码与最近访问历史'),
+                  onTap: () => _confirmClearAllHistory(context),
                 ),
                 const Divider(height: 1),
                 ListTile(

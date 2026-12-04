@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/browser_item.dart';
 import '../models/browser_settings.dart';
+import '../services/app_database.dart';
 import '../services/media_history_service.dart';
 import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
@@ -192,6 +193,7 @@ class MediaMetaSubtitle extends StatefulWidget {
 
 class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
   MediaProgress? _progress;
+  ({int lastPage, int totalPages})? _comicProgress;
 
   @override
   void initState() {
@@ -209,9 +211,15 @@ class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
   }
 
   Future<void> _load() async {
-    if (!widget.item.isPlayableMedia) return;
-    final p = await MediaHistoryService.instance.getProgress(widget.item.cacheKey);
-    if (mounted) setState(() => _progress = p);
+    if (widget.item.isPlayableMedia) {
+      final p = await MediaHistoryService.instance.getProgress(widget.item.cacheKey);
+      if (mounted) setState(() => _progress = p);
+      return;
+    }
+    if (widget.item.isComic) {
+      final cp = await AppDatabase.instance.getComicProgress(widget.item.cacheKey);
+      if (mounted) setState(() => _comicProgress = cp);
+    }
   }
 
   String _fmtModified(DateTime dt) {
@@ -277,6 +285,17 @@ class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
               fontSize: 11,
               color: Theme.of(context).colorScheme.outline,
             ),
+          )
+        else if (widget.item.isComic && _comicProgress != null)
+          Text(
+            _comicProgress!.totalPages > 0
+                ? '【P ${_comicProgress!.lastPage + 1}/${_comicProgress!.totalPages}】'
+                : '【P ${_comicProgress!.lastPage + 1}】',
+            style: TextStyle(
+              fontSize: 11,
+              color: Theme.of(context).colorScheme.primary,
+              fontWeight: FontWeight.w500,
+            ),
           ),
       ],
     );
@@ -290,6 +309,7 @@ class BrowserListItemTile extends StatefulWidget {
   final BrowserSettings browserSettings;
   final bool albumMode;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   const BrowserListItemTile({
     required this.item,
@@ -298,6 +318,7 @@ class BrowserListItemTile extends StatefulWidget {
     required this.browserSettings,
     this.albumMode = false,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
@@ -321,6 +342,7 @@ class BrowserListItemTileState extends State<BrowserListItemTile> {
 
     return InkWell(
       onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: widget.albumMode ? 12 : 10,
@@ -381,6 +403,7 @@ class BrowserGridItemCard extends StatefulWidget {
   final bool isHighlighted;
   final bool isBookshelf;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   const BrowserGridItemCard({
     required this.item,
@@ -388,6 +411,7 @@ class BrowserGridItemCard extends StatefulWidget {
     required this.isHighlighted,
     this.isBookshelf = false,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
@@ -402,6 +426,7 @@ class BrowserGridItemCardState extends State<BrowserGridItemCard> {
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
       child: Card(
         margin: EdgeInsets.zero,
         child: Padding(

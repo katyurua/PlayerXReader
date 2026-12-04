@@ -69,6 +69,25 @@ class MediaHistoryService {
   MediaHistoryService._();
   static final MediaHistoryService instance = MediaHistoryService._();
 
+  Future<void> deleteProgress(String cacheKey) async {
+    final db = await AppDatabase.instance.database;
+    await db.delete(
+      'media_history',
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+    );
+  }
+
+  Future<void> deleteProgressBatch(List<String> cacheKeys) async {
+    if (cacheKeys.isEmpty) return;
+    final db = await AppDatabase.instance.database;
+    final batch = db.batch();
+    for (final k in cacheKeys) {
+      batch.delete('media_history', where: 'cache_key = ?', whereArgs: [k]);
+    }
+    await batch.commit(noResult: true);
+  }
+
   Future<MediaProgress> getProgress(String cacheKey) async {
     final db = await AppDatabase.instance.database;
     final rows = await db.query(
