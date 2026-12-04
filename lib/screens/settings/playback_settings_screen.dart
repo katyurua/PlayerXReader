@@ -313,6 +313,22 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       ),
                       const Divider(height: 1),
                       ListTile(
+                        leading: const Icon(Icons.sd_storage_outlined),
+                        title: const Text('拖动预览缓存空间上限'),
+                        subtitle: Text('${_settings.seekPreviewCacheMb} MB（默认 1024 MB，超限自动按最近使用清理）'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickIntOption(
+                          title: '拖动预览缓存空间上限（MB）',
+                          options: PlaybackSettings.seekPreviewCacheOptionsMb,
+                          current: _settings.seekPreviewCacheMb,
+                          unit: 'MB',
+                          onSelected: (v) => _update(
+                            _settings.copyWith(seekPreviewCacheMb: v),
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
                         leading: const Icon(Icons.photo_library_outlined),
                         title: const Text('缩略图提取并发数'),
                         subtitle: Text('${_settings.thumbnailConcurrency} 路（默认 1 路，低带宽占用）'),

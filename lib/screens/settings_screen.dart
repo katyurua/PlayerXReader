@@ -5,6 +5,7 @@ import '../models/comic_settings.dart';
 import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../models/smb_settings.dart';
+import '../services/seek_preview_service.dart';
 import '../services/smb_service.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/streaming_zip_reader.dart';
@@ -32,11 +33,13 @@ class SettingsScreen extends StatelessWidget {
     final thumbBytes = await ThumbnailService.instance.getThumbnailCacheBytes();
     final videoBytes = SmbStreamProxy.instance.estimatedCacheBytes;
     final comicBytes = await StreamingZipReader.getDiskCacheBytes();
+    final previewBytes = await SeekPreviewService.getDiskCacheBytes();
     if (!context.mounted) return;
 
     bool clearThumbs = true;
     bool clearVideo = true;
     bool clearComic = true;
+    bool clearPreview = true;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -67,6 +70,13 @@ class SettingsScreen extends StatelessWidget {
                 value: clearComic,
                 onChanged: (v) => setModalState(() => clearComic = v ?? false),
               ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('进度条预览磁盘缓存'),
+                subtitle: Text(_fmtBytes(previewBytes)),
+                value: clearPreview,
+                onChanged: (v) => setModalState(() => clearPreview = v ?? false),
+              ),
             ],
           ),
           actions: [
@@ -92,6 +102,9 @@ class SettingsScreen extends StatelessWidget {
     }
     if (clearComic) {
       await StreamingZipReader.clearDiskCache();
+    }
+    if (clearPreview) {
+      await SeekPreviewService.clearDiskCache();
     }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(

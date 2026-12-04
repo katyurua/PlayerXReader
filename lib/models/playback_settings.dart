@@ -8,6 +8,9 @@ class PlaybackSettings {
   static const List<int> bufferSizeOptionsMb = [
     0, 16, 32, 64, 128, 256, 512, 1024, 2048,
   ];
+  static const List<int> seekPreviewCacheOptionsMb = [
+    128, 256, 512, 1024, 1536, 2048,
+  ];
 
   final int cacheSeconds;
   final int bufferSizeMb;
@@ -16,6 +19,7 @@ class PlaybackSettings {
   final bool backgroundPlayback;
   final bool rememberAudioPosition;
   final SeekPreviewLevel seekPreviewLevel;
+  final int seekPreviewCacheMb;
 
   /// 偏好音频语言（MKVToolNix / ISO 639-2 标准代码，逗号分隔按优先级排列，如 `jpn,chi,eng`）。
   final String preferredAudioLangs;
@@ -31,6 +35,7 @@ class PlaybackSettings {
     this.backgroundPlayback = true,
     this.rememberAudioPosition = false,
     this.seekPreviewLevel = SeekPreviewLevel.off,
+    this.seekPreviewCacheMb = 1024,
     this.preferredAudioLangs = '',
     this.preferredSubtitleLangs = '',
   });
@@ -43,6 +48,7 @@ class PlaybackSettings {
     bool? backgroundPlayback,
     bool? rememberAudioPosition,
     SeekPreviewLevel? seekPreviewLevel,
+    int? seekPreviewCacheMb,
     String? preferredAudioLangs,
     String? preferredSubtitleLangs,
   }) {
@@ -56,6 +62,7 @@ class PlaybackSettings {
       rememberAudioPosition:
           rememberAudioPosition ?? this.rememberAudioPosition,
       seekPreviewLevel: seekPreviewLevel ?? this.seekPreviewLevel,
+      seekPreviewCacheMb: (seekPreviewCacheMb ?? this.seekPreviewCacheMb).clamp(128, 2048),
       preferredAudioLangs: preferredAudioLangs ?? this.preferredAudioLangs,
       preferredSubtitleLangs:
           preferredSubtitleLangs ?? this.preferredSubtitleLangs,
@@ -70,6 +77,7 @@ class PlaybackSettings {
         'backgroundPlayback': backgroundPlayback,
         'rememberAudioPosition': rememberAudioPosition,
         'seekPreviewLevel': seekPreviewLevel.name,
+        'seekPreviewCacheMb': seekPreviewCacheMb,
         'preferredAudioLangs': preferredAudioLangs,
         'preferredSubtitleLangs': preferredSubtitleLangs,
       };
@@ -87,6 +95,8 @@ class PlaybackSettings {
         (m) => m.name == (json['seekPreviewLevel'] as String?),
         orElse: () => SeekPreviewLevel.off,
       ),
+      seekPreviewCacheMb:
+          ((json['seekPreviewCacheMb'] as num?)?.toInt() ?? 1024).clamp(128, 2048),
       preferredAudioLangs: json['preferredAudioLangs'] as String? ?? '',
       preferredSubtitleLangs: json['preferredSubtitleLangs'] as String? ?? '',
     );
