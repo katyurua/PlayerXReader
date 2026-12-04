@@ -54,7 +54,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
             const Divider(height: 1),
             ...options.map(
               (opt) => ListTile(
-                title: Text(opt.label),
+                title: Text(opt.l10nLabel(context.l10n)),
                 trailing: opt == current
                     ? Icon(Icons.check,
                         color: Theme.of(context).colorScheme.primary)
@@ -95,7 +95,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.touch_app_outlined),
                         title: Text(context.l10n.gestureSingleTap),
-                        subtitle: Text(_settings.singleTap.label),
+                        subtitle: Text(_settings.singleTap.l10nLabel(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
                           title: context.l10n.gestureSingleTap,
@@ -113,7 +113,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.ads_click_rounded),
                         title: Text(context.l10n.gestureDoubleTapLeft),
-                        subtitle: Text(_settings.doubleTapLeft.label),
+                        subtitle: Text(_settings.doubleTapLeft.l10nLabel(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
                           title: context.l10n.gestureDoubleTapLeft,
@@ -133,7 +133,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.ads_click_rounded),
                         title: Text(context.l10n.gestureDoubleTapRight),
-                        subtitle: Text(_settings.doubleTapRight.label),
+                        subtitle: Text(_settings.doubleTapRight.l10nLabel(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
                           title: context.l10n.gestureDoubleTapRight,
@@ -153,7 +153,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.fast_forward_rounded),
                         title: Text(context.l10n.gestureLongPress),
-                        subtitle: Text(_settings.longPress.label),
+                        subtitle: Text(_settings.longPress.l10nLabel(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
                           title: context.l10n.gestureLongPress,
@@ -179,7 +179,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.brightness_6_outlined),
                         title: Text(context.l10n.gestureLeftVertical),
-                        subtitle: Text(_settings.leftVerticalDrag.label),
+                        subtitle: Text(_settings.leftVerticalDrag.l10nLabel(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
                           title: context.l10n.gestureLeftVertical,
@@ -197,7 +197,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.volume_up_outlined),
                         title: Text(context.l10n.gestureRightVertical),
-                        subtitle: Text(_settings.rightVerticalDrag.label),
+                        subtitle: Text(_settings.rightVerticalDrag.l10nLabel(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
                           title: context.l10n.gestureRightVertical,
@@ -214,8 +214,8 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.swipe_rounded),
-                        title: const Text('任意位置左右滑动'),
-                        subtitle: Text(_settings.horizontalDrag.label),
+                        title: Text(context.l10n.gestureHorizAny),
+                        subtitle: Text(_settings.horizontalDrag.l10nLabel(context.l10n)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
                           title: context.l10n.gestureHorizAny,
