@@ -295,7 +295,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                _SectionTitle(context.l10n.thumbSectionTitle),
+                Text(context.l10n.thumbSectionTitle, style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 6),
                 Card(
                   child: Column(
