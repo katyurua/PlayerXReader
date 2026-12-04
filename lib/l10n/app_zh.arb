@@ -914,5 +914,10 @@
         "type": "int"
       }
     }
-  }
+  },
+  "sortNameShort": "名称",
+  "sortSizeShort": "大小",
+  "sortDateShort": "修改日期",
+  "foldersAlwaysFirst": "文件夹始终置顶",
+  "thumbSectionTitle": "文件缩略图生成"
 }

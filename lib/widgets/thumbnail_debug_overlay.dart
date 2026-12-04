@@ -10,8 +10,9 @@ class ThumbnailDebugOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    return IgnorePointer(
-      child: SafeArea(
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: SafeArea(
         child: Align(
           alignment: Alignment.bottomLeft,
           child: Padding(
@@ -79,6 +80,7 @@ class ThumbnailDebugOverlay extends StatelessWidget {
                   ),
                 );
               },
+            ),
             ),
           ),
         ),

@@ -913,5 +913,10 @@
         "type": "int"
       }
     }
-  }
+  },
+  "sortNameShort": "Name",
+  "sortSizeShort": "Size",
+  "sortDateShort": "Modified",
+  "foldersAlwaysFirst": "Folders First",
+  "thumbSectionTitle": "File Thumbnail Extraction"
 }

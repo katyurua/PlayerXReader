@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../models/playback_settings.dart';
 import '../../services/smb_stream_proxy.dart';
-import '../../services/thumbnail_service.dart';
 
 class PlaybackSettingsScreen extends StatefulWidget {
   const PlaybackSettingsScreen({super.key});
@@ -433,48 +432,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                           ),
                         ),
                       ),
-                      const Divider(height: 1),
-                      ListTile(
-                        leading: const Icon(Icons.photo_library_outlined),
-                        title: Text(context.l10n.thumbConcurrencyTitle),
-                        subtitle: Text(context.l10n.thumbConcurrencySub(_settings.thumbnailConcurrency)),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _pickIntOption(
-                          title: context.l10n.thumbConcurrencyTitle,
-                          options: const [1, 2, 3],
-                          current: _settings.thumbnailConcurrency,
-                          unit: context.l10n.unitWorkerSuffix,
-                          onSelected: (v) async {
-                            ThumbnailService.instance.setMaxWorkers(v);
-                            await _update(
-                              _settings.copyWith(thumbnailConcurrency: v),
-                            );
-                          },
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      SwitchListTile(
-                        secondary: const Icon(Icons.hardware_rounded),
-                        title: Text(context.l10n.thumbNativeTitle),
-                        subtitle: Text(context.l10n.thumbNativeSub),
-                        value: _settings.thumbNativeEngine,
-                        onChanged: (v) async {
-                          ThumbnailService.instance.setNativeEngine(v);
-                          await _update(
-                            _settings.copyWith(thumbNativeEngine: v),
-                          );
-                        },
-                      ),
-                      const Divider(height: 1),
-                      SwitchListTile(
-                        secondary: const Icon(Icons.bug_report_outlined),
-                        title: Text(context.l10n.thumbDebugTitle),
-                        subtitle: Text(context.l10n.thumbDebugSub),
-                        value: _settings.thumbDebugOverlay,
-                        onChanged: (v) => _update(
-                          _settings.copyWith(thumbDebugOverlay: v),
-                        ),
-                      ),
+
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.audiotrack_outlined),

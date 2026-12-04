@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n_ext.dart';
 import '../../models/browser_settings.dart';
+import '../../models/playback_settings.dart';
+import '../../services/thumbnail_service.dart';
 
 class BrowserSettingsScreen extends StatefulWidget {
   const BrowserSettingsScreen({super.key});
@@ -12,6 +14,7 @@ class BrowserSettingsScreen extends StatefulWidget {
 
 class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
   BrowserSettings _settings = const BrowserSettings();
+  PlaybackSettings _pbSettings = const PlaybackSettings();
   bool _loading = true;
   final TextEditingController _keywordsCtrl = TextEditingController();
 
@@ -29,9 +32,11 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
 
   Future<void> _load() async {
     final loaded = await BrowserSettings.load();
+    final pbLoaded = await PlaybackSettings.load();
     if (mounted) {
       setState(() {
         _settings = loaded;
+        _pbSettings = pbLoaded;
         _keywordsCtrl.text = loaded.albumKeywords;
         _loading = false;
       });
@@ -41,6 +46,46 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
   Future<void> _update(BrowserSettings next) async {
     setState(() => _settings = next);
     await next.save();
+  }
+
+  Future<void> _updatePlayback(PlaybackSettings next) async {
+    setState(() => _pbSettings = next);
+    await next.save();
+  }
+
+  Future<void> _pickThumbWorkers() async {
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                context.l10n.thumbConcurrencyTitle,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const Divider(height: 1),
+            ...[1, 2, 3].map(
+              (n) => ListTile(
+                title: Text('$n ${context.l10n.unitWorkerSuffix}'),
+                trailing: n == _pbSettings.thumbnailConcurrency
+                    ? Icon(Icons.check,
+                        color: Theme.of(context).colorScheme.primary)
+                    : null,
+                onTap: () => Navigator.pop(ctx, n),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null) {
+      ThumbnailService.instance.setMaxWorkers(chosen);
+      await _updatePlayback(_pbSettings.copyWith(thumbnailConcurrency: chosen));
+    }
   }
 
   void _openPatternHelp() {
@@ -245,6 +290,48 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                         onChanged: (v) => _update(
                           _settings.copyWith(autoAlbumByFilesEnabled: v),
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                _SectionTitle(context.l10n.thumbSectionTitle),
+                const SizedBox(height: 6),
+                Card(
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.photo_library_outlined),
+                        title: Text(context.l10n.thumbConcurrencyTitle),
+                        subtitle: Text(context.l10n.thumbConcurrencySub(_pbSettings.thumbnailConcurrency)),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _pickThumbWorkers,
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.hardware_rounded),
+                        title: Text(context.l10n.thumbNativeTitle),
+                        subtitle: Text(context.l10n.thumbNativeSub),
+                        value: _pbSettings.thumbNativeEngine,
+                        onChanged: (v) async {
+                          ThumbnailService.instance.setNativeEngine(v);
+                          await _updatePlayback(
+                            _pbSettings.copyWith(thumbNativeEngine: v),
+                          );
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.bug_report_outlined),
+                        title: Text(context.l10n.thumbDebugTitle),
+                        subtitle: Text(context.l10n.thumbDebugSub),
+                        value: _pbSettings.thumbDebugOverlay,
+                        onChanged: (v) async {
+                          ThumbnailService.instance.setDebugOverlay(v);
+                          await _updatePlayback(
+                            _pbSettings.copyWith(thumbDebugOverlay: v),
+                          );
+                        },
                       ),
                     ],
                   ),

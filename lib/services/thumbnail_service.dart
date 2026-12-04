@@ -88,6 +88,7 @@ class ThumbnailService {
   final ValueNotifier<ThumbnailDebugStats> debugStats = ValueNotifier(
     const ThumbnailDebugStats(),
   );
+  final ValueNotifier<bool> debugOverlayEnabled = ValueNotifier<bool>(false);
   bool _useNativeEngine = false;
   int _memHits = 0;
   int _diskHits = 0;
@@ -152,6 +153,10 @@ class ThumbnailService {
   void setNativeEngine(bool enabled) {
     _useNativeEngine = enabled;
     _emitDebugStats();
+  }
+
+  void setDebugOverlay(bool enabled) {
+    debugOverlayEnabled.value = enabled;
   }
 
   void markVisible(String key) {
@@ -639,6 +644,7 @@ class ThumbnailService {
     final ps = await PlaybackSettings.load();
     _maxWorkers = ps.thumbnailConcurrency;
     _useNativeEngine = ps.thumbNativeEngine;
+    debugOverlayEnabled.value = ps.thumbDebugOverlay;
     _emitDebugStats();
     while (_activeWorkers < _maxWorkers && _taskQueue.isNotEmpty) {
       final task = _taskQueue.removeFirst();

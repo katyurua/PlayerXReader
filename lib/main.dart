@@ -4,7 +4,9 @@ import 'package:media_kit/media_kit.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'screens/home_screen.dart';
 import 'services/app_logger.dart';
+import 'models/playback_settings.dart';
 import 'services/locale_service.dart';
+import 'services/thumbnail_service.dart';
 import 'services/smb_stream_proxy.dart';
 
 Future<void> main() async {
@@ -12,6 +14,10 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   await AppLogger.instance.init();
   await LocaleService.instance.load();
+  final pb = await PlaybackSettings.load();
+  ThumbnailService.instance.setMaxWorkers(pb.thumbnailConcurrency);
+  ThumbnailService.instance.setNativeEngine(pb.thumbNativeEngine);
+  ThumbnailService.instance.setDebugOverlay(pb.thumbDebugOverlay);
   await SmbStreamProxy.instance.start();
   runApp(const SmbVideoPlayerApp());
 }

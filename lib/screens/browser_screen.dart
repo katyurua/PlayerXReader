@@ -93,7 +93,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
   String? _error;
   _ViewMode _viewMode = _ViewMode.list;
   BrowserSettings _browserSettings = const BrowserSettings();
-  bool _thumbDebugOverlay = false;
   _DirSortConfig _sortConfig = const _DirSortConfig();
   static final Map<String, _DirSortConfig> _savedSortConfigs = {};
   static final Map<String, _ViewMode> _savedViewModes = {};
@@ -696,14 +695,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 }
 
                 return [
-                  PopupMenuItem(value: 'name', child: buildSortRow('名称', _SortMode.name)),
-                  PopupMenuItem(value: 'size', child: buildSortRow('大小', _SortMode.size)),
-                  PopupMenuItem(value: 'date', child: buildSortRow('修改日期', _SortMode.date)),
+                  PopupMenuItem(value: 'name', child: buildSortRow(context.l10n.sortNameShort, _SortMode.name)),
+                  PopupMenuItem(value: 'size', child: buildSortRow(context.l10n.sortSizeShort, _SortMode.size)),
+                  PopupMenuItem(value: 'date', child: buildSortRow(context.l10n.sortDateShort, _SortMode.date)),
                   const PopupMenuDivider(),
                   CheckedPopupMenuItem<String>(
                     value: 'folders_first',
                     checked: _sortConfig.foldersFirst,
-                    child: const Text('文件夹始终置顶'),
+                    child: Text(context.l10n.foldersAlwaysFirst),
                   ),
                 ];
               },
@@ -713,7 +712,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
         body: Stack(
         children: [
           _buildBody(),
-          if (_thumbDebugOverlay) const ThumbnailDebugOverlay(),
+          ValueListenableBuilder<bool>(
+            valueListenable: ThumbnailService.instance.debugOverlayEnabled,
+            builder: (_, enabled, __) =>
+                enabled ? const ThumbnailDebugOverlay() : const SizedBox.shrink(),
+          ),
         ],
       ),
       ),
