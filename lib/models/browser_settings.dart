@@ -12,6 +12,7 @@ class BrowserSettings {
   final bool autoAlbumKeywordEnabled;
   final String albumKeywords;
   final bool autoAlbumByFilesEnabled;
+  final bool expComicThumbCompress;
 
   const BrowserSettings({
     this.listThumbWidth = 112.0,
@@ -21,6 +22,7 @@ class BrowserSettings {
     this.autoAlbumKeywordEnabled = false,
     this.albumKeywords = '',
     this.autoAlbumByFilesEnabled = false,
+    this.expComicThumbCompress = false,
   });
 
   double get listThumbHeight => listThumbWidth * 9.0 / 16.0;
@@ -33,6 +35,7 @@ class BrowserSettings {
     bool? autoAlbumKeywordEnabled,
     String? albumKeywords,
     bool? autoAlbumByFilesEnabled,
+    bool? expComicThumbCompress,
   }) {
     return BrowserSettings(
       listThumbWidth: (listThumbWidth ?? this.listThumbWidth).clamp(80.0, 150.0),
@@ -46,6 +49,8 @@ class BrowserSettings {
       albumKeywords: albumKeywords ?? this.albumKeywords,
       autoAlbumByFilesEnabled:
           autoAlbumByFilesEnabled ?? this.autoAlbumByFilesEnabled,
+      expComicThumbCompress:
+          expComicThumbCompress ?? this.expComicThumbCompress,
     );
   }
 
@@ -117,6 +122,7 @@ class BrowserSettings {
         'autoAlbumKeywordEnabled': autoAlbumKeywordEnabled,
         'albumKeywords': albumKeywords,
         'autoAlbumByFilesEnabled': autoAlbumByFilesEnabled,
+        'expComicThumbCompress': expComicThumbCompress,
       };
 
   factory BrowserSettings.fromJson(Map<String, dynamic> json) {
@@ -134,6 +140,8 @@ class BrowserSettings {
       albumKeywords: json['albumKeywords'] as String? ?? '',
       autoAlbumByFilesEnabled:
           json['autoAlbumByFilesEnabled'] as bool? ?? false,
+      expComicThumbCompress:
+          json['expComicThumbCompress'] as bool? ?? false,
     );
   }
 

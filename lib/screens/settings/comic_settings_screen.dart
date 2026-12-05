@@ -432,14 +432,60 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           ),
                         ),
                         SwitchListTile(
-                          title: Text(context.l10n.downscaleNativeEngineTitle),
+                          secondary: const Icon(Icons.science_rounded, color: Colors.amber),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(context.l10n.downscaleNativeEngineTitle),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.amber,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  context.l10n.experimentalBadge,
+                                  style: const TextStyle(
+                                    color: Colors.black,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                           subtitle: Text(context.l10n.downscaleNativeEngineSub),
                           value: _settings.downscaleNativeEngine,
                           onChanged: (v) => _update(
                               _settings.copyWith(downscaleNativeEngine: v)),
                         ),
                         SwitchListTile(
-                          title: Text(context.l10n.downscaleZeroReencodeTitle),
+                          secondary: const Icon(Icons.science_rounded, color: Colors.amber),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(context.l10n.downscaleZeroReencodeTitle),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.amber,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  context.l10n.experimentalBadge,
+                                  style: const TextStyle(
+                                    color: Colors.black,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                           subtitle: Text(context.l10n.downscaleZeroReencodeSub),
                           value: _settings.downscaleZeroReencodeNative,
                           onChanged: (v) => _update(
@@ -455,6 +501,186 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                         onChanged: (v) =>
                             _update(_settings.copyWith(downscaleDebug: v)),
                       ),
+                    ],
+                  ),
+                ),
+                Container(
+                  margin: const EdgeInsets.only(top: 16, bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.amber.withValues(alpha: 0.45)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.science_rounded, size: 18, color: Colors.amber),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          context.l10n.experimentalSectionTitle,
+                          style: const TextStyle(
+                            color: Colors.amber,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.amber,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          context.l10n.experimentalBadge,
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Card(
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        secondary: const Icon(Icons.auto_fix_high_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expSharpenAccelTitle),
+                        subtitle: Text(context.l10n.expSharpenAccelSub),
+                        value: _settings.expSharpenAccel,
+                        onChanged: (v) => _update(_settings.copyWith(expSharpenAccel: v)),
+                      ),
+                      if (_settings.expSharpenAccel)
+                        ListTile(
+                          title: Text(context.l10n.expSharpenModeTitle),
+                          subtitle: Text(
+                            _settings.expSharpenMode == ExpSharpenMode.nativeGpu
+                                ? context.l10n.expSharpenModeGpu
+                                : context.l10n.expSharpenModeCpu,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final chosen = await showModalBottomSheet<ExpSharpenMode>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: [
+                                    ListTile(
+                                      title: Text(context.l10n.expSharpenModeCpu),
+                                      subtitle: Text(context.l10n.expSharpenModeCpuSub, style: const TextStyle(fontSize: 12)),
+                                      trailing: _settings.expSharpenMode == ExpSharpenMode.nativeCpu ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpSharpenMode.nativeCpu),
+                                    ),
+                                    ListTile(
+                                      title: Text(context.l10n.expSharpenModeGpu),
+                                      subtitle: Text(context.l10n.expSharpenModeGpuSub, style: const TextStyle(fontSize: 12)),
+                                      trailing: _settings.expSharpenMode == ExpSharpenMode.nativeGpu ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpSharpenMode.nativeGpu),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(_settings.copyWith(expSharpenMode: chosen));
+                            }
+                          },
+                        ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.speed_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expHighOrderAccelTitle),
+                        subtitle: Text(context.l10n.expHighOrderAccelSub),
+                        value: _settings.expHighOrderAccel,
+                        onChanged: (v) => _update(_settings.copyWith(expHighOrderAccel: v)),
+                      ),
+                      if (_settings.expHighOrderAccel)
+                        ListTile(
+                          title: Text(context.l10n.expHighOrderModeTitle),
+                          subtitle: Text(
+                            _settings.expHighOrderMode == ExpHighOrderMode.nativeMultiStage
+                                ? context.l10n.expHighOrderModeNativeMulti
+                                : context.l10n.expHighOrderModeDartOpt,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final chosen = await showModalBottomSheet<ExpHighOrderMode>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: [
+                                    ListTile(
+                                      title: Text(context.l10n.expHighOrderModeDartOpt),
+                                      subtitle: Text(context.l10n.expHighOrderModeDartOptSub, style: const TextStyle(fontSize: 12)),
+                                      trailing: _settings.expHighOrderMode == ExpHighOrderMode.dartOptimized ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpHighOrderMode.dartOptimized),
+                                    ),
+                                    ListTile(
+                                      title: Text(context.l10n.expHighOrderModeNativeMulti),
+                                      subtitle: Text(context.l10n.expHighOrderModeNativeMultiSub, style: const TextStyle(fontSize: 12)),
+                                      trailing: _settings.expHighOrderMode == ExpHighOrderMode.nativeMultiStage ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpHighOrderMode.nativeMultiStage),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(_settings.copyWith(expHighOrderMode: chosen));
+                            }
+                          },
+                        ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.folder_zip_outlined, color: Colors.amber),
+                        title: Text(context.l10n.expZipInflateAccelTitle),
+                        subtitle: Text(context.l10n.expZipInflateAccelSub),
+                        value: _settings.expZipInflateAccel,
+                        onChanged: (v) => _update(_settings.copyWith(expZipInflateAccel: v)),
+                      ),
+                      if (_settings.expZipInflateAccel)
+                        ListTile(
+                          title: Text(context.l10n.expZipInflateModeTitle),
+                          subtitle: Text(
+                            _settings.expZipInflateMode == ExpZipInflateMode.androidInflater
+                                ? context.l10n.expZipInflateModeAndroid
+                                : context.l10n.expZipInflateModeDartIo,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final chosen = await showModalBottomSheet<ExpZipInflateMode>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: [
+                                    ListTile(
+                                      title: Text(context.l10n.expZipInflateModeDartIo),
+                                      subtitle: Text(context.l10n.expZipInflateModeDartIoSub, style: const TextStyle(fontSize: 12)),
+                                      trailing: _settings.expZipInflateMode == ExpZipInflateMode.dartIoZlib ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpZipInflateMode.dartIoZlib),
+                                    ),
+                                    ListTile(
+                                      title: Text(context.l10n.expZipInflateModeAndroid),
+                                      subtitle: Text(context.l10n.expZipInflateModeAndroidSub, style: const TextStyle(fontSize: 12)),
+                                      trailing: _settings.expZipInflateMode == ExpZipInflateMode.androidInflater ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpZipInflateMode.androidInflater),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(_settings.copyWith(expZipInflateMode: chosen));
+                            }
+                          },
+                        ),
                     ],
                   ),
                 ),

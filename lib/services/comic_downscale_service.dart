@@ -70,6 +70,8 @@ class ComicDownscaleService {
   bool _enabled = false;
   bool _nativeEngine = false;
   bool _zeroReencodeNative = false;
+  bool _expHighOrderAccel = false;
+  ExpHighOrderMode _expHighOrderMode = ExpHighOrderMode.dartOptimized;
   int _targetShortEdge = 1080;
   ComicDownscaleAlgorithm _algorithm = ComicDownscaleAlgorithm.linear;
   ComicDownscaleFormat _format = ComicDownscaleFormat.jpeg;
@@ -89,6 +91,8 @@ class ComicDownscaleService {
     _enabled = settings.autoDownscale;
     _nativeEngine = settings.downscaleNativeEngine;
     _zeroReencodeNative = settings.downscaleZeroReencodeNative;
+    _expHighOrderAccel = settings.expHighOrderAccel;
+    _expHighOrderMode = settings.expHighOrderMode;
     _targetShortEdge = settings.downscaleShortEdge;
     _algorithm = settings.downscaleAlgorithm;
     _format = settings.downscaleFormat;
@@ -258,6 +262,70 @@ class ComicDownscaleService {
     return null;
   }
 
+  Future<Uint8List?> sharpenBytesNative(
+    Uint8List raw,
+    List<num> kernel,
+    double amount, {
+    required bool useGpu,
+  }) async {
+    if (!Platform.isAndroid || raw.isEmpty) return null;
+    try {
+      return await _nativeChannel.invokeMethod<Uint8List>(
+        'sharpenBytes',
+        {
+          'bytes': raw,
+          'kernel': kernel.map((e) => e.toDouble()).toList(),
+          'amount': amount,
+          'gpu': useGpu,
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> compressThumbnailNative(
+    Uint8List raw, {
+    int targetShortEdge = 320,
+    int quality = 75,
+  }) async {
+    if (!Platform.isAndroid || raw.isEmpty) return null;
+    try {
+      final res = await _nativeChannel.invokeMapMethod<String, dynamic>(
+        'downscaleBytes',
+        {
+          'bytes': raw,
+          'targetShortEdge': targetShortEdge,
+          'nearest': false,
+          'multiStage': false,
+          'format': 'jpeg',
+          'quality': quality,
+        },
+      );
+      if (res != null && (res['downscaled'] as bool? ?? false)) {
+        return res['bytes'] as Uint8List?;
+      }
+      return raw;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> inflateRawAndroid(Uint8List compData, int expectedSize) async {
+    if (!Platform.isAndroid || compData.isEmpty) return null;
+    try {
+      return await _nativeChannel.invokeMethod<Uint8List>(
+        'inflateRaw',
+        {
+          'bytes': compData,
+          'expectedSize': expectedSize,
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   void recordZeroReencodeHit({
     required int srcW,
     required int srcH,
@@ -319,10 +387,14 @@ class ComicDownscaleService {
     await _acquire(concurrency);
     final sw = Stopwatch()..start();
     try {
-      final allowNative = (_nativeEngine) &&
-          Platform.isAndroid &&
-          (algorithm == ComicDownscaleAlgorithm.nearest ||
-              algorithm == ComicDownscaleAlgorithm.linear);
+      final isHighOrder = algorithm == ComicDownscaleAlgorithm.bicubic ||
+          algorithm == ComicDownscaleAlgorithm.lanczos;
+      final allowNativeMultiStage = isHighOrder &&
+          _expHighOrderAccel &&
+          _expHighOrderMode == ExpHighOrderMode.nativeMultiStage &&
+          Platform.isAndroid;
+      final allowNative = ((_nativeEngine && !isHighOrder) || allowNativeMultiStage) &&
+          Platform.isAndroid;
 
       if (allowNative) {
         try {
@@ -332,6 +404,7 @@ class ComicDownscaleService {
               'bytes': raw,
               'targetShortEdge': targetShortEdge,
               'nearest': algorithm == ComicDownscaleAlgorithm.nearest,
+              'multiStage': allowNativeMultiStage,
               'format': format.name,
               'quality': quality.clamp(30, 100),
             },
@@ -368,12 +441,16 @@ class ComicDownscaleService {
         }
       }
 
+      final useFastDart = isHighOrder &&
+          _expHighOrderAccel &&
+          _expHighOrderMode == ExpHighOrderMode.dartOptimized;
       final res = await _runInIsolate(
         raw,
         targetShortEdge,
         algorithm.index,
         format.index,
         quality.clamp(30, 100),
+        useFastDart,
       );
       sw.stop();
       final ms = sw.elapsedMilliseconds;
@@ -405,6 +482,7 @@ class ComicDownscaleService {
     int algoIndex,
     int formatIndex,
     int quality,
+    bool fastHighOrder,
   ) {
     return Isolate.run(() {
       final decoded = img.decodeImage(raw);
@@ -449,15 +527,19 @@ class ComicDownscaleService {
           );
           break;
         case ComicDownscaleAlgorithm.bicubic:
-          resized = img.copyResize(
-            decoded,
-            width: newW,
-            height: newH,
-            interpolation: img.Interpolation.cubic,
-          );
+          resized = fastHighOrder
+              ? _fastSeparableResize(decoded, newW, newH, radius: 2.0, useLanczos: false)
+              : img.copyResize(
+                  decoded,
+                  width: newW,
+                  height: newH,
+                  interpolation: img.Interpolation.cubic,
+                );
           break;
         case ComicDownscaleAlgorithm.lanczos:
-          resized = _lanczos3Resize(decoded, newW, newH);
+          resized = fastHighOrder
+              ? _fastSeparableResize(decoded, newW, newH, radius: 3.0, useLanczos: true)
+              : _lanczos3Resize(decoded, newW, newH);
           break;
       }
 
@@ -483,6 +565,122 @@ class ComicDownscaleService {
         downscaled: true,
       );
     });
+  }
+
+
+  static double _catmullRomKernel(double x) {
+    final ax = x.abs();
+    if (ax < 1.0) {
+      return (1.5 * ax - 2.5) * ax * ax + 1.0;
+    } else if (ax < 2.0) {
+      return ((-0.5 * ax + 2.5) * ax - 4.0) * ax + 2.0;
+    }
+    return 0.0;
+  }
+
+  /// 连续内存缓冲区 + 预计算 Float32List 权重表的高阶可分离缩放（比 getPixel 快 4~6 倍）。
+  static img.Image _fastSeparableResize(
+    img.Image src,
+    int dstW,
+    int dstH, {
+    required double radius,
+    required bool useLanczos,
+  }) {
+    final srcW = src.width;
+    final srcH = src.height;
+    final rgba = src.convert(numChannels: 4);
+    final srcBytes = rgba.getBytes(order: img.ChannelOrder.rgba);
+    final horizBytes = Uint8List(dstW * srcH * 4);
+
+    final xRatio = srcW / dstW;
+    final xScale = xRatio > 1.0 ? 1.0 / xRatio : 1.0;
+    final xRad = radius / xScale;
+
+    for (int dx = 0; dx < dstW; dx++) {
+      final center = (dx + 0.5) * xRatio - 0.5;
+      final left = max(0, (center - xRad).floor());
+      final right = min(srcW - 1, (center + xRad).ceil());
+      final count = right - left + 1;
+      final weights = Float32List(count);
+      double wSum = 0.0;
+      for (int i = 0; i < count; i++) {
+        final dist = (left + i - center) * xScale;
+        final w = useLanczos ? _lanczosKernel(dist) : _catmullRomKernel(dist);
+        weights[i] = w;
+        wSum += w;
+      }
+      if (wSum > 0) {
+        final inv = 1.0 / wSum;
+        for (int i = 0; i < count; i++) {
+          weights[i] *= inv;
+        }
+      }
+
+      for (int sy = 0; sy < srcH; sy++) {
+        double r = 0, g = 0, b = 0, a = 0;
+        int sIdx = (sy * srcW + left) * 4;
+        for (int i = 0; i < count; i++) {
+          final w = weights[i];
+          r += srcBytes[sIdx] * w;
+          g += srcBytes[sIdx + 1] * w;
+          b += srcBytes[sIdx + 2] * w;
+          a += srcBytes[sIdx + 3] * w;
+          sIdx += 4;
+        }
+        final dIdx = (sy * dstW + dx) * 4;
+        horizBytes[dIdx] = r.round().clamp(0, 255);
+        horizBytes[dIdx + 1] = g.round().clamp(0, 255);
+        horizBytes[dIdx + 2] = b.round().clamp(0, 255);
+        horizBytes[dIdx + 3] = a.round().clamp(0, 255);
+      }
+    }
+
+    final dst = img.Image(width: dstW, height: dstH, numChannels: 4);
+    final dstBytes = dst.getBytes(order: img.ChannelOrder.rgba);
+    final yRatio = srcH / dstH;
+    final yScale = yRatio > 1.0 ? 1.0 / yRatio : 1.0;
+    final yRad = radius / yScale;
+    final rowStride = dstW * 4;
+
+    for (int dy = 0; dy < dstH; dy++) {
+      final center = (dy + 0.5) * yRatio - 0.5;
+      final top = max(0, (center - yRad).floor());
+      final bottom = min(srcH - 1, (center + yRad).ceil());
+      final count = bottom - top + 1;
+      final weights = Float32List(count);
+      double wSum = 0.0;
+      for (int i = 0; i < count; i++) {
+        final dist = (top + i - center) * yScale;
+        final w = useLanczos ? _lanczosKernel(dist) : _catmullRomKernel(dist);
+        weights[i] = w;
+        wSum += w;
+      }
+      if (wSum > 0) {
+        final inv = 1.0 / wSum;
+        for (int i = 0; i < count; i++) {
+          weights[i] *= inv;
+        }
+      }
+
+      for (int dx = 0; dx < dstW; dx++) {
+        double r = 0, g = 0, b = 0, a = 0;
+        int hIdx = top * rowStride + dx * 4;
+        for (int i = 0; i < count; i++) {
+          final w = weights[i];
+          r += horizBytes[hIdx] * w;
+          g += horizBytes[hIdx + 1] * w;
+          b += horizBytes[hIdx + 2] * w;
+          a += horizBytes[hIdx + 3] * w;
+          hIdx += rowStride;
+        }
+        final dIdx = dy * rowStride + dx * 4;
+        dstBytes[dIdx] = r.round().clamp(0, 255);
+        dstBytes[dIdx + 1] = g.round().clamp(0, 255);
+        dstBytes[dIdx + 2] = b.round().clamp(0, 255);
+        dstBytes[dIdx + 3] = a.round().clamp(0, 255);
+      }
+    }
+    return dst;
   }
 
   static double _lanczosKernel(double x) {

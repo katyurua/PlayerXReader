@@ -82,6 +82,8 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
         oldWidget.settings.sharpenEnabled != widget.settings.sharpenEnabled ||
         oldWidget.settings.sharpenFilter != widget.settings.sharpenFilter ||
         oldWidget.settings.sharpenStrength != widget.settings.sharpenStrength ||
+        oldWidget.settings.expSharpenAccel != widget.settings.expSharpenAccel ||
+        oldWidget.settings.expSharpenMode != widget.settings.expSharpenMode ||
         oldWidget.settings.autoDownscale != widget.settings.autoDownscale ||
         oldWidget.settings.downscaleShortEdge != widget.settings.downscaleShortEdge ||
         oldWidget.settings.downscaleZeroReencodeNative != widget.settings.downscaleZeroReencodeNative) {
@@ -126,7 +128,16 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
     if (!widget.settings.sharpenEnabled) return (bytes: raw, error: null);
     final kernel = widget.settings.sharpenFilter.kernel;
     final amount = widget.settings.sharpenStrength;
-    final result = await _sharpenInIsolate(raw, kernel, amount);
+    Uint8List? nativeOut;
+    if (widget.settings.expSharpenAccel) {
+      nativeOut = await ComicDownscaleService.instance.sharpenBytesNative(
+        raw,
+        kernel,
+        amount,
+        useGpu: widget.settings.expSharpenMode == ExpSharpenMode.nativeGpu,
+      );
+    }
+    final result = nativeOut ?? await _sharpenInIsolate(raw, kernel, amount);
     if (_sharpenCache.length > 24) {
       _sharpenCache.remove(_sharpenCache.keys.first);
     }

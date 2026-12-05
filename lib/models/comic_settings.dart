@@ -87,6 +87,43 @@ enum ComicSharpenFilter {
   }
 }
 
+
+enum ExpSharpenMode {
+  nativeCpu,
+  nativeGpu;
+
+  static ExpSharpenMode fromName(String? name) {
+    for (final v in ExpSharpenMode.values) {
+      if (v.name == name) return v;
+    }
+    return ExpSharpenMode.nativeCpu;
+  }
+}
+
+enum ExpHighOrderMode {
+  dartOptimized,
+  nativeMultiStage;
+
+  static ExpHighOrderMode fromName(String? name) {
+    for (final v in ExpHighOrderMode.values) {
+      if (v.name == name) return v;
+    }
+    return ExpHighOrderMode.dartOptimized;
+  }
+}
+
+enum ExpZipInflateMode {
+  dartIoZlib,
+  androidInflater;
+
+  static ExpZipInflateMode fromName(String? name) {
+    for (final v in ExpZipInflateMode.values) {
+      if (v.name == name) return v;
+    }
+    return ExpZipInflateMode.dartIoZlib;
+  }
+}
+
 class ComicSettings {
   static const _prefsKey = 'comic_settings_v2';
   static const List<int> cacheSizeOptionsMb = [32, 64, 128, 256, 512, 1024, 2048];
@@ -113,6 +150,12 @@ class ComicSettings {
   final bool downscaleDebug;
   final ComicVerticalEngine verticalEngine;
   final bool rememberComicPosition;
+  final bool expSharpenAccel;
+  final ExpSharpenMode expSharpenMode;
+  final bool expHighOrderAccel;
+  final ExpHighOrderMode expHighOrderMode;
+  final bool expZipInflateAccel;
+  final ExpZipInflateMode expZipInflateMode;
 
   const ComicSettings({
     this.verticalDividerPx = 2,
@@ -134,6 +177,12 @@ class ComicSettings {
     this.downscaleDebug = false,
     this.verticalEngine = ComicVerticalEngine.webview,
     this.rememberComicPosition = false,
+    this.expSharpenAccel = false,
+    this.expSharpenMode = ExpSharpenMode.nativeCpu,
+    this.expHighOrderAccel = false,
+    this.expHighOrderMode = ExpHighOrderMode.dartOptimized,
+    this.expZipInflateAccel = false,
+    this.expZipInflateMode = ExpZipInflateMode.dartIoZlib,
   });
 
   ComicSettings copyWith({
@@ -156,6 +205,12 @@ class ComicSettings {
     bool? downscaleDebug,
     ComicVerticalEngine? verticalEngine,
     bool? rememberComicPosition,
+    bool? expSharpenAccel,
+    ExpSharpenMode? expSharpenMode,
+    bool? expHighOrderAccel,
+    ExpHighOrderMode? expHighOrderMode,
+    bool? expZipInflateAccel,
+    ExpZipInflateMode? expZipInflateMode,
   }) {
     return ComicSettings(
       verticalDividerPx: (verticalDividerPx ?? this.verticalDividerPx).clamp(1, 10),
@@ -177,6 +232,12 @@ class ComicSettings {
       downscaleDebug: downscaleDebug ?? this.downscaleDebug,
       verticalEngine: verticalEngine ?? this.verticalEngine,
       rememberComicPosition: rememberComicPosition ?? this.rememberComicPosition,
+      expSharpenAccel: expSharpenAccel ?? this.expSharpenAccel,
+      expSharpenMode: expSharpenMode ?? this.expSharpenMode,
+      expHighOrderAccel: expHighOrderAccel ?? this.expHighOrderAccel,
+      expHighOrderMode: expHighOrderMode ?? this.expHighOrderMode,
+      expZipInflateAccel: expZipInflateAccel ?? this.expZipInflateAccel,
+      expZipInflateMode: expZipInflateMode ?? this.expZipInflateMode,
     );
   }
 
@@ -200,6 +261,12 @@ class ComicSettings {
         'downscaleDebug': downscaleDebug,
         'verticalEngine': verticalEngine.name,
         'rememberComicPosition': rememberComicPosition,
+        'expSharpenAccel': expSharpenAccel,
+        'expSharpenMode': expSharpenMode.name,
+        'expHighOrderAccel': expHighOrderAccel,
+        'expHighOrderMode': expHighOrderMode.name,
+        'expZipInflateAccel': expZipInflateAccel,
+        'expZipInflateMode': expZipInflateMode.name,
       };
 
   factory ComicSettings.fromJson(Map<String, dynamic> json) {
@@ -223,6 +290,12 @@ class ComicSettings {
       downscaleDebug: json['downscaleDebug'] as bool? ?? false,
       verticalEngine: ComicVerticalEngine.fromName(json['verticalEngine'] as String?),
       rememberComicPosition: json['rememberComicPosition'] as bool? ?? false,
+      expSharpenAccel: json['expSharpenAccel'] as bool? ?? false,
+      expSharpenMode: ExpSharpenMode.fromName(json['expSharpenMode'] as String?),
+      expHighOrderAccel: json['expHighOrderAccel'] as bool? ?? false,
+      expHighOrderMode: ExpHighOrderMode.fromName(json['expHighOrderMode'] as String?),
+      expZipInflateAccel: json['expZipInflateAccel'] as bool? ?? false,
+      expZipInflateMode: ExpZipInflateMode.fromName(json['expZipInflateMode'] as String?),
     );
   }
 

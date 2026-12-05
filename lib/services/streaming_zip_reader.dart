@@ -98,7 +98,9 @@ class StreamingZipReader implements ComicPageSource {
         _settings.downscaleFormat != settings.downscaleFormat ||
         _settings.downscaleQuality != settings.downscaleQuality ||
         _settings.downscaleNativeEngine != settings.downscaleNativeEngine ||
-        _settings.downscaleZeroReencodeNative != settings.downscaleZeroReencodeNative;
+        _settings.downscaleZeroReencodeNative != settings.downscaleZeroReencodeNative ||
+        _settings.expZipInflateAccel != settings.expZipInflateAccel ||
+        _settings.expZipInflateMode != settings.expZipInflateMode;
     _settings = settings;
     prefetchCount = settings.prefetchPages;
     maxCacheBytes = settings.cacheSizeMb * 1024 * 1024;
@@ -386,8 +388,17 @@ class StreamingZipReader implements ComicPageSource {
     entries = parsed;
   }
 
-  static Future<Uint8List> _inflateRawInIsolate(Uint8List compData) {
+  static Future<Uint8List> _inflateRawInIsolate(
+    Uint8List compData, {
+    bool useDartIoZlib = false,
+  }) {
     return Isolate.run(() {
+      if (useDartIoZlib) {
+        try {
+          final out = ZLibCodec(raw: true).decoder.convert(compData);
+          return out is Uint8List ? out : Uint8List.fromList(out);
+        } catch (_) {}
+      }
       final raw = ZLibDecoder(raw: true).convert(compData);
       return raw is Uint8List ? raw : Uint8List.fromList(raw);
     });
@@ -551,11 +562,35 @@ class StreamingZipReader implements ComicPageSource {
         if (entry.compressionMethod == 0) {
           decoded = compData;
         } else if (entry.compressionMethod == 8) {
-          if (compData.length > 64 * 1024) {
-            decoded = await _inflateRawInIsolate(compData);
+          Uint8List? fastBytes;
+          final useExp = _settings.expZipInflateAccel;
+          if (useExp &&
+              _settings.expZipInflateMode == ExpZipInflateMode.androidInflater &&
+              Platform.isAndroid) {
+            fastBytes = await ComicDownscaleService.instance.inflateRawAndroid(
+              compData,
+              entry.uncompressedSize,
+            );
+          }
+          if (fastBytes != null && fastBytes.isNotEmpty) {
+            decoded = fastBytes;
           } else {
-            final raw = ZLibDecoder(raw: true).convert(compData);
-            decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
+            final useDartIo = useExp &&
+                _settings.expZipInflateMode == ExpZipInflateMode.dartIoZlib;
+            if (compData.length > 64 * 1024) {
+              decoded = await _inflateRawInIsolate(compData, useDartIoZlib: useDartIo);
+            } else if (useDartIo) {
+              try {
+                final raw = ZLibCodec(raw: true).decoder.convert(compData);
+                decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
+              } catch (_) {
+                final raw = ZLibDecoder(raw: true).convert(compData);
+                decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
+              }
+            } else {
+              final raw = ZLibDecoder(raw: true).convert(compData);
+              decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
+            }
           }
         } else {
           return (bytes: null, error: '不支持的 ZIP 压缩方式: ${entry.compressionMethod}');

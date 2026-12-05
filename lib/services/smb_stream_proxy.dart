@@ -24,6 +24,8 @@ class SmbStreamProxy {
   int _blockSize = 128 * 1024;
   int _readAheadBlocks = 2;
   int _maxCacheBytes = 64 * 1024 * 1024;
+  bool _expProxyOptEnabled = false;
+  ExpProxyMode _expProxyMode = ExpProxyMode.lowLatencySocket;
   final _blockCache = LinkedHashMap<String, Uint8List>();
   final _inFlightBlocks = <String, Future<Uint8List>>{};
   int _playbackGeneration = 0;
@@ -50,6 +52,8 @@ class SmbStreamProxy {
     }
     _readAheadBlocks = s.readAheadBlocks;
     _maxCacheBytes = ps.proxyCacheMb * 1024 * 1024;
+    _expProxyOptEnabled = s.expProxyOptEnabled;
+    _expProxyMode = s.expProxyMode;
     while (estimatedCacheBytes > _maxCacheBytes && _blockCache.isNotEmpty) {
       _blockCache.remove(_blockCache.keys.first);
     }
@@ -552,6 +556,9 @@ class SmbStreamProxy {
         isRange = true;
       }
       final contentLength = end - start + 1;
+      if (_expProxyOptEnabled && _expProxyMode == ExpProxyMode.lowLatencySocket) {
+        req.response.bufferOutput = false;
+      }
       req.response.statusCode =
           isRange ? HttpStatus.partialContent : HttpStatus.ok;
       req.response.headers.contentType = ContentType.parse(mime);
@@ -599,6 +606,9 @@ class SmbStreamProxy {
       } else {
         final playGen = _playbackGeneration;
         AppLogger.instance.log('PROXY', 'Play Range $start-$end/$totalSize (gen=$playGen) $smbPath');
+        int pendingFlushBytes = 0;
+        final highThroughput = _expProxyOptEnabled &&
+            _expProxyMode == ExpProxyMode.highThroughputChunk;
         while (offset <= end && !clientClosed && playGen == _playbackGeneration) {
           final bIdx = offset ~/ _blockSize;
           final bOff = offset % _blockSize;
@@ -616,7 +626,11 @@ class SmbStreamProxy {
           final take = min(end - offset + 1, block.length - bOff);
           try {
             req.response.add(Uint8List.sublistView(block, bOff, bOff + take));
-            await req.response.flush();
+            pendingFlushBytes += take;
+            if (!highThroughput || pendingFlushBytes >= 512 * 1024 || offset + take > end) {
+              await req.response.flush();
+              pendingFlushBytes = 0;
+            }
           } catch (_) {
             clientClosed = true;
             break;

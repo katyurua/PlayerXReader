@@ -12,7 +12,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
 import '../utils/cache_key_utils.dart';
+import '../models/browser_settings.dart';
 import '../models/playback_settings.dart';
+import 'comic_downscale_service.dart';
 import 'app_logger.dart';
 import 'audio_cover_extractor.dart';
 import 'media_history_service.dart';
@@ -777,7 +779,16 @@ class ThumbnailService {
         return null;
       }
       if (targetGen != _generation) return null;
-      return await reader.getPage(0, prefetchNeighbors: false);
+      final raw = await reader.getPage(0, prefetchNeighbors: false);
+      if (raw != null && _expComicThumbCompress && Platform.isAndroid) {
+        return await ComicDownscaleService.instance.compressThumbnailNative(
+              raw,
+              targetShortEdge: 320,
+              quality: 75,
+            ) ??
+            raw;
+      }
+      return raw;
     } catch (e) {
       AppLogger.instance.log('THUMB', '漫画封面提取异常(${item.name}): $e');
       return null;

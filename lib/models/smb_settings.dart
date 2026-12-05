@@ -1,6 +1,18 @@
 import 'dart:convert';
 import '../services/app_database.dart';
 
+enum ExpProxyMode {
+  lowLatencySocket,
+  highThroughputChunk;
+
+  static ExpProxyMode fromName(String? name) {
+    for (final v in ExpProxyMode.values) {
+      if (v.name == name) return v;
+    }
+    return ExpProxyMode.lowLatencySocket;
+  }
+}
+
 class SmbSettings {
   static const _prefsKey = 'smb_settings_v1';
 
@@ -9,6 +21,8 @@ class SmbSettings {
   final bool defaultSeal;
   final int blockSizeKb;
   final int readAheadBlocks;
+  final bool expProxyOptEnabled;
+  final ExpProxyMode expProxyMode;
 
   const SmbSettings({
     this.workers = 4,
@@ -16,6 +30,8 @@ class SmbSettings {
     this.defaultSeal = false,
     this.blockSizeKb = 128,
     this.readAheadBlocks = 2,
+    this.expProxyOptEnabled = false,
+    this.expProxyMode = ExpProxyMode.lowLatencySocket,
   });
 
   SmbSettings copyWith({
@@ -24,6 +40,8 @@ class SmbSettings {
     bool? defaultSeal,
     int? blockSizeKb,
     int? readAheadBlocks,
+    bool? expProxyOptEnabled,
+    ExpProxyMode? expProxyMode,
   }) {
     return SmbSettings(
       workers: workers ?? this.workers,
@@ -31,6 +49,8 @@ class SmbSettings {
       defaultSeal: defaultSeal ?? this.defaultSeal,
       blockSizeKb: blockSizeKb ?? this.blockSizeKb,
       readAheadBlocks: readAheadBlocks ?? this.readAheadBlocks,
+      expProxyOptEnabled: expProxyOptEnabled ?? this.expProxyOptEnabled,
+      expProxyMode: expProxyMode ?? this.expProxyMode,
     );
   }
 
@@ -40,6 +60,8 @@ class SmbSettings {
         'defaultSeal': defaultSeal,
         'blockSizeKb': blockSizeKb,
         'readAheadBlocks': readAheadBlocks,
+        'expProxyOptEnabled': expProxyOptEnabled,
+        'expProxyMode': expProxyMode.name,
       };
 
   factory SmbSettings.fromJson(Map<String, dynamic> json) {
@@ -49,6 +71,8 @@ class SmbSettings {
       defaultSeal: json['defaultSeal'] as bool? ?? false,
       blockSizeKb: (json['blockSizeKb'] as num?)?.toInt() ?? 128,
       readAheadBlocks: (json['readAheadBlocks'] as num?)?.toInt() ?? 2,
+      expProxyOptEnabled: json['expProxyOptEnabled'] as bool? ?? false,
+      expProxyMode: ExpProxyMode.fromName(json['expProxyMode'] as String?),
     );
   }
 
