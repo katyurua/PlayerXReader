@@ -11,7 +11,6 @@ import '../models/playback_settings.dart';
 import '../models/smb_settings.dart';
 import 'app_logger.dart';
 import 'isolate_http_proxy.dart';
-import 'remote_server_repository.dart';
 import 'smb_service.dart';
 import 'streaming_zip_reader.dart';
 import 'webdav_service.dart';
@@ -183,9 +182,8 @@ class SmbStreamProxy {
         }).catchError((_) {}));
       }
     } else if (!isWebDav && _expNativeSmbEnabled && Platform.isAndroid) {
-      final matches = RemoteServerRepository.instance.servers.where((s) => s.id == serverId);
-      if (matches.isNotEmpty) {
-        final srv = matches.first;
+      final srv = SmbService.instance.getConfig(serverId);
+      if (srv != null) {
         unawaited(_nativeSmbChannel.invokeMethod('syncSmbConfigs', {
           'configs': [
             {
@@ -780,8 +778,16 @@ class SmbStreamProxy {
       final isWebDav = proto == 'webdav';
       final webDavConfig =
           isWebDav ? WebDavService.instance.getConfig(serverId) : null;
-      final pool =
-          isWebDav ? null : await SmbService.instance.getPool(serverId);
+      Smb2Pool? pool;
+      if (!isWebDav) {
+        pool = SmbService.instance.getCachedPool(serverId);
+        if (pool == null) {
+          final cfg = SmbService.instance.getConfig(serverId);
+          if (cfg != null) {
+            pool = await SmbService.instance.getPool(cfg);
+          }
+        }
+      }
       if ((pool == null && webDavConfig == null) || totalSize <= 0) {
         return {'status': 502, 'bytes': Uint8List(0)};
       }
