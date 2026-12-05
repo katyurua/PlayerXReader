@@ -12,6 +12,7 @@ import '../services/smb_stream_proxy.dart';
 import '../services/streaming_zip_reader.dart';
 import '../widgets/comic_downscale_debug_overlay.dart';
 import '../widgets/streaming_comic_page.dart';
+import '../widgets/native_comic_strip_view.dart';
 import '../widgets/web_comic_strip_view.dart';
 
 enum ComicReadingMode { ltr, rtl, vertical }
@@ -43,9 +44,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   final ValueNotifier<int> _pageNotifier = ValueNotifier<int>(0);
   bool _showControls = true;
   ComicReadingMode _mode = ComicReadingMode.ltr;
-  final Map<int, GlobalKey> _verticalPageKeys = {};
-  bool _programmaticScroll = false;
   final GlobalKey<WebComicStripViewState> _webStripKey = GlobalKey<WebComicStripViewState>();
+  final GlobalKey<NativeComicStripViewState> _nativeStripKey = GlobalKey<NativeComicStripViewState>();
   String? _webSessionToken;
   String? _webViewUrl;
   ComicSettings _settings = const ComicSettings();
@@ -55,13 +55,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Timer? _slideshowTimer;
 
   bool _isZoomed = false;
-  bool _verticalScrolling = false;
-  int _lastVerticalScrollMs = 0;
-  Offset? _pointerDownPos;
-  bool _pointerMovedTooMuch = false;
   final TransformationController _transformCtrl = TransformationController();
   PageController? _pageController;
-  final ScrollController _scrollController = ScrollController();
 
   BrowserItem get _currentComic => widget.comics[_comicIndex];
 
@@ -95,42 +90,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         }
       }
     }
-    _scrollController.addListener(_onVerticalScroll);
     ComicDownscaleService.instance.syncConfig(_settings);
     await _loadComic();
-  }
-
-  void _onVerticalScroll() {
-    if (_programmaticScroll ||
-        _mode != ComicReadingMode.vertical ||
-        _useWebViewStrip ||
-        _totalPages == 0) {
-      return;
-    }
-    _verticalScrolling = true;
-    _lastVerticalScrollMs = DateTime.now().millisecondsSinceEpoch;
-    final viewportCenter = MediaQuery.of(context).size.height / 2;
-    int? bestPage;
-    double bestDist = double.infinity;
-    for (final entry in _verticalPageKeys.entries) {
-      final ctx = entry.value.currentContext;
-      if (ctx == null) continue;
-      final box = ctx.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) continue;
-      final pos = box.localToGlobal(Offset.zero);
-      final centerY = pos.dy + box.size.height / 2;
-      final dist = (centerY - viewportCenter).abs();
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestPage = entry.key;
-      }
-    }
-    if (bestPage != null && bestPage != _currentPage) {
-      _currentPage = bestPage;
-      _pageNotifier.value = bestPage;
-      _savePage(bestPage);
-      if (_settings.autoDownscale) _scheduleFullDownscale(bestPage);
-    }
   }
 
   void _teardownWebSession() {
@@ -274,7 +235,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _currentPage = target;
     _pageNotifier.value = target;
     _precacheNeighbors(target);
-    if (!_useWebViewStrip) setState(() {});
+    if (_mode != ComicReadingMode.vertical) setState(() {});
     _savePage(target);
     if (_settings.autoDownscale) _scheduleFullDownscale(target);
     if (_mode != ComicReadingMode.vertical &&
@@ -284,24 +245,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     } else if (_useWebViewStrip) {
       _webStripKey.currentState?.scrollToPage(target);
     } else if (_mode == ComicReadingMode.vertical) {
-      final ctx = _verticalPageKeys[target]?.currentContext;
-      if (ctx != null) {
-        _programmaticScroll = true;
-        Scrollable.ensureVisible(
-          ctx,
-          duration: const Duration(milliseconds: 120),
-          alignment: 0.0,
-        ).whenComplete(() => _programmaticScroll = false);
-      } else if (_scrollController.hasClients && _totalPages > 1) {
-        final maxExt = _scrollController.position.maxScrollExtent;
-        if (maxExt > 0) {
-          _programmaticScroll = true;
-          _scrollController.jumpTo(
-            (maxExt * target / (_totalPages - 1)).clamp(0.0, maxExt),
-          );
-          _programmaticScroll = false;
-        }
-      }
+      _nativeStripKey.currentState?.scrollToPage(target);
     }
   }
 
@@ -351,25 +295,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   void _handleTapUp(TapUpDetails details, Size size) {
     if (_isZoomed) return;
-    if (_mode == ComicReadingMode.vertical) {
-      final sinceScroll =
-          DateTime.now().millisecondsSinceEpoch - _lastVerticalScrollMs;
-      if (_verticalScrolling || _pointerMovedTooMuch || sinceScroll < 300) {
-        return;
-      }
-      final ny = details.localPosition.dy / size.height;
-      // 条漫模式下仅极上下边缘才触发翻页，避免与上下滑动冲突误触
-      if (ny > 0.85) {
-        _nextPage();
-        return;
-      }
-      if (ny < 0.15) {
-        _prevPage();
-        return;
-      }
-      setState(() => _showControls = !_showControls);
-      return;
-    }
+
 
     final nx = details.localPosition.dx / size.width;
     final ny = details.localPosition.dy / size.height;
@@ -691,7 +617,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _pageNotifier.dispose();
     _transformCtrl.dispose();
     _pageController?.dispose();
-    _scrollController.dispose();
     if (_webSessionToken != null) {
       SmbStreamProxy.instance.unregisterComicSource(_webSessionToken!);
     }
@@ -772,92 +697,69 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                           },
                         );
                 }
-                return Listener(
-                  onPointerDown: (e) {
-                    _pointerDownPos = e.position;
-                    _pointerMovedTooMuch = false;
-                  },
-                  onPointerMove: (e) {
-                    final down = _pointerDownPos;
-                    if (down != null && (e.position - down).distance > 8.0) {
-                      _pointerMovedTooMuch = true;
-                    }
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTapUp: (d) => _handleTapUp(d, screenSize),
-                    child: InteractiveViewer(
-                      transformationController: _transformCtrl,
-                      minScale: 1.0,
-                      maxScale: 4.0,
-                      panEnabled: _isZoomed,
-                      child: KeyedSubtree(
-                        key: ValueKey('page_mode_${_mode.name}_${_settings.verticalEngine.name}_$_comicIndex'),
-                        child: SizedBox.expand(
-                          child: _mode == ComicReadingMode.vertical
-                              ? NotificationListener<ScrollNotification>(
-                                  onNotification: (n) {
-                                    if (n is ScrollEndNotification) {
-                                      _verticalScrolling = false;
-                                    }
-                                    return false;
-                                  },
-                                  child: ListView.separated(
-                                    controller: _scrollController,
-                                    physics: _isZoomed
-                                        ? const NeverScrollableScrollPhysics()
-                                        : const BouncingScrollPhysics(),
-                                    itemCount: _totalPages,
-                                    separatorBuilder: (_, __) => Container(
-                                      height: _settings.verticalDividerPx.toDouble(),
-                                      color: Colors.black,
-                                    ),
-                                    itemBuilder: (_, i) {
-                                      final key = _verticalPageKeys.putIfAbsent(
-                                        i,
-                                        () => GlobalKey(),
-                                      );
-                                      return KeyedSubtree(
-                                        key: key,
-                                        child: StreamingComicPage(
-                                          reader: _reader!,
-                                          pageIndex: i,
-                                          fit: BoxFit.fitWidth,
-                                          filterQuality: _settings.scaleAlgorithm.filterQuality,
-                                          settings: _settings,
-                                          decodeWidth: safeDecodeWidth,
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                )
-                              : PageView.builder(
-                              controller: _pageController,
-                              allowImplicitScrolling: true,
-                              physics: _isZoomed
-                                  ? const NeverScrollableScrollPhysics()
-                                  : const PageScrollPhysics(),
-                              reverse: _mode == ComicReadingMode.rtl,
-                              itemCount: _totalPages,
-                              onPageChanged: (i) {
-                                _currentPage = i;
-                                _pageNotifier.value = i;
-                                _savePage(i);
-                                _precacheNeighbors(i);
-                                if (_settings.autoDownscale) _scheduleFullDownscale(i);
-                              },
-                              itemBuilder: (_, i) => Center(
-                                child: StreamingComicPage(
-                                  reader: _reader!,
-                                  pageIndex: i,
-                                  fit: BoxFit.contain,
-                                  filterQuality:
-                                      _settings.scaleAlgorithm.filterQuality,
-                                  settings: _settings,
-                                  decodeWidth: safeDecodeWidth,
-                                ),
-                              ),
+                if (_mode == ComicReadingMode.vertical) {
+                  return NativeComicStripView(
+                    key: _nativeStripKey,
+                    reader: _reader!,
+                    initialPage: _currentPage,
+                    settings: _settings,
+                    onPageChanged: (page) {
+                      if (!mounted || page == _currentPage) return;
+                      _currentPage = page;
+                      _pageNotifier.value = page;
+                      _savePage(page);
+                      if (_settings.autoDownscale) _scheduleFullDownscale(page);
+                    },
+                    onTap: (pos, sz) {
+                      if (!mounted) return;
+                      final ny = pos.dy / sz.height;
+                      if (ny > 0.85) {
+                        _nextPage();
+                      } else if (ny < 0.15) {
+                        _prevPage();
+                      } else {
+                        setState(() => _showControls = !_showControls);
+                      }
+                    },
+                  );
+                }
+                return GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTapUp: (d) => _handleTapUp(d, screenSize),
+                  child: InteractiveViewer(
+                    transformationController: _transformCtrl,
+                    minScale: 1.0,
+                    maxScale: 4.0,
+                    panEnabled: _isZoomed,
+                    child: KeyedSubtree(
+                      key: ValueKey('page_mode_${_mode.name}_${_settings.verticalEngine.name}_$_comicIndex'),
+                      child: SizedBox.expand(
+                        child: PageView.builder(
+                          controller: _pageController,
+                          allowImplicitScrolling: true,
+                          physics: _isZoomed
+                              ? const NeverScrollableScrollPhysics()
+                              : const PageScrollPhysics(),
+                          reverse: _mode == ComicReadingMode.rtl,
+                          itemCount: _totalPages,
+                          onPageChanged: (i) {
+                            _currentPage = i;
+                            _pageNotifier.value = i;
+                            _savePage(i);
+                            _precacheNeighbors(i);
+                            if (_settings.autoDownscale) _scheduleFullDownscale(i);
+                          },
+                          itemBuilder: (_, i) => Center(
+                            child: StreamingComicPage(
+                              reader: _reader!,
+                              pageIndex: i,
+                              fit: BoxFit.contain,
+                              filterQuality:
+                                  _settings.scaleAlgorithm.filterQuality,
+                              settings: _settings,
+                              decodeWidth: safeDecodeWidth,
                             ),
+                          ),
                         ),
                       ),
                     ),

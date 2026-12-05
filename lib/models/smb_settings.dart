@@ -9,7 +9,7 @@ enum ExpProxyMode {
     for (final v in ExpProxyMode.values) {
       if (v.name == name) return v;
     }
-    return ExpProxyMode.isolateProxy;
+    return ExpProxyMode.nativeProxy;
   }
 }
 
@@ -31,9 +31,9 @@ class SmbSettings {
     this.defaultSeal = false,
     this.blockSizeKb = 128,
     this.readAheadBlocks = 2,
-    this.expNativeSmbEnabled = false,
-    this.expProxyOptEnabled = false,
-    this.expProxyMode = ExpProxyMode.isolateProxy,
+    this.expNativeSmbEnabled = true,
+    this.expProxyOptEnabled = true,
+    this.expProxyMode = ExpProxyMode.nativeProxy,
   });
 
   SmbSettings copyWith({
@@ -76,8 +76,8 @@ class SmbSettings {
       defaultSeal: json['defaultSeal'] as bool? ?? false,
       blockSizeKb: (json['blockSizeKb'] as num?)?.toInt() ?? 128,
       readAheadBlocks: (json['readAheadBlocks'] as num?)?.toInt() ?? 2,
-      expNativeSmbEnabled: json['expNativeSmbEnabled'] as bool? ?? false,
-      expProxyOptEnabled: json['expProxyOptEnabled'] as bool? ?? false,
+      expNativeSmbEnabled: json['expNativeSmbEnabled'] as bool? ?? true,
+      expProxyOptEnabled: json['expProxyOptEnabled'] as bool? ?? true,
       expProxyMode: ExpProxyMode.fromName(json['expProxyMode'] as String?),
     );
   }
