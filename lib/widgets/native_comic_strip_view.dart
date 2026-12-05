@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/comic_settings.dart';
+import '../services/comic_downscale_service.dart';
 import '../services/streaming_zip_reader.dart';
 import 'streaming_comic_page.dart';
 
@@ -54,11 +55,11 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
     );
     _transformCtrl.addListener(_onTransformChanged);
     _scrollCtrl.addListener(_onScroll);
-    if (_currentPage > 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) scrollToPage(_currentPage, animate: false);
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_currentPage > 0) scrollToPage(_currentPage, animate: false);
+      _prewarmNearbyTextures(_currentPage);
+    });
   }
 
   @override
@@ -191,6 +192,37 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
     if (bestPage != null && bestPage != _currentPage) {
       _currentPage = bestPage;
       widget.onPageChanged(bestPage);
+      _prewarmNearbyTextures(bestPage);
+    }
+  }
+
+
+  void _prewarmNearbyTextures(int center) {
+    if (!mounted) return;
+    final screenSize = MediaQuery.of(context).size;
+    final dpr = MediaQuery.of(context).devicePixelRatio;
+    final baseDecodeW = (screenSize.width * dpr * (_isZoomed.value ? 1.8 : 1.25))
+        .round()
+        .clamp(720, 1800);
+    final count = widget.reader.pageCount;
+    for (int offset = -3; offset <= 5; offset++) {
+      final idx = center + offset;
+      if (idx < 0 || idx >= count) continue;
+      final bytes = widget.reader.getCachedPageSync(idx);
+      if (bytes == null) continue;
+      int? targetW = baseDecodeW;
+      if (widget.settings.autoDownscale && widget.settings.downscaleZeroReencodeNative) {
+        final dims = ComicDownscaleService.probeImageDimensions(bytes);
+        if (dims != null) {
+          final shortEdge = math.min(dims.width, dims.height);
+          if (shortEdge > widget.settings.downscaleShortEdge) {
+            final dstW = math.max(1, (dims.width * widget.settings.downscaleShortEdge / shortEdge).round());
+            targetW = math.min(targetW, dstW);
+          }
+        }
+      }
+      final provider = ResizeImage.resizeIfNeeded(targetW, null, MemoryImage(bytes));
+      unawaited(precacheImage(provider, context).catchError((_) {}));
     }
   }
 
@@ -236,7 +268,7 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
               child: CustomScrollView(
                 key: PageStorageKey<String>('native_strip_${widget.reader.sourceKey}'),
                 controller: _scrollCtrl,
-                cacheExtent: screenSize.height * 1.0,
+                cacheExtent: screenSize.height * 3.0,
                 physics: zoomed
                     ? const NeverScrollableScrollPhysics()
                     : const ClampingScrollPhysics(),

@@ -242,6 +242,10 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
       cacheWidth: effectiveCacheWidth,
       filterQuality: widget.filterQuality,
       gaplessPlayback: true,
+      frameBuilder: (ctx, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded || frame != null) return child;
+        return Container(color: const Color(0xFF141414));
+      },
       errorBuilder: (_, error, __) => _buildErrorBox(context.l10n.imageDecodeFailed(error.toString())),
     );
     if (widget.fit == BoxFit.fitWidth) {

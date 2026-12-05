@@ -16,7 +16,7 @@ class ImageFolderReader implements ComicPageSource {
 
   final _memCache = LinkedHashMap<int, Uint8List>();
   final _inFlight = <int, Future<({Uint8List? bytes, String? error})>>{};
-  static const int _maxMemPages = 8;
+  static const int _maxMemPages = 32;
 
   @override
   final Map<int, double> pageRatios = {};
