@@ -4,11 +4,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:flutter/services.dart';
 import 'package:dart_smb2/dart_smb2.dart';
 import '../models/smb_server.dart';
 import '../models/playback_settings.dart';
 import '../models/smb_settings.dart';
 import 'app_logger.dart';
+import 'isolate_http_proxy.dart';
+import 'remote_server_repository.dart';
 import 'smb_service.dart';
 import 'streaming_zip_reader.dart';
 import 'webdav_service.dart';
@@ -21,11 +24,33 @@ class SmbStreamProxy {
   HttpServer? _server;
   int get port => _server?.port ?? 0;
 
+  static const MethodChannel _nativeProxyChannel = MethodChannel(
+    'com.katyurua.playerxreader/native_proxy',
+  );
+  static const MethodChannel _nativeSmbChannel = MethodChannel(
+    'com.katyurua.playerxreader/native_smb',
+  );
+  final IsolateHttpProxy _isolateProxy = IsolateHttpProxy();
+  int _nativeProxyPort = 0;
+
   int _blockSize = 128 * 1024;
   int _readAheadBlocks = 2;
   int _maxCacheBytes = 64 * 1024 * 1024;
+  bool _expNativeSmbEnabled = false;
   bool _expProxyOptEnabled = false;
-  ExpProxyMode _expProxyMode = ExpProxyMode.lowLatencySocket;
+  ExpProxyMode _expProxyMode = ExpProxyMode.isolateProxy;
+
+  int get activePort {
+    if (_expProxyOptEnabled) {
+      if (_expProxyMode == ExpProxyMode.isolateProxy && _isolateProxy.port > 0) {
+        return _isolateProxy.port;
+      }
+      if (_expProxyMode == ExpProxyMode.nativeProxy && _nativeProxyPort > 0) {
+        return _nativeProxyPort;
+      }
+    }
+    return port;
+  }
   final _blockCache = LinkedHashMap<String, Uint8List>();
   final _inFlightBlocks = <String, Future<Uint8List>>{};
   int _playbackGeneration = 0;
@@ -37,6 +62,13 @@ class SmbStreamProxy {
 
   Future<void> start() async {
     if (_server != null) return;
+    _nativeProxyChannel.setMethodCallHandler((call) async {
+      if (call.method == 'fetchProxyPayload') {
+        final args = Map<String, dynamic>.from(call.arguments as Map);
+        return await _handleExternalFetch(args);
+      }
+      return null;
+    });
     await reloadSettings();
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server!.listen(_handleRequest, onError: (_) {});
@@ -56,6 +88,38 @@ class SmbStreamProxy {
     _expProxyMode = s.expProxyMode;
     while (estimatedCacheBytes > _maxCacheBytes && _blockCache.isNotEmpty) {
       _blockCache.remove(_blockCache.keys.first);
+    }
+    await _syncIsolationProxy();
+  }
+
+  Future<void> _syncIsolationProxy() async {
+    if (!_expProxyOptEnabled) {
+      _isolateProxy.stop();
+      if (_nativeProxyPort > 0 && Platform.isAndroid) {
+        _nativeProxyPort = 0;
+        try {
+          await _nativeProxyChannel.invokeMethod('stopProxy');
+        } catch (_) {}
+      }
+      return;
+    }
+
+    if (_expProxyMode == ExpProxyMode.isolateProxy) {
+      if (_nativeProxyPort > 0 && Platform.isAndroid) {
+        _nativeProxyPort = 0;
+        try {
+          await _nativeProxyChannel.invokeMethod('stopProxy');
+        } catch (_) {}
+      }
+      await _isolateProxy.ensureStarted(onFetch: _handleExternalFetch);
+    } else if (_expProxyMode == ExpProxyMode.nativeProxy && Platform.isAndroid) {
+      _isolateProxy.stop();
+      try {
+        final p = await _nativeProxyChannel.invokeMethod<int>('startProxy');
+        _nativeProxyPort = p ?? 0;
+      } catch (_) {
+        _nativeProxyPort = 0;
+      }
     }
   }
 
@@ -87,7 +151,7 @@ class SmbStreamProxy {
     required int dividerPx,
   }) {
     final enc = Uri.encodeComponent(token);
-    return 'http://127.0.0.1:$port/comic_view?token=$enc&start=$startPage&div=$dividerPx';
+    return 'http://127.0.0.1:$activePort/comic_view?token=$enc&start=$startPage&div=$dividerPx';
   }
 
   String buildUrl({
@@ -103,7 +167,43 @@ class SmbStreamProxy {
     final thumbParam = isThumbnail ? '&thumb=1' : '';
     final previewParam = isPreview ? '&preview=1' : '';
     final protoParam = isWebDav ? '&proto=webdav' : '';
-    return 'http://127.0.0.1:$port/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$previewParam$protoParam';
+    if (isWebDav && _expProxyOptEnabled && _expProxyMode == ExpProxyMode.nativeProxy && Platform.isAndroid) {
+      final cfg = WebDavService.instance.getConfig(serverId);
+      if (cfg != null) {
+        unawaited(_nativeProxyChannel.invokeMethod('syncWebDavConfigs', {
+          'configs': [
+            {
+              'id': serverId,
+              'baseUrl': cfg.displayAddress,
+              'username': cfg.username,
+              'password': cfg.password,
+              'allowInsecure': cfg.allowInsecureCert,
+            }
+          ],
+        }).catchError((_) {}));
+      }
+    } else if (!isWebDav && _expNativeSmbEnabled && Platform.isAndroid) {
+      final matches = RemoteServerRepository.instance.servers.where((s) => s.id == serverId);
+      if (matches.isNotEmpty) {
+        final srv = matches.first;
+        unawaited(_nativeSmbChannel.invokeMethod('syncSmbConfigs', {
+          'configs': [
+            {
+              'id': srv.id,
+              'host': srv.host,
+              'port': srv.port,
+              'share': srv.share,
+              'username': srv.username,
+              'password': srv.password,
+              'domain': srv.domain,
+              'seal': srv.requireEncryption,
+              'timeoutSec': 30,
+            }
+          ],
+        }).catchError((_) {}));
+      }
+    }
+    return 'http://127.0.0.1:$activePort/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$previewParam$protoParam';
   }
 
   Future<Uint8List> _readBlock(
@@ -135,18 +235,38 @@ class SmbStreamProxy {
       final offset = blockIndex * _blockSize;
       if (offset >= totalSize) return Uint8List(0);
       final toRead = min(_blockSize, totalSize - offset);
-      final bytes = webDavConfig != null
-          ? await WebDavService.instance.readRange(
-              webDavConfig,
-              smbPath,
-              offset: offset,
-              length: toRead,
-            )
-          : await pool!.readFileRange(
+      Uint8List bytes;
+      if (webDavConfig != null) {
+        bytes = await WebDavService.instance.readRange(
+          webDavConfig,
+          smbPath,
+          offset: offset,
+          length: toRead,
+        );
+      } else {
+        Uint8List? nativeBytes;
+        if (_expNativeSmbEnabled && Platform.isAndroid) {
+          try {
+            nativeBytes = await _nativeSmbChannel.invokeMethod<Uint8List>(
+              'readFileRange',
+              {
+                'serverId': serverId,
+                'path': smbPath,
+                'offset': offset,
+                'length': toRead,
+              },
+            );
+          } catch (_) {
+            nativeBytes = null;
+          }
+        }
+        bytes = nativeBytes ??
+            await pool!.readFileRange(
               smbPath,
               offset: offset,
               length: toRead,
             );
+      }
       final maxBlocks = max(16, _maxCacheBytes ~/ _blockSize);
       while (_blockCache.length >= maxBlocks && _blockCache.isNotEmpty) {
         _blockCache.remove(_blockCache.keys.first);
@@ -556,9 +676,6 @@ class SmbStreamProxy {
         isRange = true;
       }
       final contentLength = end - start + 1;
-      if (_expProxyOptEnabled && _expProxyMode == ExpProxyMode.lowLatencySocket) {
-        req.response.bufferOutput = false;
-      }
       req.response.statusCode =
           isRange ? HttpStatus.partialContent : HttpStatus.ok;
       req.response.headers.contentType = ContentType.parse(mime);
@@ -606,9 +723,6 @@ class SmbStreamProxy {
       } else {
         final playGen = _playbackGeneration;
         AppLogger.instance.log('PROXY', 'Play Range $start-$end/$totalSize (gen=$playGen) $smbPath');
-        int pendingFlushBytes = 0;
-        final highThroughput = _expProxyOptEnabled &&
-            _expProxyMode == ExpProxyMode.highThroughputChunk;
         while (offset <= end && !clientClosed && playGen == _playbackGeneration) {
           final bIdx = offset ~/ _blockSize;
           final bOff = offset % _blockSize;
@@ -626,11 +740,7 @@ class SmbStreamProxy {
           final take = min(end - offset + 1, block.length - bOff);
           try {
             req.response.add(Uint8List.sublistView(block, bOff, bOff + take));
-            pendingFlushBytes += take;
-            if (!highThroughput || pendingFlushBytes >= 512 * 1024 || offset + take > end) {
-              await req.response.flush();
-              pendingFlushBytes = 0;
-            }
+            await req.response.flush();
           } catch (_) {
             clientClosed = true;
             break;
@@ -657,6 +767,82 @@ class SmbStreamProxy {
     }
   }
 
+  Future<Map<String, dynamic>> _handleExternalFetch(
+      Map<String, dynamic> args) async {
+    final type = args['type'] as String? ?? '';
+    if (type == '/stream_slice') {
+      final serverId = args['serverId'] as String? ?? '';
+      final smbPath = args['path'] as String? ?? '';
+      final proto = args['proto'] as String? ?? 'smb';
+      final totalSize = (args['size'] as num?)?.toInt() ?? 0;
+      final offset = (args['offset'] as num?)?.toInt() ?? 0;
+      final length = (args['length'] as num?)?.toInt() ?? 0;
+      final isWebDav = proto == 'webdav';
+      final webDavConfig =
+          isWebDav ? WebDavService.instance.getConfig(serverId) : null;
+      final pool =
+          isWebDav ? null : await SmbService.instance.getPool(serverId);
+      if ((pool == null && webDavConfig == null) || totalSize <= 0) {
+        return {'status': 502, 'bytes': Uint8List(0)};
+      }
+      final bytes = await _readSlice(
+        pool,
+        serverId,
+        smbPath,
+        offset,
+        length,
+        totalSize,
+        webDavConfig: webDavConfig,
+      );
+      return {'status': 200, 'bytes': bytes};
+    }
+
+    final query = Map<String, dynamic>.from(args['query'] as Map? ?? const {});
+    if (type == '/comic_view') {
+      final token = query['token'] as String?;
+      final start = int.tryParse('${query['start'] ?? 0}') ?? 0;
+      final div = int.tryParse('${query['div'] ?? 0}') ?? 0;
+      final source = token != null ? _comicSources[token] : null;
+      if (source == null) {
+        return {'status': 404, 'contentType': 'text/plain', 'bytes': Uint8List(0)};
+      }
+      final html = _renderComicViewHtml(token!, source, start, div);
+      return {
+        'status': 200,
+        'contentType': 'text/html; charset=utf-8',
+        'bytes': Uint8List.fromList(utf8.encode(html)),
+      };
+    }
+
+    if (type == '/comic_page') {
+      final token = query['token'] as String?;
+      final idx = int.tryParse('${query['idx'] ?? ''}');
+      final source = token != null ? _comicSources[token] : null;
+      if (source == null || idx == null || idx < 0 || idx >= source.pageCount) {
+        return {
+          'status': 404,
+          'contentType': 'text/plain',
+          'bytes': Uint8List.fromList(utf8.encode('漫画会话已失效或页码不存在')),
+        };
+      }
+      final res = await source.getPageResult(idx, prefetchNeighbors: false);
+      final bytes = res.bytes;
+      if (bytes == null || bytes.isEmpty) {
+        return {
+          'status': 502,
+          'contentType': 'text/plain',
+          'bytes': Uint8List.fromList(utf8.encode(res.error ?? '图片加载失败')),
+        };
+      }
+      return {
+        'status': 200,
+        'contentType': _guessImageMimeType(bytes),
+        'bytes': bytes,
+      };
+    }
+    return {'status': 404, 'contentType': 'text/plain', 'bytes': Uint8List(0)};
+  }
+
   Future<void> _handleComicView(HttpRequest req) async {
     final token = req.uri.queryParameters['token'];
     final start = int.tryParse(req.uri.queryParameters['start'] ?? '0') ?? 0;
@@ -668,6 +854,16 @@ class SmbStreamProxy {
       return;
     }
 
+    final htmlBytes = utf8.encode(_renderComicViewHtml(token!, source, start, div));
+    req.response.statusCode = HttpStatus.ok;
+    req.response.headers.contentType = ContentType.html;
+    req.response.headers.contentLength = htmlBytes.length;
+    req.response.add(htmlBytes);
+    await req.response.close();
+  }
+
+  String _renderComicViewHtml(
+      String token, ComicPageSource source, int start, int div) {
     final count = source.pageCount;
     final clampedStart = count > 0 ? start.clamp(0, count - 1) : 0;
     final encToken = Uri.encodeComponent(token!);
@@ -811,12 +1007,7 @@ class SmbStreamProxy {
     buf.writeln('})();');
     buf.writeln('</script></body></html>');
 
-    final htmlBytes = utf8.encode(buf.toString());
-    req.response.statusCode = HttpStatus.ok;
-    req.response.headers.contentType = ContentType.html;
-    req.response.headers.contentLength = htmlBytes.length;
-    req.response.add(htmlBytes);
-    await req.response.close();
+    return buf.toString();
   }
 
   Future<void> _handleComicPage(HttpRequest req) async {

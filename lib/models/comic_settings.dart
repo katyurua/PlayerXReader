@@ -172,7 +172,7 @@ class ComicSettings {
     this.downscaleConcurrency = 2,
     this.downscaleFormat = ComicDownscaleFormat.jpeg,
     this.downscaleQuality = 70,
-    this.downscaleNativeEngine = false,
+    this.downscaleNativeEngine = true,
     this.downscaleZeroReencodeNative = false,
     this.downscaleDebug = false,
     this.verticalEngine = ComicVerticalEngine.webview,
@@ -181,7 +181,7 @@ class ComicSettings {
     this.expSharpenMode = ExpSharpenMode.nativeCpu,
     this.expHighOrderAccel = false,
     this.expHighOrderMode = ExpHighOrderMode.dartOptimized,
-    this.expZipInflateAccel = false,
+    this.expZipInflateAccel = true,
     this.expZipInflateMode = ExpZipInflateMode.dartIoZlib,
   });
 
@@ -285,7 +285,7 @@ class ComicSettings {
       downscaleConcurrency: ((json['downscaleConcurrency'] as num?)?.toInt() ?? 2).clamp(1, 6),
       downscaleFormat: ComicDownscaleFormat.fromName(json['downscaleFormat'] as String?),
       downscaleQuality: ((json['downscaleQuality'] as num?)?.toInt() ?? 70).clamp(30, 100),
-      downscaleNativeEngine: json['downscaleNativeEngine'] as bool? ?? false,
+      downscaleNativeEngine: json['downscaleNativeEngine'] as bool? ?? true,
       downscaleZeroReencodeNative: json['downscaleZeroReencodeNative'] as bool? ?? false,
       downscaleDebug: json['downscaleDebug'] as bool? ?? false,
       verticalEngine: ComicVerticalEngine.fromName(json['verticalEngine'] as String?),
@@ -294,7 +294,7 @@ class ComicSettings {
       expSharpenMode: ExpSharpenMode.fromName(json['expSharpenMode'] as String?),
       expHighOrderAccel: json['expHighOrderAccel'] as bool? ?? false,
       expHighOrderMode: ExpHighOrderMode.fromName(json['expHighOrderMode'] as String?),
-      expZipInflateAccel: json['expZipInflateAccel'] as bool? ?? false,
+      expZipInflateAccel: json['expZipInflateAccel'] as bool? ?? true,
       expZipInflateMode: ExpZipInflateMode.fromName(json['expZipInflateMode'] as String?),
     );
   }

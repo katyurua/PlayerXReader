@@ -209,6 +209,14 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                   child: Column(
                     children: [
                       SwitchListTile(
+                        secondary: const Icon(Icons.science_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expNativeSmbTitle),
+                        subtitle: Text(context.l10n.expNativeSmbSub),
+                        value: _settings.expNativeSmbEnabled,
+                        onChanged: (v) => _update(_settings.copyWith(expNativeSmbEnabled: v)),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
                         secondary: const Icon(Icons.bolt_rounded, color: Colors.amber),
                         title: Text(context.l10n.expProxyOptTitle),
                         subtitle: Text(context.l10n.expProxyOptSub),
@@ -220,7 +228,7 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                         ListTile(
                           title: Text(context.l10n.expProxyModeTitle),
                           subtitle: Text(
-                            _settings.expProxyMode == ExpProxyMode.highThroughputChunk
+                            _settings.expProxyMode == ExpProxyMode.nativeProxy
                                 ? context.l10n.expProxyModeThroughput
                                 : context.l10n.expProxyModeLowLatency,
                           ),
@@ -235,14 +243,14 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                                     ListTile(
                                       title: Text(context.l10n.expProxyModeLowLatency),
                                       subtitle: Text(context.l10n.expProxyModeLowLatencySub, style: const TextStyle(fontSize: 12)),
-                                      trailing: _settings.expProxyMode == ExpProxyMode.lowLatencySocket ? const Icon(Icons.check) : null,
-                                      onTap: () => Navigator.pop(ctx, ExpProxyMode.lowLatencySocket),
+                                      trailing: _settings.expProxyMode == ExpProxyMode.isolateProxy ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpProxyMode.isolateProxy),
                                     ),
                                     ListTile(
                                       title: Text(context.l10n.expProxyModeThroughput),
                                       subtitle: Text(context.l10n.expProxyModeThroughputSub, style: const TextStyle(fontSize: 12)),
-                                      trailing: _settings.expProxyMode == ExpProxyMode.highThroughputChunk ? const Icon(Icons.check) : null,
-                                      onTap: () => Navigator.pop(ctx, ExpProxyMode.highThroughputChunk),
+                                      trailing: _settings.expProxyMode == ExpProxyMode.nativeProxy ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpProxyMode.nativeProxy),
                                     ),
                                   ],
                                 ),

@@ -949,11 +949,13 @@
   "expZipInflateModeAndroidSub": "交由 Android 底层 bionic C zlib 线程池解压",
   "expComicThumbCompressTitle": "实验性：漫画封面原生缩略图压缩",
   "expComicThumbCompressSub": "提取漫画首页封面后调用原生 libjpeg-turbo 压缩至 320p 再缓存，大幅降低磁盘占用与滑动卡顿",
-  "expProxyOptTitle": "实验性：本地流式代理高并发与低延迟优化",
-  "expProxyOptSub": "优化本地 HTTP Range 代理响应策略，降低 4K 视频与多图并发时的主线程阻塞",
-  "expProxyModeTitle": "流式代理优化方案",
-  "expProxyModeLowLatency": "方案 A：无缓冲直写流式输出（低延迟优先）",
-  "expProxyModeLowLatencySub": "关闭代理响应缓冲堆积，加快拖动跳转与首帧响应",
-  "expProxyModeThroughput": "方案 B：大块批量异步流分片（高吞吐优先）",
-  "expProxyModeThroughputSub": "增大本地流式分发块至 512KB，减少高码率播放时的事件循环唤醒次数"
+  "expProxyOptTitle": "实验性：本地 HTTP 代理线程隔离",
+  "expProxyOptSub": "将本地 HTTP Range 代理监听与 Socket 读写移出 Flutter UI 主线程，消除高并发加载时的 UI 掉帧",
+  "expProxyModeTitle": "代理隔离方案",
+  "expProxyModeLowLatency": "方案 A：独立后台 Isolate HTTP 代理",
+  "expProxyModeLowLatencySub": "在独立 Dart 后台 Isolate 中运行 HttpServer，并通过零拷贝传输数据块",
+  "expProxyModeThroughput": "方案 B：Android 原生后台 HTTP 代理",
+  "expProxyModeThroughputSub": "Kotlin 原生 ServerSocket 线程池运行（WebDAV 与原生 SMB 开启后均直通原生流，完全绕过 Dart VM）",
+  "expNativeSmbTitle": "实验性：Android 原生 SMB 加速引擎 (smbj)",
+  "expNativeSmbSub": "使用原生 smbj + Conscrypt 硬件 AES-GCM 加速 SMB 加密传输，失败自动回退 dart_smb2"
 }

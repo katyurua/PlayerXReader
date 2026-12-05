@@ -1,0 +1,246 @@
+package com.katyurua.playerxreader
+
+import android.os.Handler
+import android.os.Looper
+import com.hierynomus.msdtyp.AccessMask
+import com.hierynomus.mssmb2.SMB2CreateDisposition
+import com.hierynomus.mssmb2.SMB2ShareAccess
+import com.hierynomus.smbj.SMBClient
+import com.hierynomus.smbj.SmbConfig
+import com.hierynomus.smbj.auth.AuthenticationContext
+import com.hierynomus.smbj.connection.Connection
+import com.hierynomus.smbj.session.Session
+import com.hierynomus.smbj.share.DiskShare
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.OutputStream
+import java.util.EnumSet
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.math.min
+
+/**
+ * Android 原生 SMB 加速引擎（功能 5）：
+ * 基于 smbj + Android Conscrypt/BoringSSL 硬件 AES-GCM 加速加密传输；
+ * 同时可供 NativeHttpProxyHandler（功能 6 方案 B）直接调用，实现 SMB 零跨界直通吐流。
+ */
+class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
+    companion object {
+        private const val CHANNEL = "com.katyurua.playerxreader/native_smb"
+    }
+
+    data class SmbServerCfg(
+        val id: String,
+        val host: String,
+        val port: Int,
+        val share: String,
+        val username: String,
+        val password: String,
+        val domain: String,
+        val seal: Boolean,
+        val timeoutSec: Int,
+    )
+
+    private class PooledShare(
+        val client: SMBClient,
+        val connection: Connection,
+        val session: Session,
+        val share: DiskShare,
+    ) {
+        fun closeQuietly() {
+            try { share.close() } catch (_: Throwable) {}
+            try { session.close() } catch (_: Throwable) {}
+            try { connection.close() } catch (_: Throwable) {}
+            try { client.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private val channel = MethodChannel(messenger, CHANNEL)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newCachedThreadPool()
+    private val configs = ConcurrentHashMap<String, SmbServerCfg>()
+    private val shares = ConcurrentHashMap<String, PooledShare>()
+
+    @Volatile
+    var enabled: Boolean = false
+        private set
+
+    init {
+        channel.setMethodCallHandler(this)
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "setEnabled" -> {
+                val next = call.argument<Boolean>("enabled") ?: false
+                enabled = next
+                if (!next) {
+                    executor.execute { clearAllShares() }
+                }
+                result.success(null)
+            }
+            "syncSmbConfigs" -> {
+                val list = call.argument<List<Map<String, Any?>>>("configs") ?: emptyList()
+                for (m in list) {
+                    val id = m["id"] as? String ?: continue
+                    val cfg = SmbServerCfg(
+                        id = id,
+                        host = m["host"] as? String ?: "",
+                        port = (m["port"] as? Number)?.toInt() ?: 445,
+                        share = (m["share"] as? String ?: "").trim('/'),
+                        username = m["username"] as? String ?: "",
+                        password = m["password"] as? String ?: "",
+                        domain = m["domain"] as? String ?: "",
+                        seal = m["seal"] as? Boolean ?: false,
+                        timeoutSec = (m["timeoutSec"] as? Number)?.toInt() ?: 30,
+                    )
+                    val prev = configs.put(id, cfg)
+                    if (prev != cfg) {
+                        shares.remove(id)?.closeQuietly()
+                    }
+                }
+                result.success(null)
+            }
+            "clearConnections" -> {
+                executor.execute { clearAllShares() }
+                result.success(null)
+            }
+            "readFileRange" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("path") ?: ""
+                val offset = (call.argument<Number>("offset")?.toLong()) ?: 0L
+                val length = (call.argument<Number>("length")?.toInt()) ?: 0
+                if (!enabled || serverId.isEmpty() || smbPath.isEmpty() || length <= 0) {
+                    result.success(null)
+                    return
+                }
+                executor.execute {
+                    try {
+                        val bytes = readRange(serverId, smbPath, offset, length)
+                        mainHandler.post { result.success(bytes) }
+                    } catch (_: Throwable) {
+                        mainHandler.post { result.success(null) }
+                    }
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    fun isReadyFor(serverId: String): Boolean = enabled && configs.containsKey(serverId)
+
+    @Synchronized
+    private fun getOrConnectShare(serverId: String): DiskShare? {
+        val cfg = configs[serverId] ?: return null
+        if (cfg.host.isEmpty() || cfg.share.isEmpty()) return null
+        val existing = shares[serverId]
+        if (existing != null && existing.connection.isConnected && existing.share.isConnected) {
+            return existing.share
+        }
+        existing?.closeQuietly()
+        shares.remove(serverId)
+
+        val smbCfg = SmbConfig.builder()
+            .withEncryptData(cfg.seal)
+            .withDfsEnabled(true)
+            .withTimeout(cfg.timeoutSec.toLong(), TimeUnit.SECONDS)
+            .withSoTimeout(cfg.timeoutSec.toLong(), TimeUnit.SECONDS)
+            .build()
+        val client = SMBClient(smbCfg)
+        val conn = client.connect(cfg.host, cfg.port)
+        val auth = if (cfg.username.isEmpty()) {
+            AuthenticationContext.anonymous()
+        } else {
+            AuthenticationContext(cfg.username, cfg.password.toCharArray(), cfg.domain)
+        }
+        val session = conn.authenticate(auth)
+        val diskShare = session.connectShare(cfg.share) as? DiskShare
+            ?: throw IllegalStateException("Share is not DiskShare: ${cfg.share}")
+        shares[serverId] = PooledShare(client, conn, session, diskShare)
+        return diskShare
+    }
+
+    private fun normalizeShareRelativePath(cfg: SmbServerCfg, rawPath: String): String {
+        var p = rawPath.replace('\\', '/').trimStart('/')
+        if (cfg.share.isNotEmpty() && p.startsWith("${cfg.share}/")) {
+            p = p.substring(cfg.share.length + 1)
+        }
+        return p.replace('/', '\\')
+    }
+
+    fun readRange(serverId: String, rawPath: String, offset: Long, length: Int): ByteArray? {
+        val cfg = configs[serverId] ?: return null
+        val relPath = normalizeShareRelativePath(cfg, rawPath)
+        val share = getOrConnectShare(serverId) ?: return null
+        val file = share.openFile(
+            relPath,
+            EnumSet.of(AccessMask.GENERIC_READ),
+            null,
+            SMB2ShareAccess.ALL,
+            SMB2CreateDisposition.FILE_OPEN,
+            null
+        )
+        return try {
+            val buf = ByteArray(length)
+            var totalRead = 0
+            while (totalRead < length) {
+                val n = file.read(buf, offset + totalRead, totalRead, length - totalRead)
+                if (n <= 0) break
+                totalRead += n
+            }
+            if (totalRead == length) buf else buf.copyOf(totalRead)
+        } finally {
+            try { file.close() } catch (_: Throwable) {}
+        }
+    }
+
+    fun streamRangeTo(
+        serverId: String,
+        rawPath: String,
+        start: Long,
+        end: Long,
+        out: OutputStream,
+    ): Boolean {
+        val cfg = configs[serverId] ?: return false
+        return try {
+            val relPath = normalizeShareRelativePath(cfg, rawPath)
+            val share = getOrConnectShare(serverId) ?: return false
+            val file = share.openFile(
+                relPath,
+                EnumSet.of(AccessMask.GENERIC_READ),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                null
+            )
+            try {
+                var offset = start
+                val buf = ByteArray(256 * 1024)
+                while (offset <= end) {
+                    val toRead = min(buf.size.toLong(), end - offset + 1).toInt()
+                    val n = file.read(buf, offset, 0, toRead)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    offset += n
+                }
+                out.flush()
+                true
+            } finally {
+                try { file.close() } catch (_: Throwable) {}
+            }
+        } catch (_: Throwable) {
+            shares.remove(serverId)?.closeQuietly()
+            false
+        }
+    }
+
+    private fun clearAllShares() {
+        val all = shares.values.toList()
+        shares.clear()
+        for (ps in all) {
+            ps.closeQuietly()
+        }
+    }
+}

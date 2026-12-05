@@ -948,11 +948,13 @@
   "expZipInflateModeAndroidSub": "Decompresses on Android's native bionic zlib worker pool",
   "expComicThumbCompressTitle": "Experimental: Native Comic Cover Thumbnail Compression",
   "expComicThumbCompressSub": "Compress extracted comic covers to 320p JPEG via native libjpeg-turbo before disk caching",
-  "expProxyOptTitle": "Experimental: Streaming Proxy Low-Latency & Concurrency",
-  "expProxyOptSub": "Tune local HTTP Range proxy output buffering for 4K playback and concurrent webtoon loading",
-  "expProxyModeTitle": "Proxy Optimization Mode",
-  "expProxyModeLowLatency": "Option A: Unbuffered Direct Stream (Low Latency)",
-  "expProxyModeLowLatencySub": "Disables response buffer accumulation for faster seek & first-frame startup",
-  "expProxyModeThroughput": "Option B: Large 512KB Chunked Batching (High Throughput)",
-  "expProxyModeThroughputSub": "Uses larger 512KB streaming chunks to reduce event-loop wakeups on high-bitrate video"
+  "expProxyOptTitle": "Experimental: Streaming Proxy Thread Isolation",
+  "expProxyOptSub": "Move local HTTP Range proxy listening & Socket I/O off the Flutter UI Isolate to prevent frame drops",
+  "expProxyModeTitle": "Proxy Isolation Mode",
+  "expProxyModeLowLatency": "Option A: Dedicated Background Isolate Proxy",
+  "expProxyModeLowLatencySub": "Runs HttpServer inside a background Dart Isolate with zero-copy TransferableTypedData",
+  "expProxyModeThroughput": "Option B: Android Native Background HTTP Proxy",
+  "expProxyModeThroughputSub": "Runs on Kotlin ServerSocket thread pool (streams WebDAV & native SMB directly, bypassing Dart VM)",
+  "expNativeSmbTitle": "Experimental: Android Native SMB Engine (smbj)",
+  "expNativeSmbSub": "Uses native smbj + Conscrypt hardware AES-GCM for SMB transfers; auto-falls back to dart_smb2"
 }

@@ -1,0 +1,399 @@
+package com.katyurua.playerxreader
+
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.net.URLDecoder
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Android 原生后台 HTTP Range 代理（方案 B）：
+ * - WebDAV 流直接由 Kotlin 线程池通过 HttpURLConnection 透传，完全绕过 Dart VM；
+ * - SMB / 漫画分页等通过 MethodChannel 向 Dart 拉取块或分页字节，Socket 读写与背压全部在原生线程完成。
+ */
+class NativeHttpProxyHandler(
+    messenger: BinaryMessenger,
+    private val nativeSmbHandler: NativeSmbHandler? = null,
+) : MethodChannel.MethodCallHandler {
+    companion object {
+        private const val CHANNEL = "com.katyurua.playerxreader/native_proxy"
+    }
+
+    private data class WebDavInfo(
+        val baseUrl: String,
+        val username: String,
+        val password: String,
+        val allowInsecure: Boolean,
+    )
+
+    private val channel = MethodChannel(messenger, CHANNEL)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val workerPool = Executors.newCachedThreadPool()
+    private val webDavConfigs = ConcurrentHashMap<String, WebDavInfo>()
+
+    @Volatile
+    private var serverSocket: ServerSocket? = null
+    @Volatile
+    private var listenPort: Int = 0
+
+    init {
+        channel.setMethodCallHandler(this)
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "startProxy" -> {
+                try {
+                    val port = ensureStarted()
+                    result.success(port)
+                } catch (e: Throwable) {
+                    result.error("PROXY_START_ERR", e.message ?: "unknown", null)
+                }
+            }
+            "stopProxy" -> {
+                stop()
+                result.success(null)
+            }
+            "syncWebDavConfigs" -> {
+                val list = call.argument<List<Map<String, Any?>>>("configs") ?: emptyList()
+                webDavConfigs.clear()
+                for (m in list) {
+                    val id = m["id"] as? String ?: continue
+                    webDavConfigs[id] = WebDavInfo(
+                        baseUrl = m["baseUrl"] as? String ?: "",
+                        username = m["username"] as? String ?: "",
+                        password = m["password"] as? String ?: "",
+                        allowInsecure = m["allowInsecure"] as? Boolean ?: false,
+                    )
+                }
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    @Synchronized
+    private fun ensureStarted(): Int {
+        if (serverSocket != null && !(serverSocket!!.isClosed) && listenPort > 0) {
+            return listenPort
+        }
+        val ss = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
+        serverSocket = ss
+        listenPort = ss.localPort
+        val acceptThread = Thread {
+            while (!ss.isClosed) {
+                try {
+                    val client = ss.accept()
+                    workerPool.execute { handleClient(client) }
+                } catch (_: Throwable) {
+                    break
+                }
+            }
+        }
+        acceptThread.isDaemon = true
+        acceptThread.start()
+        return listenPort
+    }
+
+    @Synchronized
+    private fun stop() {
+        try {
+            serverSocket?.close()
+        } catch (_: Throwable) {}
+        serverSocket = null
+        listenPort = 0
+    }
+
+    private fun handleClient(socket: Socket) {
+        try {
+            socket.tcpNoDelay = true
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            val requestLine = reader.readLine() ?: return
+            val parts = requestLine.split(" ")
+            if (parts.size < 2) return
+            val method = parts[0].uppercase()
+            val rawTarget = parts[1]
+
+            var rangeHeader: String? = null
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+                val colon = line.indexOf(':')
+                if (colon > 0) {
+                    val name = line.substring(0, colon).trim().lowercase()
+                    if (name == "range") {
+                        rangeHeader = line.substring(colon + 1).trim()
+                    }
+                }
+            }
+
+            val qIdx = rawTarget.indexOf('?')
+            val path = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
+            val query = if (qIdx >= 0) parseQuery(rawTarget.substring(qIdx + 1)) else emptyMap()
+            val out = BufferedOutputStream(socket.getOutputStream(), 65536)
+
+            if (path == "/comic_view" || path == "/comic_page") {
+                val res = invokeDartFetch(mapOf("type" to path, "query" to query))
+                if (res == null) {
+                    writeSimpleResponse(out, 502, "text/plain", "Native proxy fetch failed".toByteArray())
+                    return
+                }
+                val status = (res["status"] as? Number)?.toInt() ?: 200
+                val contentType = res["contentType"] as? String ?: "application/octet-stream"
+                val body = res["bytes"] as? ByteArray ?: ByteArray(0)
+                writeSimpleResponse(out, status, contentType, body)
+                return
+            }
+
+            if (path != "/stream") {
+                writeSimpleResponse(out, 404, "text/plain", "Not Found".toByteArray())
+                return
+            }
+
+            val proto = query["proto"] ?: "smb"
+            val serverId = query["serverId"] ?: ""
+            val smbPath = query["path"] ?: ""
+            val totalSize = query["size"]?.toLongOrNull() ?: 0L
+            val isThumb = query["thumb"] == "1"
+
+            // WebDAV 原生直通转发（完全绕过 Dart VM）
+            val davCfg = if (proto == "webdav") webDavConfigs[serverId] else null
+            if (davCfg != null && smbPath.isNotEmpty()) {
+                if (proxyWebDavNative(davCfg, smbPath, method, rangeHeader, totalSize, out)) {
+                    return
+                }
+            }
+
+            if (totalSize <= 0L) {
+                writeSimpleResponse(out, 200, "application/octet-stream", ByteArray(0))
+                return
+            }
+
+            var start = 0L
+            var end = totalSize - 1
+            var isRange = false
+            if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                isRange = true
+                val spec = rangeHeader.substring(6).split(",").first().trim()
+                val rp = spec.split("-")
+                if (rp[0].isNotEmpty()) {
+                    start = rp[0].toLongOrNull() ?: 0L
+                }
+                if (rp.size > 1 && rp[1].isNotEmpty()) {
+                    end = rp[1].toLongOrNull() ?: (totalSize - 1)
+                } else if (rp[0].isEmpty() && rp.size > 1) {
+                    val suffix = rp[1].toLongOrNull() ?: 0L
+                    start = max(0L, totalSize - suffix)
+                    end = totalSize - 1
+                }
+                if (end >= totalSize) end = totalSize - 1
+            }
+
+            if (start > end || start >= totalSize) {
+                val hdr = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$totalSize\r\nConnection: close\r\n\r\n"
+                out.write(hdr.toByteArray())
+                out.flush()
+                return
+            }
+
+            if (isThumb && (end - start + 1) > 2L * 1024 * 1024) {
+                end = start + 2L * 1024 * 1024 - 1
+                isRange = true
+            }
+
+            val contentLength = end - start + 1
+            val statusLine = if (isRange) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
+            val hdr = StringBuilder()
+                .append(statusLine).append("\r\n")
+                .append("Content-Type: application/octet-stream\r\n")
+                .append("Accept-Ranges: bytes\r\n")
+                .append("Content-Length: ").append(contentLength).append("\r\n")
+            if (isRange) {
+                hdr.append("Content-Range: bytes ").append(start).append("-").append(end).append("/").append(totalSize).append("\r\n")
+            }
+            hdr.append("Connection: close\r\n\r\n")
+            out.write(hdr.toString().toByteArray())
+            out.flush()
+
+            if (method == "HEAD") return
+
+            // 若同时开启功能 5 (Native SMB) 与功能 6 方案 B (Native Proxy)，直接在 Kotlin 线程零跨界吐流
+            if (proto == "smb" && nativeSmbHandler != null && nativeSmbHandler.isReadyFor(serverId)) {
+                if (nativeSmbHandler.streamRangeTo(serverId, smbPath, start, end, out)) {
+                    return
+                }
+            }
+
+            var offset = start
+            val chunkSize = 256 * 1024L
+            while (offset <= end) {
+                val len = min(chunkSize, end - offset + 1).toInt()
+                val res = invokeDartFetch(
+                    mapOf(
+                        "type" to "/stream_slice",
+                        "serverId" to serverId,
+                        "path" to smbPath,
+                        "proto" to proto,
+                        "size" to totalSize,
+                        "offset" to offset,
+                        "length" to len,
+                    )
+                ) ?: break
+                val bytes = res["bytes"] as? ByteArray ?: break
+                if (bytes.isEmpty()) break
+                out.write(bytes)
+                out.flush()
+                offset += bytes.size
+            }
+        } catch (_: Throwable) {
+        } finally {
+            try {
+                socket.close()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun proxyWebDavNative(
+        cfg: WebDavInfo,
+        remotePath: String,
+        method: String,
+        rangeHeader: String?,
+        totalSize: Long,
+        out: BufferedOutputStream,
+    ): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            val fullUrl = buildWebDavUrl(cfg.baseUrl, remotePath)
+            conn = URL(fullUrl).openConnection() as HttpURLConnection
+            if (conn is HttpsURLConnection && cfg.allowInsecure) {
+                val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+                    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+                    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+                    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+                })
+                val sc = SSLContext.getInstance("TLS")
+                sc.init(null, trustAll, SecureRandom())
+                conn.sslSocketFactory = sc.socketFactory
+                conn.setHostnameVerifier { _, _ -> true }
+            }
+            conn.requestMethod = if (method == "HEAD") "HEAD" else "GET"
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            if (cfg.username.isNotEmpty() || cfg.password.isNotEmpty()) {
+                val token = Base64.encodeToString("${cfg.username}:${cfg.password}".toByteArray(), Base64.NO_WRAP)
+                conn.setRequestProperty("Authorization", "Basic $token")
+            }
+            if (rangeHeader != null) {
+                conn.setRequestProperty("Range", rangeHeader)
+            }
+            val code = conn.responseCode
+            val contentLen = conn.contentLengthLong
+            val contentRange = conn.getHeaderField("Content-Range")
+            val contentType = conn.contentType ?: "application/octet-stream"
+
+            val hdr = StringBuilder()
+                .append("HTTP/1.1 ").append(code).append(" ").append(conn.responseMessage ?: "OK").append("\r\n")
+                .append("Content-Type: ").append(contentType).append("\r\n")
+                .append("Accept-Ranges: bytes\r\n")
+            if (contentLen >= 0) {
+                hdr.append("Content-Length: ").append(contentLen).append("\r\n")
+            } else if (totalSize > 0 && rangeHeader == null) {
+                hdr.append("Content-Length: ").append(totalSize).append("\r\n")
+            }
+            if (contentRange != null) {
+                hdr.append("Content-Range: ").append(contentRange).append("\r\n")
+            }
+            hdr.append("Connection: close\r\n\r\n")
+            out.write(hdr.toString().toByteArray())
+            out.flush()
+
+            if (method != "HEAD") {
+                val stream = BufferedInputStream(conn.inputStream, 65536)
+                val buf = ByteArray(65536)
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+                out.flush()
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun buildWebDavUrl(base: String, path: String): String {
+        if (path.startsWith("http://") || path.startsWith("https://")) return path
+        val b = base.trimEnd('/')
+        val p = if (path.startsWith("/")) path else "/$path"
+        return b + p
+    }
+
+    private fun invokeDartFetch(args: Map<String, Any?>): Map<*, *>? {
+        val latch = CountDownLatch(1)
+        var outMap: Map<*, *>? = null
+        mainHandler.post {
+            channel.invokeMethod("fetchProxyPayload", args, object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    outMap = result as? Map<*, *>
+                    latch.countDown()
+                }
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                    latch.countDown()
+                }
+                override fun notImplemented() {
+                    latch.countDown()
+                }
+            })
+        }
+        latch.await(25, TimeUnit.SECONDS)
+        return outMap
+    }
+
+    private fun writeSimpleResponse(out: BufferedOutputStream, status: Int, mime: String, body: ByteArray) {
+        val hdr = "HTTP/1.1 $status OK\r\nContent-Type: $mime\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+        out.write(hdr.toByteArray())
+        if (body.isNotEmpty()) out.write(body)
+        out.flush()
+    }
+
+    private fun parseQuery(q: String): Map<String, String> {
+        if (q.isEmpty()) return emptyMap()
+        val map = HashMap<String, String>()
+        for (pair in q.split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+                val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                map[k] = v
+            }
+        }
+        return map
+    }
+}
