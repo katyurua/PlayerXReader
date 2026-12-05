@@ -92,6 +92,7 @@ class ThumbnailService {
   );
   final ValueNotifier<bool> debugOverlayEnabled = ValueNotifier<bool>(false);
   bool _useNativeEngine = false;
+  bool _expComicThumbCompress = false;
   int _memHits = 0;
   int _diskHits = 0;
   int _nativeExtracted = 0;
@@ -155,6 +156,10 @@ class ThumbnailService {
   void setNativeEngine(bool enabled) {
     _useNativeEngine = enabled;
     _emitDebugStats();
+  }
+
+  void setComicThumbCompress(bool enabled) {
+    _expComicThumbCompress = enabled;
   }
 
   void setDebugOverlay(bool enabled) {
@@ -646,6 +651,8 @@ class ThumbnailService {
     final ps = await PlaybackSettings.load();
     _maxWorkers = ps.thumbnailConcurrency;
     _useNativeEngine = ps.thumbNativeEngine;
+    final bs = await BrowserSettings.load();
+    _expComicThumbCompress = bs.expComicThumbCompress;
     debugOverlayEnabled.value = ps.thumbDebugOverlay;
     _emitDebugStats();
     while (_activeWorkers < _maxWorkers && _taskQueue.isNotEmpty) {
