@@ -59,6 +59,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _isLandscape = true;
   BoxFit _boxFit = BoxFit.contain;
   double _speed = 1.0;
+  double _lastAppliedRate = 1.0;
   bool _isLongPress2x = false;
   bool _isExiting = false;
   bool _openingMedia = false;
@@ -804,7 +805,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   /// - `2.5x ~ 3.x`：跳过非参考帧（`nonref`），降低约 30%~50% 解码负载
   /// - `4.x`：跳过全部 B 帧（`bidir`），进一步减轻解码压力
   /// - `>= 6.0x`：仅解码关键帧（`nonkey`），保障超高倍速流畅度
-  Future<void> _applyPlaybackRate(double rate) async {
+  Future<void> _applyPlaybackRate(
+    double rate, {
+    bool flushOnReset = false,
+  }) async {
+    final prevRate = _lastAppliedRate;
+    _lastAppliedRate = rate;
+
     final String skipFrame;
     final String frameDrop;
     if (rate >= 6.0) {
@@ -821,6 +828,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       frameDrop = 'vo';
     }
 
+    final returningTo1x =
+        (prevRate - 1.0).abs() >= 0.01 && (rate - 1.0).abs() < 0.01;
+    final needPipelineFlush = returningTo1x &&
+        _currentItem.isVideo &&
+        (flushOnReset || prevRate >= 2.5 || prevRate < 1.0);
+
     if (_player.platform is NativePlayer) {
       final native = _player.platform as NativePlayer;
       final speedStr = rate.toStringAsFixed(2);
@@ -835,6 +848,27 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           await native.setProperty('vd-lavc-skipframe', skipFrame);
           await native.setProperty('framedrop', frameDrop);
         }
+
+        // 从高倍速（如 8x 开启非关键帧跳过）或低倍速切回 1x 时，
+        // 冲刷解码器/音频输出缓冲并重置 A/V 时钟同步，防止残留高倍速队列导致无法恢复 1x。
+        if (needPipelineFlush && mounted) {
+          final wasPlaying = _isPlaying;
+          final curPos = _player.state.position;
+          if (wasPlaying) {
+            await _player.pause();
+          }
+          await native.setProperty('vd-lavc-skipframe', 'default');
+          await native.setProperty('framedrop', 'vo');
+          await native.setProperty('speed', '1.00');
+          await _player.setRate(1.0);
+          if (curPos > Duration.zero) {
+            await _player.seek(curPos);
+          }
+          if (wasPlaying && mounted) {
+            await _player.play();
+          }
+        }
+
         final actualStr = await native.getProperty('speed');
         final actual = double.tryParse(actualStr.trim());
         if (actual == null || (actual - rate).abs() > 0.02) {
@@ -843,7 +877,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         }
         AppLogger.instance.log(
           'PLAYER',
-          '设置倍速 ${formatPlaybackSpeed(rate)} (actual=$actualStr) -> 跳帧策略: $skipFrame ($frameDrop)',
+          '设置倍速 ${formatPlaybackSpeed(rate)} (prev=${formatPlaybackSpeed(prevRate)}, actual=$actualStr, flush=$needPipelineFlush) -> 跳帧策略: $skipFrame ($frameDrop)',
         );
       } catch (e) {
         await _player.setRate(rate);
@@ -916,7 +950,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           _speed = s;
           _isSpeedLocked = (s - 1.0).abs() >= 0.01;
         });
-        _applyPlaybackRate(s);
+        _applyPlaybackRate(s, flushOnReset: true);
       },
     );
   }
