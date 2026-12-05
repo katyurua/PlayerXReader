@@ -170,13 +170,9 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
     int? bestPage;
     double bestDist = double.infinity;
 
-    final toRemove = <int>[];
     for (final entry in _visibleKeys.entries) {
       final ctx = entry.value.currentContext;
-      if (ctx == null) {
-        toRemove.add(entry.key);
-        continue;
-      }
+      if (ctx == null) continue;
       final box = ctx.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) continue;
       _measuredHeights[entry.key] = box.size.height;
@@ -190,9 +186,6 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
           bestPage = entry.key;
         }
       }
-    }
-    for (final k in toRemove) {
-      _visibleKeys.remove(k);
     }
 
     if (bestPage != null && bestPage != _currentPage) {
@@ -243,7 +236,7 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
               child: CustomScrollView(
                 key: PageStorageKey<String>('native_strip_${widget.reader.sourceKey}'),
                 controller: _scrollCtrl,
-                cacheExtent: screenSize.height * 2.5,
+                cacheExtent: screenSize.height * 1.0,
                 physics: zoomed
                     ? const NeverScrollableScrollPhysics()
                     : const ClampingScrollPhysics(),

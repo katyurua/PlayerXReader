@@ -232,7 +232,11 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
         }
       }
     }
-    return Image.memory(
+    final dims = ComicDownscaleService.probeImageDimensions(bytes);
+    if (dims != null && dims.height > 0) {
+      _aspectRatios[_ratioKey] = dims.width / dims.height;
+    }
+    final imgWidget = Image.memory(
       bytes,
       fit: widget.fit,
       cacheWidth: effectiveCacheWidth,
@@ -240,6 +244,16 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
       gaplessPlayback: true,
       errorBuilder: (_, error, __) => _buildErrorBox(context.l10n.imageDecodeFailed(error.toString())),
     );
+    if (widget.fit == BoxFit.fitWidth) {
+      final ratio = (dims != null && dims.height > 0)
+          ? (dims.width / dims.height)
+          : (widget.reader.pageRatios[widget.pageIndex] ?? _aspectRatios[_ratioKey] ?? 0.707);
+      return AspectRatio(
+        aspectRatio: ratio,
+        child: imgWidget,
+      );
+    }
+    return imgWidget;
   }
 
   @override
