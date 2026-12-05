@@ -63,6 +63,7 @@ abstract class ComicPageSource {
   Future<({Uint8List? bytes, String? error})> getPageResult(
     int index, {
     bool prefetchNeighbors = true,
+    bool skipDownscaleReencode = false,
   });
   Future<void> close();
 }
@@ -95,7 +96,9 @@ class StreamingZipReader implements ComicPageSource {
         _settings.downscaleShortEdge != settings.downscaleShortEdge ||
         _settings.downscaleAlgorithm != settings.downscaleAlgorithm ||
         _settings.downscaleFormat != settings.downscaleFormat ||
-        _settings.downscaleQuality != settings.downscaleQuality;
+        _settings.downscaleQuality != settings.downscaleQuality ||
+        _settings.downscaleNativeEngine != settings.downscaleNativeEngine ||
+        _settings.downscaleZeroReencodeNative != settings.downscaleZeroReencodeNative;
     _settings = settings;
     prefetchCount = settings.prefetchPages;
     maxCacheBytes = settings.cacheSizeMb * 1024 * 1024;
@@ -461,9 +464,9 @@ class StreamingZipReader implements ComicPageSource {
     return null;
   }
 
-  Future<File> _pageFile(int index) async {
+  Future<File> _pageFile(int index, {bool rawMode = false}) async {
     final dir = await _cacheDir();
-    final dsTag = _settings.autoDownscale
+    final dsTag = (_settings.autoDownscale && !rawMode)
         ? '_ds${_settings.downscaleShortEdge}_${_settings.downscaleAlgorithm.name}_${_settings.downscaleFormat.name}_q${_settings.downscaleQuality}'
         : '';
     return File(p.join(dir.path, '${_safeArchiveId}_p$index$dsTag.img'));
@@ -503,6 +506,7 @@ class StreamingZipReader implements ComicPageSource {
   Future<({Uint8List? bytes, String? error})> getPageResult(
     int index, {
     bool prefetchNeighbors = true,
+    bool skipDownscaleReencode = false,
   }) {
     if (index < 0 || index >= entries.length) {
       return Future.value((bytes: null, error: '页码越界 (${index + 1}/${entries.length})'));
@@ -517,7 +521,7 @@ class StreamingZipReader implements ComicPageSource {
     return _inFlight.putIfAbsent(index, () async {
       try {
         // 1. Check persistent disk cache first
-        final diskFile = await _pageFile(index);
+        final diskFile = await _pageFile(index, rawMode: skipDownscaleReencode);
         if (await diskFile.exists()) {
           final bytes = await diskFile.readAsBytes();
           if (bytes.isNotEmpty) {
@@ -560,15 +564,18 @@ class StreamingZipReader implements ComicPageSource {
         if (decoded.isEmpty) {
           return (bytes: null, error: '解压后图片数据为空 (${entry.name})');
         }
-        decoded = await ComicDownscaleService.instance.processIfNeeded(
-          decoded,
-          enabled: _settings.autoDownscale,
-          targetShortEdge: _settings.downscaleShortEdge,
-          algorithm: _settings.downscaleAlgorithm,
-          concurrency: _settings.downscaleConcurrency,
-          format: _settings.downscaleFormat,
-          quality: _settings.downscaleQuality,
-        );
+        if (!skipDownscaleReencode) {
+          decoded = await ComicDownscaleService.instance.processIfNeeded(
+            decoded,
+            enabled: _settings.autoDownscale,
+            targetShortEdge: _settings.downscaleShortEdge,
+            algorithm: _settings.downscaleAlgorithm,
+            concurrency: _settings.downscaleConcurrency,
+            format: _settings.downscaleFormat,
+            quality: _settings.downscaleQuality,
+            useNativeEngine: _settings.downscaleNativeEngine,
+          );
+        }
         _putMem(index, decoded);
         unawaited(() async {
           try {

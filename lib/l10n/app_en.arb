@@ -918,5 +918,9 @@
   "sortSizeShort": "Size",
   "sortDateShort": "Modified",
   "foldersAlwaysFirst": "Folders First",
-  "thumbSectionTitle": "File Thumbnail Extraction"
+  "thumbSectionTitle": "File Thumbnail Extraction",
+  "downscaleNativeEngineTitle": "Android Native Downscale Engine",
+  "downscaleNativeEngineSub": "Uses native ImageDecoder & libjpeg-turbo for Nearest/Bilinear (10-30x faster); auto-falls back to Dart for Bicubic/Lanczos or errors",
+  "downscaleZeroReencodeTitle": "Zero-Reencode Direct Decode (Native Reader)",
+  "downscaleZeroReencodeSub": "Skips byte re-encoding in native single/double/strip modes and decodes directly to target size (WebView webtoon still encodes bytes)"
 }

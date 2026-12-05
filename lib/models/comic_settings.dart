@@ -108,6 +108,8 @@ class ComicSettings {
   final int downscaleConcurrency; // 并行任务数 1..6
   final ComicDownscaleFormat downscaleFormat;
   final int downscaleQuality; // 30..100, default 70
+  final bool downscaleNativeEngine;
+  final bool downscaleZeroReencodeNative;
   final bool downscaleDebug;
   final ComicVerticalEngine verticalEngine;
   final bool rememberComicPosition;
@@ -127,6 +129,8 @@ class ComicSettings {
     this.downscaleConcurrency = 2,
     this.downscaleFormat = ComicDownscaleFormat.jpeg,
     this.downscaleQuality = 70,
+    this.downscaleNativeEngine = false,
+    this.downscaleZeroReencodeNative = false,
     this.downscaleDebug = false,
     this.verticalEngine = ComicVerticalEngine.webview,
     this.rememberComicPosition = false,
@@ -147,6 +151,8 @@ class ComicSettings {
     int? downscaleConcurrency,
     ComicDownscaleFormat? downscaleFormat,
     int? downscaleQuality,
+    bool? downscaleNativeEngine,
+    bool? downscaleZeroReencodeNative,
     bool? downscaleDebug,
     ComicVerticalEngine? verticalEngine,
     bool? rememberComicPosition,
@@ -166,6 +172,8 @@ class ComicSettings {
       downscaleConcurrency: (downscaleConcurrency ?? this.downscaleConcurrency).clamp(1, 6),
       downscaleFormat: downscaleFormat ?? this.downscaleFormat,
       downscaleQuality: (downscaleQuality ?? this.downscaleQuality).clamp(30, 100),
+      downscaleNativeEngine: downscaleNativeEngine ?? this.downscaleNativeEngine,
+      downscaleZeroReencodeNative: downscaleZeroReencodeNative ?? this.downscaleZeroReencodeNative,
       downscaleDebug: downscaleDebug ?? this.downscaleDebug,
       verticalEngine: verticalEngine ?? this.verticalEngine,
       rememberComicPosition: rememberComicPosition ?? this.rememberComicPosition,
@@ -187,6 +195,8 @@ class ComicSettings {
         'downscaleConcurrency': downscaleConcurrency,
         'downscaleFormat': downscaleFormat.name,
         'downscaleQuality': downscaleQuality,
+        'downscaleNativeEngine': downscaleNativeEngine,
+        'downscaleZeroReencodeNative': downscaleZeroReencodeNative,
         'downscaleDebug': downscaleDebug,
         'verticalEngine': verticalEngine.name,
         'rememberComicPosition': rememberComicPosition,
@@ -208,6 +218,8 @@ class ComicSettings {
       downscaleConcurrency: ((json['downscaleConcurrency'] as num?)?.toInt() ?? 2).clamp(1, 6),
       downscaleFormat: ComicDownscaleFormat.fromName(json['downscaleFormat'] as String?),
       downscaleQuality: ((json['downscaleQuality'] as num?)?.toInt() ?? 70).clamp(30, 100),
+      downscaleNativeEngine: json['downscaleNativeEngine'] as bool? ?? false,
+      downscaleZeroReencodeNative: json['downscaleZeroReencodeNative'] as bool? ?? false,
       downscaleDebug: json['downscaleDebug'] as bool? ?? false,
       verticalEngine: ComicVerticalEngine.fromName(json['verticalEngine'] as String?),
       rememberComicPosition: json['rememberComicPosition'] as bool? ?? false,

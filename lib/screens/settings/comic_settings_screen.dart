@@ -431,6 +431,20 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                             ],
                           ),
                         ),
+                        SwitchListTile(
+                          title: Text(context.l10n.downscaleNativeEngineTitle),
+                          subtitle: Text(context.l10n.downscaleNativeEngineSub),
+                          value: _settings.downscaleNativeEngine,
+                          onChanged: (v) => _update(
+                              _settings.copyWith(downscaleNativeEngine: v)),
+                        ),
+                        SwitchListTile(
+                          title: Text(context.l10n.downscaleZeroReencodeTitle),
+                          subtitle: Text(context.l10n.downscaleZeroReencodeSub),
+                          value: _settings.downscaleZeroReencodeNative,
+                          onChanged: (v) => _update(
+                              _settings.copyWith(downscaleZeroReencodeNative: v)),
+                        ),
                       ],
                       const Divider(height: 1),
                       SwitchListTile(

@@ -418,7 +418,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         next.downscaleShortEdge != _settings.downscaleShortEdge ||
         next.downscaleAlgorithm != _settings.downscaleAlgorithm ||
         next.downscaleFormat != _settings.downscaleFormat ||
-        next.downscaleQuality != _settings.downscaleQuality;
+        next.downscaleQuality != _settings.downscaleQuality ||
+        next.downscaleNativeEngine != _settings.downscaleNativeEngine ||
+        next.downscaleZeroReencodeNative != _settings.downscaleZeroReencodeNative;
     ComicDownscaleService.instance.syncConfig(next);
     if (_reader != null) {
       _reader!.applySettings(next);

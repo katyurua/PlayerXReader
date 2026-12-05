@@ -16,10 +16,12 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
     private var seekPreviewHandler: SeekPreviewRetrieverHandler? = null
+    private var comicDownscaleHandler: ComicDownscaleHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         seekPreviewHandler = SeekPreviewRetrieverHandler(flutterEngine.dartExecutor.binaryMessenger)
+        comicDownscaleHandler = ComicDownscaleHandler(flutterEngine.dartExecutor.binaryMessenger)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
 

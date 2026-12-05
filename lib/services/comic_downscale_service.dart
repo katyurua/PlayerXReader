@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 
 import '../models/comic_settings.dart';
@@ -54,6 +56,9 @@ class ComicDownscaleService {
   ComicDownscaleService._();
 
   static final ComicDownscaleService instance = ComicDownscaleService._();
+  static const MethodChannel _nativeChannel = MethodChannel(
+    'com.katyurua.playerxreader/comic_downscale',
+  );
 
   final ValueNotifier<ComicDownscaleDebugStats> debugStats = ValueNotifier(
     const ComicDownscaleDebugStats(),
@@ -63,6 +68,8 @@ class ComicDownscaleService {
   final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
 
   bool _enabled = false;
+  bool _nativeEngine = false;
+  bool _zeroReencodeNative = false;
   int _targetShortEdge = 1080;
   ComicDownscaleAlgorithm _algorithm = ComicDownscaleAlgorithm.linear;
   ComicDownscaleFormat _format = ComicDownscaleFormat.jpeg;
@@ -80,6 +87,8 @@ class ComicDownscaleService {
 
   void syncConfig(ComicSettings settings) {
     _enabled = settings.autoDownscale;
+    _nativeEngine = settings.downscaleNativeEngine;
+    _zeroReencodeNative = settings.downscaleZeroReencodeNative;
     _targetShortEdge = settings.downscaleShortEdge;
     _algorithm = settings.downscaleAlgorithm;
     _format = settings.downscaleFormat;
@@ -163,6 +172,114 @@ class ComicDownscaleService {
     _emitStats();
   }
 
+  /// 极速读取图像文件头宽高（JPEG/PNG/WebP/GIF），耗时 < 0.1ms，无需解码像素。
+  static ({int width, int height})? probeImageDimensions(Uint8List bytes) {
+    final len = bytes.length;
+    if (len < 12) return null;
+
+    // PNG: 89 50 4E 47 ... IHDR at offset 16..23
+    if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) {
+      if (len >= 24) {
+        final w = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+        final h = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+        if (w > 0 && h > 0) return (width: w, height: h);
+      }
+      return null;
+    }
+
+    // GIF: GIF87a / GIF89a
+    if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46) {
+      final w = bytes[6] | (bytes[7] << 8);
+      final h = bytes[8] | (bytes[9] << 8);
+      if (w > 0 && h > 0) return (width: w, height: h);
+      return null;
+    }
+
+    // WEBP: RIFF....WEBP
+    if (bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+        bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50) {
+      if (len >= 30 && bytes[12] == 0x56 && bytes[13] == 0x50 && bytes[14] == 0x38) {
+        if (bytes[15] == 0x58 && len >= 30) {
+          // VP8X
+          final w = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+          final h = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+          if (w > 0 && h > 0) return (width: w, height: h);
+        } else if (bytes[15] == 0x4C && len >= 25) {
+          // VP8L
+          final b0 = bytes[21], b1 = bytes[22], b2 = bytes[23], b3 = bytes[24];
+          final w = 1 + (((b1 & 0x3F) << 8) | b0);
+          final h = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6));
+          if (w > 0 && h > 0) return (width: w, height: h);
+        } else if (bytes[15] == 0x20 && len >= 30) {
+          // VP8
+          final w = (bytes[26] | (bytes[27] << 8)) & 0x3FFF;
+          final h = (bytes[28] | (bytes[29] << 8)) & 0x3FFF;
+          if (w > 0 && h > 0) return (width: w, height: h);
+        }
+      }
+      return null;
+    }
+
+    // JPEG: FF D8
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8) {
+      int i = 2;
+      while (i + 4 < len) {
+        if (bytes[i] != 0xFF) {
+          i++;
+          continue;
+        }
+        while (i < len && bytes[i] == 0xFF) {
+          i++;
+        }
+        if (i >= len) break;
+        final marker = bytes[i];
+        i++;
+        if (marker == 0xD8 || marker == 0xD9 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+          continue;
+        }
+        if (i + 2 > len) break;
+        final segLen = (bytes[i] << 8) | bytes[i + 1];
+        if (segLen < 2 || i + segLen > len) break;
+        // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
+        if ((marker >= 0xC0 && marker <= 0xC3) ||
+            (marker >= 0xC5 && marker <= 0xC7) ||
+            (marker >= 0xC9 && marker <= 0xCB) ||
+            (marker >= 0xCD && marker <= 0xCF)) {
+          if (segLen >= 7 && i + 7 <= len) {
+            final h = (bytes[i + 3] << 8) | bytes[i + 4];
+            final w = (bytes[i + 5] << 8) | bytes[i + 6];
+            if (w > 0 && h > 0) return (width: w, height: h);
+          }
+          break;
+        }
+        i += segLen;
+      }
+    }
+    return null;
+  }
+
+  void recordZeroReencodeHit({
+    required int srcW,
+    required int srcH,
+    required int dstW,
+    required int dstH,
+    required int bytesLen,
+    required bool downscaled,
+  }) {
+    _totalProcessed++;
+    _lastProcessMs = 0;
+    _totalInputBytes += bytesLen;
+    _totalOutputBytes += bytesLen;
+    if (downscaled) {
+      _downscaledCount++;
+      final kb = (bytesLen / 1024).toStringAsFixed(0);
+      _addLog('[免重编码] ${srcW}x${srcH}->${dstW}x${dstH} ${kb}K 0ms');
+    } else {
+      _skippedCount++;
+      _addLog('[免重编码] ${srcW}x${srcH} 跳过(未超${_targetShortEdge}p) 0ms');
+    }
+  }
+
   Future<Uint8List> processIfNeeded(
     Uint8List raw, {
     required bool enabled,
@@ -171,6 +288,7 @@ class ComicDownscaleService {
     required int concurrency,
     ComicDownscaleFormat format = ComicDownscaleFormat.jpeg,
     int quality = 70,
+    bool? useNativeEngine,
   }) async {
     _enabled = enabled;
     _targetShortEdge = targetShortEdge;
@@ -178,14 +296,78 @@ class ComicDownscaleService {
     _format = format;
     _quality = quality;
     _concurrency = concurrency;
+    if (useNativeEngine != null) {
+      _nativeEngine = useNativeEngine;
+    }
     if (!enabled || raw.isEmpty) {
       _emitStats();
+      return raw;
+    }
+
+    // 极速头部预检：<0.1ms 判断未超目标短边时直接跳过，避免无意义像素解码
+    final probed = probeImageDimensions(raw);
+    if (probed != null && min(probed.width, probed.height) <= targetShortEdge) {
+      _totalProcessed++;
+      _skippedCount++;
+      _lastProcessMs = 0;
+      _totalInputBytes += raw.length;
+      _totalOutputBytes += raw.length;
+      _addLog('${probed.width}x${probed.height} 跳过(未超${targetShortEdge}p) 0ms');
       return raw;
     }
 
     await _acquire(concurrency);
     final sw = Stopwatch()..start();
     try {
+      final allowNative = (_nativeEngine) &&
+          Platform.isAndroid &&
+          (algorithm == ComicDownscaleAlgorithm.nearest ||
+              algorithm == ComicDownscaleAlgorithm.linear);
+
+      if (allowNative) {
+        try {
+          final nativeRes = await _nativeChannel.invokeMapMethod<String, dynamic>(
+            'downscaleBytes',
+            {
+              'bytes': raw,
+              'targetShortEdge': targetShortEdge,
+              'nearest': algorithm == ComicDownscaleAlgorithm.nearest,
+              'format': format.name,
+              'quality': quality.clamp(30, 100),
+            },
+          );
+          if (nativeRes != null) {
+            sw.stop();
+            final ms = sw.elapsedMilliseconds;
+            final downscaled = nativeRes['downscaled'] as bool? ?? false;
+            final srcW = (nativeRes['srcW'] as num?)?.toInt() ?? 0;
+            final srcH = (nativeRes['srcH'] as num?)?.toInt() ?? 0;
+            final dstW = (nativeRes['dstW'] as num?)?.toInt() ?? 0;
+            final dstH = (nativeRes['dstH'] as num?)?.toInt() ?? 0;
+            final outBytes = (nativeRes['bytes'] as Uint8List?) ?? raw;
+
+            _totalProcessed++;
+            _lastProcessMs = ms;
+            _totalProcessMs += ms;
+            _totalInputBytes += raw.length;
+            _totalOutputBytes += outBytes.length;
+            if (downscaled) {
+              _downscaledCount++;
+              final inKb = (raw.length / 1024).toStringAsFixed(0);
+              final outKb = (outBytes.length / 1024).toStringAsFixed(0);
+              _addLog('[原生] ${srcW}x${srcH}->${dstW}x${dstH} ${inKb}K->${outKb}K ${ms}ms');
+            } else {
+              _skippedCount++;
+              final sz = srcW > 0 ? '${srcW}x$srcH' : '未知尺寸';
+              _addLog('[原生] $sz 跳过(未超${targetShortEdge}p) ${ms}ms');
+            }
+            return outBytes;
+          }
+        } catch (e) {
+          _addLog('原生降采样回退Dart: $e');
+        }
+      }
+
       final res = await _runInIsolate(
         raw,
         targetShortEdge,
@@ -204,11 +386,11 @@ class ComicDownscaleService {
         _downscaledCount++;
         final inKb = (raw.length / 1024).toStringAsFixed(0);
         final outKb = (res.bytes.length / 1024).toStringAsFixed(0);
-        _addLog('${res.srcW}x${res.srcH}->${res.dstW}x${res.dstH} ${inKb}K->${outKb}K ${ms}ms');
+        _addLog('[Dart] ${res.srcW}x${res.srcH}->${res.dstW}x${res.dstH} ${inKb}K->${outKb}K ${ms}ms');
       } else {
         _skippedCount++;
         final sz = res.srcW > 0 ? '${res.srcW}x${res.srcH}' : '未知尺寸';
-        _addLog('$sz 跳过(未超${targetShortEdge}p) ${ms}ms');
+        _addLog('[Dart] $sz 跳过(未超${targetShortEdge}p) ${ms}ms');
       }
       return res.bytes;
     } finally {

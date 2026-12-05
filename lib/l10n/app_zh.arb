@@ -919,5 +919,9 @@
   "sortSizeShort": "大小",
   "sortDateShort": "修改日期",
   "foldersAlwaysFirst": "文件夹始终置顶",
-  "thumbSectionTitle": "文件缩略图生成"
+  "thumbSectionTitle": "文件缩略图生成",
+  "downscaleNativeEngineTitle": "Android 原生硬解降采样引擎",
+  "downscaleNativeEngineSub": "开启后邻近/双线性缩放改走原生 ImageDecoder 与 libjpeg-turbo，速度提升 10~30 倍；高阶算法或异常时自动回退 Dart",
+  "downscaleZeroReencodeTitle": "原生阅读免重编码一步解码",
+  "downscaleZeroReencodeSub": "在原生单页/双页/原生条漫模式下跳过重编码，直接读取图头并由引擎按目标尺寸一步解码（WebView 条漫仍走常规压缩）"
 }

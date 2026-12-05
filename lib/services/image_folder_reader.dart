@@ -34,7 +34,9 @@ class ImageFolderReader implements ComicPageSource {
         _settings.downscaleShortEdge != settings.downscaleShortEdge ||
         _settings.downscaleAlgorithm != settings.downscaleAlgorithm ||
         _settings.downscaleFormat != settings.downscaleFormat ||
-        _settings.downscaleQuality != settings.downscaleQuality;
+        _settings.downscaleQuality != settings.downscaleQuality ||
+        _settings.downscaleNativeEngine != settings.downscaleNativeEngine ||
+        _settings.downscaleZeroReencodeNative != settings.downscaleZeroReencodeNative;
     _settings = settings;
     prefetchCount = settings.prefetchPages;
     maxCacheBytes = settings.cacheSizeMb * 1024 * 1024;
@@ -63,6 +65,7 @@ class ImageFolderReader implements ComicPageSource {
   Future<({Uint8List? bytes, String? error})> getPageResult(
     int index, {
     bool prefetchNeighbors = true,
+    bool skipDownscaleReencode = false,
   }) async {
     if (index < 0 || index >= images.length) {
       return (bytes: null, error: '页码越界 (${index + 1}/${images.length})');
@@ -94,15 +97,18 @@ class ImageFolderReader implements ComicPageSource {
         if (bytes == null || bytes.isEmpty) {
           return (bytes: null, error: '读取图片返回空数据 (${item.name})');
         }
-        final processed = await ComicDownscaleService.instance.processIfNeeded(
-          bytes,
-          enabled: _settings.autoDownscale,
-          targetShortEdge: _settings.downscaleShortEdge,
-          algorithm: _settings.downscaleAlgorithm,
-          concurrency: _settings.downscaleConcurrency,
-          format: _settings.downscaleFormat,
-          quality: _settings.downscaleQuality,
-        );
+        final processed = skipDownscaleReencode
+            ? bytes
+            : await ComicDownscaleService.instance.processIfNeeded(
+                bytes,
+                enabled: _settings.autoDownscale,
+                targetShortEdge: _settings.downscaleShortEdge,
+                algorithm: _settings.downscaleAlgorithm,
+                concurrency: _settings.downscaleConcurrency,
+                format: _settings.downscaleFormat,
+                quality: _settings.downscaleQuality,
+                useNativeEngine: _settings.downscaleNativeEngine,
+              );
         if (_memCache.length >= _maxMemPages) {
           _memCache.remove(_memCache.keys.first);
         }

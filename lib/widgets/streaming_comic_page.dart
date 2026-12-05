@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -8,6 +9,7 @@ import 'package:image/image.dart' as img;
 
 import '../l10n/l10n_ext.dart';
 import '../models/comic_settings.dart';
+import '../services/comic_downscale_service.dart';
 import '../services/streaming_zip_reader.dart';
 
 /// 原生漫画/图片单页渲染组件：支持同步内存命中、异步拉取、可选锐化滤镜、比例预占位与错误重试。
@@ -38,6 +40,7 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
   static final Map<String, Uint8List> _sharpenCache = {};
   Uint8List? _syncBytes;
   Future<({Uint8List? bytes, String? error})>? _future;
+  bool _recordedZeroReencode = false;
 
   String get _ratioKey => '${widget.reader.sourceKey}:${widget.pageIndex}';
   String get _sharpenKey =>
@@ -66,6 +69,7 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
         return;
       }
     }
+    _recordedZeroReencode = false;
     _syncBytes = null;
     _future = _loadProcessed();
   }
@@ -77,7 +81,10 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
         oldWidget.pageIndex != widget.pageIndex ||
         oldWidget.settings.sharpenEnabled != widget.settings.sharpenEnabled ||
         oldWidget.settings.sharpenFilter != widget.settings.sharpenFilter ||
-        oldWidget.settings.sharpenStrength != widget.settings.sharpenStrength) {
+        oldWidget.settings.sharpenStrength != widget.settings.sharpenStrength ||
+        oldWidget.settings.autoDownscale != widget.settings.autoDownscale ||
+        oldWidget.settings.downscaleShortEdge != widget.settings.downscaleShortEdge ||
+        oldWidget.settings.downscaleZeroReencodeNative != widget.settings.downscaleZeroReencodeNative) {
       _initData();
     }
   }
@@ -111,7 +118,8 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
   }
 
   Future<({Uint8List? bytes, String? error})> _loadProcessed() async {
-    final res = await widget.reader.getPageResult(widget.pageIndex);
+    final skipReencode = widget.settings.autoDownscale && widget.settings.downscaleZeroReencodeNative;
+    final res = await widget.reader.getPageResult(widget.pageIndex, skipDownscaleReencode: skipReencode);
     final raw = res.bytes;
     if (raw == null) return (bytes: null, error: res.error ?? '图片加载失败');
     _recordRatio(raw);
@@ -177,10 +185,46 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
   }
 
   Widget _buildMemoryImage(Uint8List bytes) {
+    int? effectiveCacheWidth = widget.decodeWidth;
+    if (widget.settings.autoDownscale && widget.settings.downscaleZeroReencodeNative) {
+      final dims = ComicDownscaleService.probeImageDimensions(bytes);
+      if (dims != null) {
+        final shortEdge = math.min(dims.width, dims.height);
+        final targetShort = widget.settings.downscaleShortEdge;
+        if (shortEdge > targetShort) {
+          final dstW = math.max(1, (dims.width * targetShort / shortEdge).round());
+          final dstH = math.max(1, (dims.height * targetShort / shortEdge).round());
+          effectiveCacheWidth = effectiveCacheWidth != null
+              ? math.min(effectiveCacheWidth, dstW)
+              : dstW;
+          if (!_recordedZeroReencode) {
+            _recordedZeroReencode = true;
+            ComicDownscaleService.instance.recordZeroReencodeHit(
+              srcW: dims.width,
+              srcH: dims.height,
+              dstW: dstW,
+              dstH: dstH,
+              bytesLen: bytes.length,
+              downscaled: true,
+            );
+          }
+        } else if (!_recordedZeroReencode) {
+          _recordedZeroReencode = true;
+          ComicDownscaleService.instance.recordZeroReencodeHit(
+            srcW: dims.width,
+            srcH: dims.height,
+            dstW: dims.width,
+            dstH: dims.height,
+            bytesLen: bytes.length,
+            downscaled: false,
+          );
+        }
+      }
+    }
     return Image.memory(
       bytes,
       fit: widget.fit,
-      cacheWidth: widget.decodeWidth,
+      cacheWidth: effectiveCacheWidth,
       filterQuality: widget.filterQuality,
       gaplessPlayback: true,
       errorBuilder: (_, error, __) => _buildErrorBox(context.l10n.imageDecodeFailed(error.toString())),
