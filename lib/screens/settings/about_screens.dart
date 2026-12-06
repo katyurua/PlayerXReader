@@ -47,7 +47,7 @@ class LicensesScreen extends StatelessWidget {
             onPressed: () => showLicensePage(
               context: context,
               applicationName: 'PlayerXReader',
-              applicationVersion: '1.0.2',
+              applicationVersion: '1.0.3',
             ),
             icon: const Icon(Icons.list_alt_rounded),
             label: Text(l.viewAllLicensesBtn),
