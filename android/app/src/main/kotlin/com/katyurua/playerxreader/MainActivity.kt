@@ -99,6 +99,14 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(mapOf("commands" to cmds, "logs" to logs))
                 }
+                "getAppVersion" -> {
+                    try {
+                        val pInfo = packageManager.getPackageInfo(packageName, 0)
+                        result.success(pInfo.versionName ?: "")
+                    } catch (_: Throwable) {
+                        result.success("")
+                    }
+                }
                 "stop" -> {
                     stopService(Intent(this, PlaybackForegroundService::class.java))
                     result.success(null)

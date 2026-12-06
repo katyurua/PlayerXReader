@@ -813,7 +813,7 @@
   "albumMode2Sub": "打开文件夹时，若含有音频文件且不含视频文件，则判定为专辑文件夹",
   "coreLibsSection": "核心功能开源库（置顶）",
   "viewAllLicensesBtn": "查看全部依赖完整开源许可",
-  "aboutVersion": "版本：1.0.3",
+  "aboutVersion": "版本：{version}",
   "aboutSummary": "轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 / WebDAV 媒体及漫画播放器。",
   "aboutKernel": "内核：libmpv (media_kit) + libsmb2 (dart_smb2)",
   "licensePrefix": "协议：{lic}",
@@ -979,6 +979,13 @@
     "placeholders": {
       "kb": {
         "type": "int"
+      }
+    }
+  },
+  "@aboutVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
       }
     }
   }

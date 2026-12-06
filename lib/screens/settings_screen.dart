@@ -360,7 +360,7 @@ class SettingsScreen extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.info_outline_rounded),
                   title: Text(context.l10n.aboutTitle),
-                  subtitle: const Text('PlayerXReader v1.0.3'),
+                  subtitle: Text('PlayerXReader v${AppVersionService.instance.version}'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,

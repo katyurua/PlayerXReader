@@ -4,6 +4,7 @@ import 'package:media_kit/media_kit.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'screens/home_screen.dart';
 import 'services/app_logger.dart';
+import 'services/app_version_service.dart';
 import 'models/browser_settings.dart';
 import 'models/playback_settings.dart';
 import 'services/locale_service.dart';
@@ -12,6 +13,7 @@ import 'services/smb_stream_proxy.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppVersionService.instance.init();
   MediaKit.ensureInitialized();
   await AppLogger.instance.init();
   await LocaleService.instance.load();

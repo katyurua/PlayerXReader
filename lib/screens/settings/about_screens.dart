@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../l10n/l10n_ext.dart';
+import '../../services/app_version_service.dart';
 
 class LicensesScreen extends StatelessWidget {
   const LicensesScreen({super.key});
@@ -47,7 +48,7 @@ class LicensesScreen extends StatelessWidget {
             onPressed: () => showLicensePage(
               context: context,
               applicationName: 'PlayerXReader',
-              applicationVersion: '1.0.3',
+              applicationVersion: AppVersionService.instance.version,
             ),
             icon: const Icon(Icons.list_alt_rounded),
             label: Text(l.viewAllLicensesBtn),
@@ -81,7 +82,7 @@ class AboutScreen extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Center(
-            child: Text(l.aboutVersion, style: const TextStyle(color: Colors.white70)),
+            child: Text(l.aboutVersion(AppVersionService.instance.version), style: const TextStyle(color: Colors.white70)),
           ),
           const SizedBox(height: 20),
           Text(l.aboutSummary),
