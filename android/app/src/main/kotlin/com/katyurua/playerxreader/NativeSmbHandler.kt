@@ -131,6 +131,24 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
 
     fun isReadyFor(serverId: String): Boolean = enabled && configs.containsKey(serverId)
 
+    fun openFileForDataSource(serverId: String, rawPath: String): com.hierynomus.smbj.share.File? {
+        val cfg = configs[serverId] ?: return null
+        val relPath = normalizeShareRelativePath(cfg, rawPath)
+        val share = getOrConnectShare(serverId) ?: return null
+        return share.openFile(
+            relPath,
+            EnumSet.of(AccessMask.GENERIC_READ),
+            null,
+            SMB2ShareAccess.ALL,
+            SMB2CreateDisposition.FILE_OPEN,
+            null
+        )
+    }
+
+    fun invalidateShare(serverId: String) {
+        shares.remove(serverId)?.closeQuietly()
+    }
+
     @Synchronized
     private fun getOrConnectShare(serverId: String): DiskShare? {
         val cfg = configs[serverId] ?: return null

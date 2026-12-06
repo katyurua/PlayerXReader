@@ -73,6 +73,28 @@ class SmbStreamProxy {
     _server!.listen(_handleRequest, onError: (_) {});
   }
 
+  Future<void> syncNativeSmbConfig(SmbServerConfig srv) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _nativeSmbChannel.invokeMethod('setEnabled', {'enabled': true});
+      await _nativeSmbChannel.invokeMethod('syncSmbConfigs', {
+        'configs': [
+          {
+            'id': srv.id,
+            'host': srv.host,
+            'port': srv.port,
+            'share': srv.share,
+            'username': srv.username,
+            'password': srv.password,
+            'domain': srv.domain,
+            'seal': srv.requireEncryption,
+            'timeoutSec': 30,
+          }
+        ],
+      });
+    } catch (_) {}
+  }
+
   Future<void> reloadSettings() async {
     final s = await SmbSettings.load();
     final ps = await PlaybackSettings.load();

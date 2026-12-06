@@ -22,10 +22,10 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        seekPreviewHandler = SeekPreviewRetrieverHandler(flutterEngine.dartExecutor.binaryMessenger)
-        comicDownscaleHandler = ComicDownscaleHandler(flutterEngine.dartExecutor.binaryMessenger)
         val smbHandler = NativeSmbHandler(flutterEngine.dartExecutor.binaryMessenger)
         nativeSmbHandler = smbHandler
+        seekPreviewHandler = SeekPreviewRetrieverHandler(flutterEngine.dartExecutor.binaryMessenger, smbHandler)
+        comicDownscaleHandler = ComicDownscaleHandler(flutterEngine.dartExecutor.binaryMessenger)
         nativeHttpProxyHandler = NativeHttpProxyHandler(flutterEngine.dartExecutor.binaryMessenger, smbHandler)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel

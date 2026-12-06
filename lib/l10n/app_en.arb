@@ -868,8 +868,8 @@
       }
     }
   },
-  "thumbNativeTitle": "Use Android Native Decode for Thumbnails",
-  "thumbNativeSub": "Off by default; uses hardware MediaMetadataRetriever first and falls back to FFmpeg on failure",
+  "thumbNativeTitle": "Experimental: Android Native Thumbnails (MediaMetadataRetriever)",
+  "thumbNativeSub": "Single-open extraction returning both duration and 50% 320p frame in memory; auto-falls back to FFmpeg",
   "thumbDebugTitle": "Thumbnail Debug Overlay",
   "thumbDebugSub": "Show translucent gray HUD with live thumbnail extraction stats and logs in file browser",
   "thumbDebugLine1": "Queue:{q} Active:{active} | RAM:{mem} Disk:{disk}",
@@ -964,5 +964,7 @@
   "expThumbLocalHighConcTitle": "Experimental: High Local Concurrency (Native Engine)",
   "expThumbLocalHighConcSub": "Automatically relaxes local storage concurrency up to 4 workers when native thumbnail engine is active",
   "expThumbScrollDebounceTitle": "Experimental: Scroll Debounce & Proxy Abort",
-  "expThumbScrollDebounceSub": "Debounces thumbnail queueing by 150ms during fast scroll and aborts proxy reads once scrolled offscreen"
+  "expThumbScrollDebounceSub": "Debounces thumbnail queueing by 150ms during fast scroll and aborts proxy reads once scrolled offscreen",
+  "expThumbSmbDirectTitle": "Experimental: Direct SMB Native DataSource (SmbMediaDataSource)",
+  "expThumbSmbDirectSub": "Reads SMB directly via Kotlin SmbMediaDataSource + smbj bypassing local HTTP proxy; auto-falls back to FFmpeg"
 }

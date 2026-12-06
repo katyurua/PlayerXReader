@@ -869,8 +869,8 @@
       }
     }
   },
-  "thumbNativeTitle": "缩略图使用 Android 原生硬解",
-  "thumbNativeSub": "默认关闭；开启后优先用系统硬解抽取目录视频缩略图，失败时自动无缝回退 FFmpeg",
+  "thumbNativeTitle": "实验性：Android 原生硬解缩略图 (MediaMetadataRetriever)",
+  "thumbNativeSub": "单次打开同时获取视频时长与 50% 位置 320p 缩略图，内存直返字节；冷门编码失败自动回退 FFmpeg",
   "thumbDebugTitle": "缩略图调试悬浮层",
   "thumbDebugSub": "在文件浏览器界面叠加半透明灰底白字实时缩略图提取日志与性能统计",
   "thumbDebugLine1": "队列:{q} 并发:{active} | 内存:{mem} 磁盘:{disk}",
@@ -965,5 +965,7 @@
   "expThumbLocalHighConcTitle": "实验性：本地视频原生硬解高并发",
   "expThumbLocalHighConcSub": "开启原生硬解引擎时，本地存储视频缩略图并发自动放宽至 4 路（远程仍保持受控并发）",
   "expThumbScrollDebounceTitle": "实验性：列表滑动防抖与滑出中断流",
-  "expThumbScrollDebounceSub": "快速滑动时 150ms 防抖延迟入队，并在卡片滑出可见区后立即中断代理端剩余读取"
+  "expThumbScrollDebounceSub": "快速滑动时 150ms 防抖延迟入队，并在卡片滑出可见区后立即中断代理端剩余读取",
+  "expThumbSmbDirectTitle": "实验性：SMB 直连原生硬解 (SmbMediaDataSource)",
+  "expThumbSmbDirectSub": "通过 Kotlin SmbMediaDataSource 直接对接 smbj 读取 SMB 字节（跳过本地 HTTP 代理），失败自动回退 FFmpeg"
 }

@@ -19,6 +19,7 @@ import 'app_logger.dart';
 import 'audio_cover_extractor.dart';
 import 'media_history_service.dart';
 import 'remote_server_repository.dart';
+import 'smb_service.dart';
 import 'smb_stream_proxy.dart';
 import 'streaming_zip_reader.dart';
 
@@ -97,6 +98,7 @@ class ThumbnailService {
   bool _expThumbSlimFfmpeg = false;
   bool _expThumbLocalHighConc = false;
   bool _expThumbScrollDebounceCancel = false;
+  bool _expThumbSmbDirect = false;
   Timer? _scrollDebounceTimer;
   final Map<String, String> _keyToProxyPath = {};
   final Set<String> _canceledProxyPaths = {};
@@ -175,6 +177,7 @@ class ThumbnailService {
     _expThumbSlimFfmpeg = bs.expThumbSlimFfmpeg;
     _expThumbLocalHighConc = bs.expThumbLocalHighConc;
     _expThumbScrollDebounceCancel = bs.expThumbScrollDebounceCancel;
+    _expThumbSmbDirect = bs.expThumbSmbDirect;
     if (!_expThumbScrollDebounceCancel) {
       _canceledProxyPaths.clear();
     }
@@ -217,7 +220,7 @@ class ThumbnailService {
   }
 
   void setMaxWorkers(int count) {
-    _maxWorkers = count.clamp(1, 3);
+    _maxWorkers = count.clamp(1, 4);
   }
 
   Future<void> cancelPendingAsync() async {
@@ -872,29 +875,44 @@ class ThumbnailService {
             isThumbnail: true,
             isWebDav: item.sourceType == MediaSourceType.webdav,
           );
-    final int timeUs;
-    if (atMs > 0) {
-      timeUs = atMs * 1000;
-    } else if (_expThumbFastHead) {
-      timeUs = 2000000; // 极速首部抽帧：固定前 2s
-    } else if (knownDurationMs > 6000) {
-      timeUs = (knownDurationMs * 0.5).round() * 1000;
-    } else {
-      timeUs = 3000000; // 3s 处避开黑场片头
+    final isSmb = item.sourceType == MediaSourceType.smb;
+    final useSmbDs = !isLocal && isSmb && _expThumbSmbDirect && item.size > 0;
+    if (useSmbDs && item.smbServerId != null) {
+      final srv = SmbService.instance.getConfig(item.smbServerId!);
+      if (srv != null) {
+        await SmbStreamProxy.instance.syncNativeSmbConfig(srv);
+      }
     }
     try {
-      final res = await _nativeChannel.invokeMethod<Uint8List>(
-        'extractSingleFrame',
+      final res = await _nativeChannel.invokeMapMethod<String, dynamic>(
+        'extractSingleFrameUnified',
         {
           'source': src,
           'isLocal': isLocal,
-          'timeUs': timeUs,
+          'useSmbDataSource': useSmbDs,
+          'serverId': item.smbServerId ?? '',
+          'smbPath': item.path,
+          'fileSize': item.size,
+          'atMs': atMs,
+          'knownDurationMs': knownDurationMs,
+          'fastHead': _expThumbFastHead,
           'maxEdge': 320,
           'quality': 80,
         },
       );
-      if (res != null && res.length > 500) return res;
-    } catch (_) {}
+      if (res != null) {
+        final durMs = (res['durationMs'] as num?)?.toInt() ?? 0;
+        if (durMs > 0 && knownDurationMs <= 0) {
+          unawaited(MediaHistoryService.instance.saveDuration(item.cacheKey, durMs));
+        }
+        final bytes = res['bytes'] as Uint8List?;
+        if (bytes != null && bytes.length > 500) {
+          return bytes;
+        }
+      }
+    } catch (e) {
+      AppLogger.instance.log('THUMB', '原生缩略图提取异常(${item.name}): $e');
+    }
     return null;
   }
 

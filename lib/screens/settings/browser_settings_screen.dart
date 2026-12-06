@@ -68,7 +68,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
               ),
             ),
             const Divider(height: 1),
-            ...[1, 2, 3].map(
+            ...[1, 2, 3, 4].map(
               (n) => ListTile(
                 title: Text('$n ${context.l10n.unitWorkerSuffix}'),
                 trailing: n == _pbSettings.thumbnailConcurrency
@@ -309,8 +309,28 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                       ),
                       const Divider(height: 1),
                       SwitchListTile(
-                        secondary: const Icon(Icons.hardware_rounded),
-                        title: Text(context.l10n.thumbNativeTitle),
+                        secondary: const Icon(Icons.science_rounded, color: Colors.amber),
+                        title: Row(
+                          children: [
+                            Expanded(child: Text(context.l10n.thumbNativeTitle)),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.amber,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                context.l10n.experimentalBadge,
+                                style: const TextStyle(
+                                  color: Colors.black,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                         subtitle: Text(context.l10n.thumbNativeSub),
                         value: _pbSettings.thumbNativeEngine,
                         onChanged: (v) async {
@@ -387,6 +407,18 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                         onChanged: (v) async {
                           ThumbnailService.instance.setComicThumbCompress(v);
                           await _update(_settings.copyWith(expComicThumbCompress: v));
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.storage_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expThumbSmbDirectTitle),
+                        subtitle: Text(context.l10n.expThumbSmbDirectSub),
+                        value: _settings.expThumbSmbDirect,
+                        onChanged: (v) async {
+                          final next = _settings.copyWith(expThumbSmbDirect: v);
+                          ThumbnailService.instance.syncExpOptions(next);
+                          await _update(next);
                         },
                       ),
                       const Divider(height: 1),
