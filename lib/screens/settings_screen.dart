@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/app_version_service.dart';
 
 import '../l10n/l10n_ext.dart';
 import '../models/browser_settings.dart';
