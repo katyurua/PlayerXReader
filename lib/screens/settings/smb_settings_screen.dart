@@ -136,7 +136,8 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.view_module_outlined),
                         title: Text(context.l10n.smbChunkTitle),
-                        subtitle: Text('${_settings.blockSizeKb} KB'),
+                        subtitle: Text(context.l10n.smbChunkSub(_settings.blockSizeKb)),
+                        isThreeLine: true,
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickInt(
                           title: context.l10n.smbChunkTitle,
@@ -152,6 +153,7 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                         leading: const Icon(Icons.fast_forward_outlined),
                         title: Text(context.l10n.smbReadAheadBlocksTitle),
                         subtitle: Text(context.l10n.smbReadAheadBlocksSub(_settings.readAheadBlocks)),
+                        isThreeLine: true,
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickInt(
                           title: context.l10n.smbReadAheadDialogTitle,

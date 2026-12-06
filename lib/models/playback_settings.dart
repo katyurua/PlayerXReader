@@ -1,7 +1,7 @@
 import 'dart:convert';
 import '../services/app_database.dart';
 
-enum SeekPreviewLevel { off, conservative, balanced, aggressive }
+enum SeekPreviewLevel { off, conservative, balanced, aggressive, test4, test5, test6 }
 
 enum SeekPreviewQuality { accurate, balanced, performance }
 
@@ -83,7 +83,7 @@ class PlaybackSettings {
       bufferSizeMb: bufferSizeMb ?? this.bufferSizeMb,
       stopBufferOnExit: stopBufferOnExit ?? this.stopBufferOnExit,
       thumbnailConcurrency:
-          (thumbnailConcurrency ?? this.thumbnailConcurrency).clamp(1, 3),
+          (thumbnailConcurrency ?? this.thumbnailConcurrency).clamp(1, 4),
       backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
       rememberAudioPosition:
           rememberAudioPosition ?? this.rememberAudioPosition,
@@ -128,7 +128,7 @@ class PlaybackSettings {
       bufferSizeMb: (json['bufferSizeMb'] as num?)?.toInt() ?? 1024,
       stopBufferOnExit: json['stopBufferOnExit'] as bool? ?? true,
       thumbnailConcurrency:
-          ((json['thumbnailConcurrency'] as num?)?.toInt() ?? 1).clamp(1, 3),
+          ((json['thumbnailConcurrency'] as num?)?.toInt() ?? 1).clamp(1, 4),
       backgroundPlayback: json['backgroundPlayback'] as bool? ?? true,
       rememberAudioPosition: json['rememberAudioPosition'] as bool? ?? false,
       seekPreviewLevel: SeekPreviewLevel.values.firstWhere(

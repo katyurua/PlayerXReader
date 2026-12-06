@@ -304,6 +304,12 @@ class SeekPreviewService {
         return (2, 30, 2000);
       case SeekPreviewLevel.aggressive:
         return (3, 0, 800);
+      case SeekPreviewLevel.test4:
+        return (4, 0, 500);
+      case SeekPreviewLevel.test5:
+        return (5, 0, 400);
+      case SeekPreviewLevel.test6:
+        return (6, 0, 300);
     }
   }
 

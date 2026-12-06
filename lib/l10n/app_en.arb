@@ -762,7 +762,7 @@
   "smbSealSub": "Enable AES-GCM transport encryption globally",
   "smbChunkTitle": "Proxy Read Chunk Size",
   "smbReadAheadBlocksTitle": "Read-Ahead Blocks",
-  "smbReadAheadBlocksSub": "{n} block(s)",
+  "smbReadAheadBlocksSub": "{count} blocks · Async blocks prefetched ahead during playback. Recommended: 2 (1 for heavy seeking, 2-4 for 4K)",
   "@smbReadAheadBlocksSub": {
     "placeholders": {
       "n": {
@@ -966,5 +966,19 @@
   "expThumbScrollDebounceTitle": "Experimental: Scroll Debounce & Proxy Abort",
   "expThumbScrollDebounceSub": "Debounces thumbnail queueing by 150ms during fast scroll and aborts proxy reads once scrolled offscreen",
   "expThumbSmbDirectTitle": "Experimental: Direct SMB Native DataSource (SmbMediaDataSource)",
-  "expThumbSmbDirectSub": "Reads SMB directly via Kotlin SmbMediaDataSource + smbj bypassing local HTTP proxy; auto-falls back to FFmpeg"
+  "expThumbSmbDirectSub": "Reads SMB directly via Kotlin SmbMediaDataSource + smbj bypassing local HTTP proxy; auto-falls back to FFmpeg",
+  "seekLevelTest4": "4 Workers [Test]",
+  "seekLevelTest4Desc": "4 concurrent extraction workers (high-speed LAN test tier)",
+  "seekLevelTest5": "5 Workers [Test]",
+  "seekLevelTest5Desc": "5 concurrent workers (stress test tier for fast devices & NAS)",
+  "seekLevelTest6": "6 Workers [Test]",
+  "seekLevelTest6Desc": "6 concurrent workers (maximum stress test tier; may contend with playback)",
+  "smbChunkSub": "{kb} KB · Read chunk size per SMB request. Recommended: 128-256 KB (256-512 KB for 4K, 64-128 KB for frequent seeking)",
+  "@smbChunkSub": {
+    "placeholders": {
+      "kb": {
+        "type": "int"
+      }
+    }
+  }
 }

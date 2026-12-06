@@ -763,7 +763,7 @@
   "smbSealSub": "全局启用 AES-GCM 传输加密",
   "smbChunkTitle": "代理读取分块大小",
   "smbReadAheadBlocksTitle": "按需预读块数 (Read-ahead)",
-  "smbReadAheadBlocksSub": "{n} 块",
+  "smbReadAheadBlocksSub": "当前 {count} 块 · 顺序播放时提前异步预读的分块数，推荐 2 块（拖动频繁/低内存选 1 块，高码率 4K 选 2~4 块）",
   "@smbReadAheadBlocksSub": {
     "placeholders": {
       "n": {
@@ -967,5 +967,19 @@
   "expThumbScrollDebounceTitle": "实验性：列表滑动防抖与滑出中断流",
   "expThumbScrollDebounceSub": "快速滑动时 150ms 防抖延迟入队，并在卡片滑出可见区后立即中断代理端剩余读取",
   "expThumbSmbDirectTitle": "实验性：SMB 直连原生硬解 (SmbMediaDataSource)",
-  "expThumbSmbDirectSub": "通过 Kotlin SmbMediaDataSource 直接对接 smbj 读取 SMB 字节（跳过本地 HTTP 代理），失败自动回退 FFmpeg"
+  "expThumbSmbDirectSub": "通过 Kotlin SmbMediaDataSource 直接对接 smbj 读取 SMB 字节（跳过本地 HTTP 代理），失败自动回退 FFmpeg",
+  "seekLevelTest4": "4 路并发 [测试]",
+  "seekLevelTest4Desc": "4 路并发抽帧（高带宽局域网测试档，可能增加解码与带宽负载）",
+  "seekLevelTest5": "5 路并发 [测试]",
+  "seekLevelTest5Desc": "5 路并发抽帧（极限并发测试档，仅建议高性能设备与高速 NAS 使用）",
+  "seekLevelTest6": "6 路并发 [测试]",
+  "seekLevelTest6Desc": "6 路并发抽帧（最高压测档，可能与视频缓冲抢占资源）",
+  "smbChunkSub": "当前 {kb} KB · 单次请求分块大小，推荐 128~256 KB（高码率 4K 可选 256~512 KB，拖动频繁可选 64~128 KB）",
+  "@smbChunkSub": {
+    "placeholders": {
+      "kb": {
+        "type": "int"
+      }
+    }
+  }
 }
