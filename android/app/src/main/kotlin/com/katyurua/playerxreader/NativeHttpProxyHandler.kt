@@ -240,11 +240,9 @@ class NativeHttpProxyHandler(
 
             if (method == "HEAD") return
 
-            // 若同时开启功能 5 (Native SMB) 与功能 6 方案 B (Native Proxy)，直接在 Kotlin 线程零跨界吐流
             if (proto == "smb" && nativeSmbHandler != null && nativeSmbHandler.isReadyFor(serverId)) {
-                if (nativeSmbHandler.streamRangeTo(serverId, smbPath, start, end, out)) {
-                    return
-                }
+                nativeSmbHandler.streamRangeTo(serverId, smbPath, start, end, out)
+                return
             }
 
             var offset = start

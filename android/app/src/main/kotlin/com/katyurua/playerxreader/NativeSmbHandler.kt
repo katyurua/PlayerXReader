@@ -215,7 +215,7 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
                         val names = enumerateSharesViaSrvsvc(cfg)
                         mainHandler.post { result.success(names) }
                     } catch (e: Throwable) {
-                        mainHandler.post { result.error("SMB_SHARES_ERR", e.message ?: "listShares failed", null) }
+                        val msg = "${e.javaClass.simpleName}: ${e.message ?: e.cause?.message ?: "unknown"}"; mainHandler.post { result.error("SMB_SHARES_ERR", msg, null) }
                     }
                 }
             }
@@ -419,10 +419,9 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
         out: OutputStream,
     ): Boolean {
         val cfg = configs[serverId] ?: return false
-        return try {
-            val relPath = normalizeShareRelativePath(cfg, rawPath)
-            val share = getOrCreatePool(serverId).getDataShare()
-            val file = share.openFile(
+        val relPath = normalizeShareRelativePath(cfg, rawPath)
+        val file = try {
+            getOrCreatePool(serverId).getDataShare().openFile(
                 relPath,
                 EnumSet.of(AccessMask.GENERIC_READ),
                 null,
@@ -430,24 +429,34 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
                 SMB2CreateDisposition.FILE_OPEN,
                 null
             )
-            try {
-                var offset = start
-                val buf = ByteArray(256 * 1024)
-                while (offset <= end) {
-                    val toRead = min(buf.size.toLong(), end - offset + 1).toInt()
-                    val n = file.read(buf, offset, 0, toRead)
-                    if (n <= 0) break
-                    out.write(buf, 0, n)
-                    offset += n
-                }
-                out.flush()
-                true
-            } finally {
-                try { file.close() } catch (_: Throwable) {}
-            }
         } catch (_: Throwable) {
-            invalidateShare(serverId)
-            false
+            return false
+        }
+        try {
+            var offset = start
+            val buf = ByteArray(256 * 1024)
+            while (offset <= end) {
+                val toRead = min(buf.size.toLong(), end - offset + 1).toInt()
+                val n = try {
+                    file.read(buf, offset, 0, toRead)
+                } catch (_: Throwable) {
+                    return true
+                }
+                if (n <= 0) break
+                try {
+                    out.write(buf, 0, n)
+                } catch (_: Throwable) {
+                    // 客户端（如 FFmpeg/mpv seek 时）主动断开 Socket，属正常行为
+                    return true
+                }
+                offset += n
+            }
+            try {
+                out.flush()
+            } catch (_: Throwable) {}
+            return true
+        } finally {
+            try { file.close() } catch (_: Throwable) {}
         }
     }
 
@@ -521,7 +530,7 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
                 val utf16 = hostUnc.toByteArray(StandardCharsets.UTF_16LE)
                 val charCount = hostUnc.length
                 val paddedStrLen = ((utf16.size + 3) / 4) * 4
-                val stubSize = 16 + paddedStrLen + 24
+                val stubSize = 16 + paddedStrLen + 28
                 val fragLen = 24 + stubSize
 
                 val reqPdu = ByteBuffer.allocate(fragLen).order(ByteOrder.LITTLE_ENDIAN)
