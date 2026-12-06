@@ -31,6 +31,12 @@ class SeekPreviewDebugOverlay extends StatelessWidget {
         return l.seekLvBalShort;
       case SeekPreviewLevel.aggressive:
         return l.seekLvAggShort;
+      case SeekPreviewLevel.test4:
+        return '4路[测]';
+      case SeekPreviewLevel.test5:
+        return '5路[测]';
+      case SeekPreviewLevel.test6:
+        return '6路[测]';
     }
   }
 

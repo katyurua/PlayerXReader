@@ -765,7 +765,7 @@
   "smbReadAheadBlocksSub": "{count} blocks · Async blocks prefetched ahead during playback. Recommended: 2 (1 for heavy seeking, 2-4 for 4K)",
   "@smbReadAheadBlocksSub": {
     "placeholders": {
-      "n": {
+      "count": {
         "type": "int"
       }
     }

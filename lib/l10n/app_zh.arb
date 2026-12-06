@@ -766,7 +766,7 @@
   "smbReadAheadBlocksSub": "当前 {count} 块 · 顺序播放时提前异步预读的分块数，推荐 2 块（拖动频繁/低内存选 1 块，高码率 4K 选 2~4 块）",
   "@smbReadAheadBlocksSub": {
     "placeholders": {
-      "n": {
+      "count": {
         "type": "int"
       }
     }
