@@ -17,7 +17,6 @@ class BrowserSettings {
   final bool expThumbSlimFfmpeg;
   final bool expThumbLocalHighConc;
   final bool expThumbScrollDebounceCancel;
-  final bool expThumbSmbDirect;
 
   const BrowserSettings({
     this.listThumbWidth = 112.0,
@@ -32,7 +31,6 @@ class BrowserSettings {
     this.expThumbSlimFfmpeg = false,
     this.expThumbLocalHighConc = false,
     this.expThumbScrollDebounceCancel = false,
-    this.expThumbSmbDirect = false,
   });
 
   double get listThumbHeight => listThumbWidth * 9.0 / 16.0;
@@ -50,7 +48,6 @@ class BrowserSettings {
     bool? expThumbSlimFfmpeg,
     bool? expThumbLocalHighConc,
     bool? expThumbScrollDebounceCancel,
-    bool? expThumbSmbDirect,
   }) {
     return BrowserSettings(
       listThumbWidth: (listThumbWidth ?? this.listThumbWidth).clamp(80.0, 150.0),
@@ -72,7 +69,6 @@ class BrowserSettings {
           expThumbLocalHighConc ?? this.expThumbLocalHighConc,
       expThumbScrollDebounceCancel:
           expThumbScrollDebounceCancel ?? this.expThumbScrollDebounceCancel,
-      expThumbSmbDirect: expThumbSmbDirect ?? this.expThumbSmbDirect,
     );
   }
 
@@ -149,7 +145,6 @@ class BrowserSettings {
         'expThumbSlimFfmpeg': expThumbSlimFfmpeg,
         'expThumbLocalHighConc': expThumbLocalHighConc,
         'expThumbScrollDebounceCancel': expThumbScrollDebounceCancel,
-        'expThumbSmbDirect': expThumbSmbDirect,
       };
 
   factory BrowserSettings.fromJson(Map<String, dynamic> json) {
@@ -174,7 +169,6 @@ class BrowserSettings {
       expThumbLocalHighConc: json['expThumbLocalHighConc'] as bool? ?? false,
       expThumbScrollDebounceCancel:
           json['expThumbScrollDebounceCancel'] as bool? ?? false,
-      expThumbSmbDirect: json['expThumbSmbDirect'] as bool? ?? false,
     );
   }
 

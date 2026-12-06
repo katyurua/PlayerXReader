@@ -815,7 +815,7 @@
   "viewAllLicensesBtn": "查看全部依赖完整开源许可",
   "aboutVersion": "版本：1.0.3",
   "aboutSummary": "轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 / WebDAV 媒体及漫画播放器。",
-  "aboutKernel": "内核：libmpv (media_kit) + libsmb2 (dart_smb2)",
+  "aboutKernel": "内核：libmpv (media_kit) + smbj (原生 SMB2/3)",
   "licensePrefix": "协议：{lic}",
   "@licensePrefix": {
     "placeholders": {
@@ -870,7 +870,7 @@
     }
   },
   "thumbNativeTitle": "实验性：Android 原生硬解缩略图 (MediaMetadataRetriever)",
-  "thumbNativeSub": "单次打开同时获取视频时长与 50% 位置 320p 缩略图，内存直返字节；冷门编码失败自动回退 FFmpeg",
+  "thumbNativeSub": "单次打开通过 smbj (SmbMediaDataSource) 获取时长与 50% 位置 320p 缩略图，失败自动回退 FFmpeg",
   "thumbDebugTitle": "缩略图调试悬浮层",
   "thumbDebugSub": "在文件浏览器界面叠加半透明灰底白字实时缩略图提取日志与性能统计",
   "thumbDebugLine1": "队列:{q} 并发:{active} | 内存:{mem} 磁盘:{disk}",

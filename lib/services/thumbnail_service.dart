@@ -98,7 +98,6 @@ class ThumbnailService {
   bool _expThumbSlimFfmpeg = false;
   bool _expThumbLocalHighConc = false;
   bool _expThumbScrollDebounceCancel = false;
-  bool _expThumbSmbDirect = false;
   Timer? _scrollDebounceTimer;
   final Map<String, String> _keyToProxyPath = {};
   final Set<String> _canceledProxyPaths = {};
@@ -177,7 +176,6 @@ class ThumbnailService {
     _expThumbSlimFfmpeg = bs.expThumbSlimFfmpeg;
     _expThumbLocalHighConc = bs.expThumbLocalHighConc;
     _expThumbScrollDebounceCancel = bs.expThumbScrollDebounceCancel;
-    _expThumbSmbDirect = bs.expThumbSmbDirect;
     if (!_expThumbScrollDebounceCancel) {
       _canceledProxyPaths.clear();
     }
@@ -876,7 +874,7 @@ class ThumbnailService {
             isWebDav: item.sourceType == MediaSourceType.webdav,
           );
     final isSmb = item.sourceType == MediaSourceType.smb;
-    final useSmbDs = !isLocal && isSmb && _expThumbSmbDirect && item.size > 0;
+    final useSmbDs = !isLocal && isSmb && item.size > 0;
     if (useSmbDs && item.smbServerId != null) {
       final srv = SmbService.instance.getConfig(item.smbServerId!);
       if (srv != null) {

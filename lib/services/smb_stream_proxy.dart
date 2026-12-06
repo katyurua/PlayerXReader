@@ -5,12 +5,10 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
-import 'package:dart_smb2/dart_smb2.dart';
 import '../models/smb_server.dart';
 import '../models/playback_settings.dart';
 import '../models/smb_settings.dart';
 import 'app_logger.dart';
-import 'isolate_http_proxy.dart';
 import 'smb_service.dart';
 import 'streaming_zip_reader.dart';
 import 'webdav_service.dart';
@@ -29,27 +27,13 @@ class SmbStreamProxy {
   static const MethodChannel _nativeSmbChannel = MethodChannel(
     'com.katyurua.playerxreader/native_smb',
   );
-  final IsolateHttpProxy _isolateProxy = IsolateHttpProxy();
   int _nativeProxyPort = 0;
 
   int _blockSize = 128 * 1024;
   int _readAheadBlocks = 2;
   int _maxCacheBytes = 64 * 1024 * 1024;
-  bool _expNativeSmbEnabled = false;
-  bool _expProxyOptEnabled = false;
-  ExpProxyMode _expProxyMode = ExpProxyMode.isolateProxy;
 
-  int get activePort {
-    if (_expProxyOptEnabled) {
-      if (_expProxyMode == ExpProxyMode.isolateProxy && _isolateProxy.port > 0) {
-        return _isolateProxy.port;
-      }
-      if (_expProxyMode == ExpProxyMode.nativeProxy && _nativeProxyPort > 0) {
-        return _nativeProxyPort;
-      }
-    }
-    return port;
-  }
+  int get activePort => (_nativeProxyPort > 0 && Platform.isAndroid) ? _nativeProxyPort : port;
   final _blockCache = LinkedHashMap<String, Uint8List>();
   final _inFlightBlocks = <String, Future<Uint8List>>{};
   int _playbackGeneration = 0;
@@ -76,7 +60,6 @@ class SmbStreamProxy {
   Future<void> syncNativeSmbConfig(SmbServerConfig srv) async {
     if (!Platform.isAndroid) return;
     try {
-      await _nativeSmbChannel.invokeMethod('setEnabled', {'enabled': true});
       await _nativeSmbChannel.invokeMethod('syncSmbConfigs', {
         'configs': [
           {
@@ -95,6 +78,29 @@ class SmbStreamProxy {
     } catch (_) {}
   }
 
+  Future<void> syncNativeSmbConfig(SmbServerConfig srv) async {
+    if (!Platform.isAndroid) return;
+    try {
+      final s = await SmbSettings.load();
+      await _nativeSmbChannel.invokeMethod('syncSmbConfigs', {
+        'configs': [
+          {
+            'id': srv.id,
+            'host': srv.host,
+            'port': srv.port,
+            'share': srv.share,
+            'username': srv.username,
+            'password': srv.password,
+            'domain': srv.domain,
+            'seal': srv.requireEncryption || s.defaultSeal,
+            'timeoutSec': s.timeoutSeconds,
+            'workers': s.workers,
+          }
+        ],
+      });
+    } catch (_) {}
+  }
+
   Future<void> reloadSettings() async {
     final s = await SmbSettings.load();
     final ps = await PlaybackSettings.load();
@@ -105,36 +111,10 @@ class SmbStreamProxy {
     }
     _readAheadBlocks = s.readAheadBlocks;
     _maxCacheBytes = ps.proxyCacheMb * 1024 * 1024;
-    _expProxyOptEnabled = s.expProxyOptEnabled;
-    _expProxyMode = s.expProxyMode;
     while (estimatedCacheBytes > _maxCacheBytes && _blockCache.isNotEmpty) {
       _blockCache.remove(_blockCache.keys.first);
     }
-    await _syncIsolationProxy();
-  }
-
-  Future<void> _syncIsolationProxy() async {
-    if (!_expProxyOptEnabled) {
-      _isolateProxy.stop();
-      if (_nativeProxyPort > 0 && Platform.isAndroid) {
-        _nativeProxyPort = 0;
-        try {
-          await _nativeProxyChannel.invokeMethod('stopProxy');
-        } catch (_) {}
-      }
-      return;
-    }
-
-    if (_expProxyMode == ExpProxyMode.isolateProxy) {
-      if (_nativeProxyPort > 0 && Platform.isAndroid) {
-        _nativeProxyPort = 0;
-        try {
-          await _nativeProxyChannel.invokeMethod('stopProxy');
-        } catch (_) {}
-      }
-      await _isolateProxy.ensureStarted(onFetch: _handleExternalFetch);
-    } else if (_expProxyMode == ExpProxyMode.nativeProxy && Platform.isAndroid) {
-      _isolateProxy.stop();
+    if (Platform.isAndroid && _nativeProxyPort == 0) {
       try {
         final p = await _nativeProxyChannel.invokeMethod<int>('startProxy');
         _nativeProxyPort = p ?? 0;
@@ -188,7 +168,7 @@ class SmbStreamProxy {
     final thumbParam = isThumbnail ? '&thumb=1' : '';
     final previewParam = isPreview ? '&preview=1' : '';
     final protoParam = isWebDav ? '&proto=webdav' : '';
-    if (isWebDav && _expProxyOptEnabled && _expProxyMode == ExpProxyMode.nativeProxy && Platform.isAndroid) {
+    if (isWebDav && Platform.isAndroid) {
       final cfg = WebDavService.instance.getConfig(serverId);
       if (cfg != null) {
         unawaited(_nativeProxyChannel.invokeMethod('syncWebDavConfigs', {
@@ -203,7 +183,7 @@ class SmbStreamProxy {
           ],
         }).catchError((_) {}));
       }
-    } else if (!isWebDav && _expNativeSmbEnabled && Platform.isAndroid) {
+    } else if (!isWebDav && Platform.isAndroid) {
       final srv = SmbService.instance.getConfig(serverId);
       if (srv != null) {
         unawaited(_nativeSmbChannel.invokeMethod('syncSmbConfigs', {
@@ -227,7 +207,6 @@ class SmbStreamProxy {
   }
 
   Future<Uint8List> _readBlock(
-    Smb2Pool? pool,
     String serverId,
     String smbPath,
     int blockIndex,
@@ -242,7 +221,7 @@ class SmbStreamProxy {
     if (cached != null) {
       _blockCache[key] = cached;
       if (readAhead && (playGen == null || playGen == _playbackGeneration)) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize,
+        _triggerReadAhead(serverId, smbPath, blockIndex, totalSize,
             playGen: playGen, webDavConfig: webDavConfig);
       }
       return cached;
@@ -264,28 +243,12 @@ class SmbStreamProxy {
           length: toRead,
         );
       } else {
-        Uint8List? nativeBytes;
-        if (_expNativeSmbEnabled && Platform.isAndroid) {
-          try {
-            nativeBytes = await _nativeSmbChannel.invokeMethod<Uint8List>(
-              'readFileRange',
-              {
-                'serverId': serverId,
-                'path': smbPath,
-                'offset': offset,
-                'length': toRead,
-              },
-            );
-          } catch (_) {
-            nativeBytes = null;
-          }
-        }
-        bytes = nativeBytes ??
-            await pool!.readFileRange(
-              smbPath,
-              offset: offset,
-              length: toRead,
-            );
+        bytes = await SmbService.instance.readFileRange(
+          serverId,
+          smbPath,
+          offset: offset,
+          length: toRead,
+        );
       }
       final maxBlocks = max(16, _maxCacheBytes ~/ _blockSize);
       while (_blockCache.length >= maxBlocks && _blockCache.isNotEmpty) {
@@ -299,7 +262,7 @@ class SmbStreamProxy {
     try {
       final data = await future;
       if (readAhead && data.isNotEmpty && (playGen == null || playGen == _playbackGeneration)) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize,
+        _triggerReadAhead(serverId, smbPath, blockIndex, totalSize,
             playGen: playGen, webDavConfig: webDavConfig);
       }
       return data;
@@ -309,7 +272,6 @@ class SmbStreamProxy {
   }
 
   void _triggerReadAhead(
-    Smb2Pool? pool,
     String serverId,
     String smbPath,
     int currentBlock,
@@ -327,7 +289,6 @@ class SmbStreamProxy {
       }
       unawaited(
         _readBlock(
-          pool,
           serverId,
           smbPath,
           nextBlock,
@@ -341,7 +302,6 @@ class SmbStreamProxy {
   }
 
   Future<Uint8List> _readSlice(
-    Smb2Pool? pool,
     String serverId,
     String smbPath,
     int offset,
@@ -357,7 +317,6 @@ class SmbStreamProxy {
       final bIdx = cur ~/ _blockSize;
       final bOff = cur % _blockSize;
       final block = await _readBlock(
-        pool,
         serverId,
         smbPath,
         bIdx,
@@ -382,14 +341,11 @@ class SmbStreamProxy {
     if (totalSize <= 0 || ThumbnailService.instance.isPausedForPlayback) return;
     final SmbServerConfig? webDavConfig =
         isWebDav ? WebDavService.instance.getConfig(serverId) : null;
-    final Smb2Pool? pool =
-        isWebDav ? null : SmbService.instance.getCachedPool(serverId);
-    if (pool == null && webDavConfig == null) return;
+    if (webDavConfig == null && SmbService.instance.getConfig(serverId) == null) return;
 
     try {
       final lower = smbPath.toLowerCase();
       final head = await _readBlock(
-        pool,
         serverId,
         smbPath,
         0,
@@ -424,7 +380,6 @@ class SmbStreamProxy {
   }
 
   Future<void> _prewarmMp4(
-    Smb2Pool? pool,
     String serverId,
     String smbPath,
     Uint8List head,
@@ -461,7 +416,6 @@ class SmbStreamProxy {
   }
 
   Future<void> _prewarmMkv(
-    Smb2Pool? pool,
     String serverId,
     String smbPath,
     Uint8List head,
@@ -640,9 +594,7 @@ class SmbStreamProxy {
 
       final SmbServerConfig? webDavConfig =
           isWebDav ? WebDavService.instance.getConfig(serverId) : null;
-      final Smb2Pool? pool =
-          isWebDav ? null : SmbService.instance.getCachedPool(serverId);
-      if (pool == null && webDavConfig == null) {
+      if (webDavConfig == null && SmbService.instance.getConfig(serverId) == null) {
         req.response.statusCode = HttpStatus.serviceUnavailable;
         await req.response.close();
         return;
@@ -727,7 +679,6 @@ class SmbStreamProxy {
           if (!isPreview && (ThumbnailService.instance.isPausedForPlayback || ThumbnailService.instance.isThumbPathCanceled(serverId, smbPath))) break;
           final toRead = min(128 * 1024, end - offset + 1);
           final chunk = await _readSlice(
-            pool,
             serverId,
             smbPath,
             offset,
@@ -747,7 +698,6 @@ class SmbStreamProxy {
           final bIdx = offset ~/ _blockSize;
           final bOff = offset % _blockSize;
           final block = await _readBlock(
-            pool,
             serverId,
             smbPath,
             bIdx,
@@ -775,11 +725,6 @@ class SmbStreamProxy {
       if (!clientClosed) {
         await req.response.close();
       }
-    } on Smb2Exception {
-      try {
-        req.response.statusCode = HttpStatus.badGateway;
-        await req.response.close();
-      } catch (_) {}
     } catch (_) {
       try {
         await req.response.close();
@@ -800,21 +745,10 @@ class SmbStreamProxy {
       final isWebDav = proto == 'webdav';
       final webDavConfig =
           isWebDav ? WebDavService.instance.getConfig(serverId) : null;
-      Smb2Pool? pool;
-      if (!isWebDav) {
-        pool = SmbService.instance.getCachedPool(serverId);
-        if (pool == null) {
-          final cfg = SmbService.instance.getConfig(serverId);
-          if (cfg != null) {
-            pool = await SmbService.instance.getPool(cfg);
-          }
-        }
-      }
-      if ((pool == null && webDavConfig == null) || totalSize <= 0) {
+      if ((webDavConfig == null && SmbService.instance.getConfig(serverId) == null) || totalSize <= 0) {
         return {'status': 502, 'bytes': Uint8List(0)};
       }
       final bytes = await _readSlice(
-        pool,
         serverId,
         smbPath,
         offset,

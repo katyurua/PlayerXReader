@@ -118,9 +118,12 @@ class RemoteServerRepository {
         length: length,
       );
     }
-    final pool = SmbService.instance.getCachedPool(item.smbServerId!);
-    if (pool == null) throw StateError('SMB not connected');
-    return pool.readFileRange(item.path, offset: offset, length: length);
+    return SmbService.instance.readFileRange(
+      item.smbServerId!,
+      item.path,
+      offset: offset,
+      length: length,
+    );
   }
 
 
