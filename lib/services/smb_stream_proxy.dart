@@ -702,7 +702,7 @@ class SmbStreamProxy {
         AppLogger.instance.log('PROXY', 'Thumb Range $start-$end/$totalSize (${end - start + 1} B) $smbPath');
         // Exact-range read with strict backpressure & instant abort on close.
         while (offset <= end && !clientClosed) {
-          if (!isPreview && ThumbnailService.instance.isPausedForPlayback) break;
+          if (!isPreview && (ThumbnailService.instance.isPausedForPlayback || ThumbnailService.instance.isThumbPathCanceled(serverId, smbPath))) break;
           final toRead = min(128 * 1024, end - offset + 1);
           final chunk = await _readSlice(
             pool,

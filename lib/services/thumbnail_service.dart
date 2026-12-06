@@ -93,6 +93,13 @@ class ThumbnailService {
   final ValueNotifier<bool> debugOverlayEnabled = ValueNotifier<bool>(false);
   bool _useNativeEngine = false;
   bool _expComicThumbCompress = false;
+  bool _expThumbFastHead = false;
+  bool _expThumbSlimFfmpeg = false;
+  bool _expThumbLocalHighConc = false;
+  bool _expThumbScrollDebounceCancel = false;
+  Timer? _scrollDebounceTimer;
+  final Map<String, String> _keyToProxyPath = {};
+  final Set<String> _canceledProxyPaths = {};
   int _memHits = 0;
   int _diskHits = 0;
   int _nativeExtracted = 0;
@@ -162,16 +169,42 @@ class ThumbnailService {
     _expComicThumbCompress = enabled;
   }
 
+  void syncExpOptions(BrowserSettings bs) {
+    _expComicThumbCompress = bs.expComicThumbCompress;
+    _expThumbFastHead = bs.expThumbFastHead;
+    _expThumbSlimFfmpeg = bs.expThumbSlimFfmpeg;
+    _expThumbLocalHighConc = bs.expThumbLocalHighConc;
+    _expThumbScrollDebounceCancel = bs.expThumbScrollDebounceCancel;
+    if (!_expThumbScrollDebounceCancel) {
+      _canceledProxyPaths.clear();
+    }
+  }
+
+  bool isThumbPathCanceled(String serverId, String smbPath) {
+    if (!_expThumbScrollDebounceCancel) return false;
+    return _canceledProxyPaths.contains('$serverId|$smbPath');
+  }
+
   void setDebugOverlay(bool enabled) {
     debugOverlayEnabled.value = enabled;
   }
 
   void markVisible(String key) {
     _visibleKeys.add(key);
+    final proxyPath = _keyToProxyPath[key];
+    if (proxyPath != null) {
+      _canceledProxyPaths.remove(proxyPath);
+    }
   }
 
   void cancelItem(String key) {
     _visibleKeys.remove(key);
+    if (_expThumbScrollDebounceCancel) {
+      final proxyPath = _keyToProxyPath[key];
+      if (proxyPath != null && _inFlight.containsKey(key)) {
+        _canceledProxyPaths.add(proxyPath);
+      }
+    }
   }
 
   void setPlaybackPaused(bool paused) {
@@ -631,6 +664,9 @@ class ThumbnailService {
         return;
       }
 
+      final proxyPath = '${item.smbServerId ?? ""}|${item.path}';
+      _keyToProxyPath[key] = proxyPath;
+      _canceledProxyPaths.remove(proxyPath);
       _taskQueue.addLast(_ThumbTask(
         item: item,
         generation: targetGen,
@@ -639,7 +675,15 @@ class ThumbnailService {
         completer: completer,
         stopwatch: sw,
       ));
-      unawaited(_pumpQueue());
+      if (_expThumbScrollDebounceCancel) {
+        _scrollDebounceTimer?.cancel();
+        _scrollDebounceTimer = Timer(
+          const Duration(milliseconds: 150),
+          () => unawaited(_pumpQueue()),
+        );
+      } else {
+        unawaited(_pumpQueue());
+      }
     } catch (e) {
       AppLogger.instance.log('THUMB', '入队异常(${item.name}): $e');
       if (!completer.isCompleted) completer.complete(null);
@@ -652,10 +696,15 @@ class ThumbnailService {
     _maxWorkers = ps.thumbnailConcurrency;
     _useNativeEngine = ps.thumbNativeEngine;
     final bs = await BrowserSettings.load();
-    _expComicThumbCompress = bs.expComicThumbCompress;
+    syncExpOptions(bs);
     debugOverlayEnabled.value = ps.thumbDebugOverlay;
     _emitDebugStats();
-    while (_activeWorkers < _maxWorkers && _taskQueue.isNotEmpty) {
+    while (_taskQueue.isNotEmpty) {
+      final nextIsLocal = _taskQueue.first.item.sourceType == MediaSourceType.local;
+      final limit = (_expThumbLocalHighConc && _useNativeEngine && nextIsLocal)
+          ? (_maxWorkers > 4 ? _maxWorkers : 4)
+          : _maxWorkers;
+      if (_activeWorkers >= limit) break;
       final task = _taskQueue.removeFirst();
       _activeWorkers++;
       unawaited(_executeQueuedTask(task));
@@ -826,6 +875,8 @@ class ThumbnailService {
     final int timeUs;
     if (atMs > 0) {
       timeUs = atMs * 1000;
+    } else if (_expThumbFastHead) {
+      timeUs = 2000000; // 极速首部抽帧：固定前 2s
     } else if (knownDurationMs > 6000) {
       timeUs = (knownDurationMs * 0.5).round() * 1000;
     } else {
@@ -885,7 +936,7 @@ class ThumbnailService {
     if (targetGen != _generation || _pausedForPlayback) return null;
 
     int durMs = knownDurationMs;
-    if (durMs <= 0) {
+    if (durMs <= 0 && !_expThumbFastHead) {
       try {
         final infoSession = await FFprobeKit.getMediaInformationFromCommandArguments([
           '-v', 'quiet',
@@ -910,6 +961,8 @@ class ThumbnailService {
     double seekSec = 0;
     if (atMs > 3000) {
       seekSec = atMs / 1000.0;
+    } else if (_expThumbFastHead) {
+      seekSec = 2.0;
     } else if (durMs > 6000) {
       seekSec = (durMs * 0.5) / 1000.0;
     }
@@ -924,9 +977,10 @@ class ThumbnailService {
         '-fflags', '+nobuffer+discardcorrupt',
         '-flags2', 'fast',
         '-threads', '2',
-        '-probesize', '131072',
-        '-analyzeduration', '200000',
+        '-probesize', _expThumbSlimFfmpeg ? '65536' : '131072',
+        '-analyzeduration', _expThumbSlimFfmpeg ? '100000' : '200000',
         '-reinit_filter', '0',
+        if (_expThumbSlimFfmpeg) ...['-discard', 'nokey'],
         '-skip_loop_filter', 'all',
         '-skip_frame', 'nokey',
         '-noaccurate_seek',
@@ -934,7 +988,10 @@ class ThumbnailService {
         '-i', src,
         '-an', '-sn', '-dn',
         '-frames:v', '1',
-        '-vf', 'scale=320:-2:flags=fast_bilinear,format=yuv420p',
+        '-vf',
+        _expThumbSlimFfmpeg
+            ? 'scale=320:-2:flags=fast_bilinear'
+            : 'scale=320:-2:flags=fast_bilinear,format=yuv420p',
         '-strict', 'unofficial',
         '-q:v', '4',
         '-y',

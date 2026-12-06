@@ -957,5 +957,13 @@
   "expProxyModeThroughput": "方案 B：Android 原生后台 HTTP 代理",
   "expProxyModeThroughputSub": "Kotlin 原生 ServerSocket 线程池运行（WebDAV 与原生 SMB 开启后均直通原生流，完全绕过 Dart VM）",
   "expNativeSmbTitle": "实验性：Android 原生 SMB 加速引擎 (smbj)",
-  "expNativeSmbSub": "使用原生 smbj + Conscrypt 硬件 AES-GCM 加速 SMB 加密传输，失败自动回退 dart_smb2"
+  "expNativeSmbSub": "使用原生 smbj + Conscrypt 硬件 AES-GCM 加速 SMB 加密传输，失败自动回退 dart_smb2",
+  "expThumbFastHeadTitle": "实验性：视频缩略图极速首部抽帧",
+  "expThumbFastHeadSub": "跳过前置 FFprobe 时长探测与 50% 中段 Seek，直接从前 2 秒顺序抽取关键帧（提速 2~3 倍、减半流量）",
+  "expThumbSlimFfmpegTitle": "实验性：FFmpeg 缩略图参数瘦身",
+  "expThumbSlimFfmpegSub": "启用 -discard nokey 解复用层丢帧与 64KB probesize，移除多余像素格式转换",
+  "expThumbLocalHighConcTitle": "实验性：本地视频原生硬解高并发",
+  "expThumbLocalHighConcSub": "开启原生硬解引擎时，本地存储视频缩略图并发自动放宽至 4 路（远程仍保持受控并发）",
+  "expThumbScrollDebounceTitle": "实验性：列表滑动防抖与滑出中断流",
+  "expThumbScrollDebounceSub": "快速滑动时 150ms 防抖延迟入队，并在卡片滑出可见区后立即中断代理端剩余读取"
 }

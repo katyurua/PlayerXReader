@@ -377,15 +377,67 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                   ),
                 ),
                 Card(
-                  child: SwitchListTile(
-                    secondary: const Icon(Icons.compress_rounded, color: Colors.amber),
-                    title: Text(context.l10n.expComicThumbCompressTitle),
-                    subtitle: Text(context.l10n.expComicThumbCompressSub),
-                    value: _settings.expComicThumbCompress,
-                    onChanged: (v) async {
-                      ThumbnailService.instance.setComicThumbCompress(v);
-                      await _update(_settings.copyWith(expComicThumbCompress: v));
-                    },
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        secondary: const Icon(Icons.compress_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expComicThumbCompressTitle),
+                        subtitle: Text(context.l10n.expComicThumbCompressSub),
+                        value: _settings.expComicThumbCompress,
+                        onChanged: (v) async {
+                          ThumbnailService.instance.setComicThumbCompress(v);
+                          await _update(_settings.copyWith(expComicThumbCompress: v));
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.flash_on_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expThumbFastHeadTitle),
+                        subtitle: Text(context.l10n.expThumbFastHeadSub),
+                        value: _settings.expThumbFastHead,
+                        onChanged: (v) async {
+                          final next = _settings.copyWith(expThumbFastHead: v);
+                          ThumbnailService.instance.syncExpOptions(next);
+                          await _update(next);
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.tune_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expThumbSlimFfmpegTitle),
+                        subtitle: Text(context.l10n.expThumbSlimFfmpegSub),
+                        value: _settings.expThumbSlimFfmpeg,
+                        onChanged: (v) async {
+                          final next = _settings.copyWith(expThumbSlimFfmpeg: v);
+                          ThumbnailService.instance.syncExpOptions(next);
+                          await _update(next);
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.speed_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expThumbLocalHighConcTitle),
+                        subtitle: Text(context.l10n.expThumbLocalHighConcSub),
+                        value: _settings.expThumbLocalHighConc,
+                        onChanged: (v) async {
+                          final next = _settings.copyWith(expThumbLocalHighConc: v);
+                          ThumbnailService.instance.syncExpOptions(next);
+                          await _update(next);
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.cancel_schedule_send_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expThumbScrollDebounceTitle),
+                        subtitle: Text(context.l10n.expThumbScrollDebounceSub),
+                        value: _settings.expThumbScrollDebounceCancel,
+                        onChanged: (v) async {
+                          final next = _settings.copyWith(expThumbScrollDebounceCancel: v);
+                          ThumbnailService.instance.syncExpOptions(next);
+                          await _update(next);
+                        },
+                      ),
+                    ],
                   ),
                 ),
               ],

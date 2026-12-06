@@ -956,5 +956,13 @@
   "expProxyModeThroughput": "Option B: Android Native Background HTTP Proxy",
   "expProxyModeThroughputSub": "Runs on Kotlin ServerSocket thread pool (streams WebDAV & native SMB directly, bypassing Dart VM)",
   "expNativeSmbTitle": "Experimental: Android Native SMB Engine (smbj)",
-  "expNativeSmbSub": "Uses native smbj + Conscrypt hardware AES-GCM for SMB transfers; auto-falls back to dart_smb2"
+  "expNativeSmbSub": "Uses native smbj + Conscrypt hardware AES-GCM for SMB transfers; auto-falls back to dart_smb2",
+  "expThumbFastHeadTitle": "Experimental: Fast Head-Frame Video Thumbnails",
+  "expThumbFastHeadSub": "Skips FFprobe duration probing & 50% midpoint seek; extracts keyframe near 2s directly (2-3x faster, half traffic)",
+  "expThumbSlimFfmpegTitle": "Experimental: Slim FFmpeg Thumbnail Pipeline",
+  "expThumbSlimFfmpegSub": "Enables demuxer-level -discard nokey and 64KB probesize without redundant pixel format conversion",
+  "expThumbLocalHighConcTitle": "Experimental: High Local Concurrency (Native Engine)",
+  "expThumbLocalHighConcSub": "Automatically relaxes local storage concurrency up to 4 workers when native thumbnail engine is active",
+  "expThumbScrollDebounceTitle": "Experimental: Scroll Debounce & Proxy Abort",
+  "expThumbScrollDebounceSub": "Debounces thumbnail queueing by 150ms during fast scroll and aborts proxy reads once scrolled offscreen"
 }

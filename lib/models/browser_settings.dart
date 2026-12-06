@@ -13,6 +13,10 @@ class BrowserSettings {
   final String albumKeywords;
   final bool autoAlbumByFilesEnabled;
   final bool expComicThumbCompress;
+  final bool expThumbFastHead;
+  final bool expThumbSlimFfmpeg;
+  final bool expThumbLocalHighConc;
+  final bool expThumbScrollDebounceCancel;
 
   const BrowserSettings({
     this.listThumbWidth = 112.0,
@@ -23,6 +27,10 @@ class BrowserSettings {
     this.albumKeywords = '',
     this.autoAlbumByFilesEnabled = false,
     this.expComicThumbCompress = false,
+    this.expThumbFastHead = false,
+    this.expThumbSlimFfmpeg = false,
+    this.expThumbLocalHighConc = false,
+    this.expThumbScrollDebounceCancel = false,
   });
 
   double get listThumbHeight => listThumbWidth * 9.0 / 16.0;
@@ -36,6 +44,10 @@ class BrowserSettings {
     String? albumKeywords,
     bool? autoAlbumByFilesEnabled,
     bool? expComicThumbCompress,
+    bool? expThumbFastHead,
+    bool? expThumbSlimFfmpeg,
+    bool? expThumbLocalHighConc,
+    bool? expThumbScrollDebounceCancel,
   }) {
     return BrowserSettings(
       listThumbWidth: (listThumbWidth ?? this.listThumbWidth).clamp(80.0, 150.0),
@@ -51,6 +63,12 @@ class BrowserSettings {
           autoAlbumByFilesEnabled ?? this.autoAlbumByFilesEnabled,
       expComicThumbCompress:
           expComicThumbCompress ?? this.expComicThumbCompress,
+      expThumbFastHead: expThumbFastHead ?? this.expThumbFastHead,
+      expThumbSlimFfmpeg: expThumbSlimFfmpeg ?? this.expThumbSlimFfmpeg,
+      expThumbLocalHighConc:
+          expThumbLocalHighConc ?? this.expThumbLocalHighConc,
+      expThumbScrollDebounceCancel:
+          expThumbScrollDebounceCancel ?? this.expThumbScrollDebounceCancel,
     );
   }
 
@@ -123,6 +141,10 @@ class BrowserSettings {
         'albumKeywords': albumKeywords,
         'autoAlbumByFilesEnabled': autoAlbumByFilesEnabled,
         'expComicThumbCompress': expComicThumbCompress,
+        'expThumbFastHead': expThumbFastHead,
+        'expThumbSlimFfmpeg': expThumbSlimFfmpeg,
+        'expThumbLocalHighConc': expThumbLocalHighConc,
+        'expThumbScrollDebounceCancel': expThumbScrollDebounceCancel,
       };
 
   factory BrowserSettings.fromJson(Map<String, dynamic> json) {
@@ -142,6 +164,11 @@ class BrowserSettings {
           json['autoAlbumByFilesEnabled'] as bool? ?? false,
       expComicThumbCompress:
           json['expComicThumbCompress'] as bool? ?? false,
+      expThumbFastHead: json['expThumbFastHead'] as bool? ?? false,
+      expThumbSlimFfmpeg: json['expThumbSlimFfmpeg'] as bool? ?? false,
+      expThumbLocalHighConc: json['expThumbLocalHighConc'] as bool? ?? false,
+      expThumbScrollDebounceCancel:
+          json['expThumbScrollDebounceCancel'] as bool? ?? false,
     );
   }
 

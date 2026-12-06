@@ -19,7 +19,7 @@ Future<void> main() async {
   ThumbnailService.instance.setMaxWorkers(pb.thumbnailConcurrency);
   ThumbnailService.instance.setNativeEngine(pb.thumbNativeEngine);
   final bs = await BrowserSettings.load();
-  ThumbnailService.instance.setComicThumbCompress(bs.expComicThumbCompress);
+  ThumbnailService.instance.syncExpOptions(bs);
   ThumbnailService.instance.setDebugOverlay(pb.thumbDebugOverlay);
   await SmbStreamProxy.instance.start();
   runApp(const SmbVideoPlayerApp());
