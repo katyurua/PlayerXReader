@@ -162,7 +162,7 @@ class SmbStreamProxy {
           ],
         }).catchError((_) {}));
       }
-
+    }
     return 'http://127.0.0.1:$activePort/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$previewParam$protoParam';
   }
 
