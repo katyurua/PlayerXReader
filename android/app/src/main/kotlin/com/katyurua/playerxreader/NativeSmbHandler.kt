@@ -159,10 +159,7 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
                 val list = call.argument<List<Map<String, Any?>>>("configs") ?: emptyList()
                 for (m in list) {
                     val cfg = parseCfg(m) ?: continue
-                    val prev = configs.put(cfg.id, cfg)
-                    if (prev != cfg) {
-                        pools.remove(cfg.id)?.closeAll()
-                    }
+                    configs.putIfAbsent(cfg.id, cfg)
                 }
                 result.success(null)
             }
@@ -332,15 +329,26 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
     fun openFileForDataSource(serverId: String, rawPath: String): File? {
         val cfg = configs[serverId] ?: return null
         val relPath = normalizeShareRelativePath(cfg, rawPath)
-        val share = getOrCreatePool(serverId).getDataShare()
-        return share.openFile(
-            relPath,
-            EnumSet.of(AccessMask.GENERIC_READ),
-            null,
-            SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OPEN,
-            null
-        )
+        return try {
+            getOrCreatePool(serverId).getDataShare().openFile(
+                relPath,
+                EnumSet.of(AccessMask.GENERIC_READ),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                null
+            )
+        } catch (_: Throwable) {
+            invalidateShare(serverId)
+            getOrCreatePool(serverId).getDataShare().openFile(
+                relPath,
+                EnumSet.of(AccessMask.GENERIC_READ),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                null
+            )
+        }
     }
 
     fun readRange(serverId: String, rawPath: String, offset: Long, length: Int): ByteArray? {
@@ -411,50 +419,32 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
         }
     }
 
-    fun streamRangeTo(
-        serverId: String,
-        rawPath: String,
+    fun streamOpenedRangeTo(
+        file: File,
         start: Long,
         end: Long,
         out: OutputStream,
-    ): Boolean {
-        val cfg = configs[serverId] ?: return false
-        val relPath = normalizeShareRelativePath(cfg, rawPath)
-        val file = try {
-            getOrCreatePool(serverId).getDataShare().openFile(
-                relPath,
-                EnumSet.of(AccessMask.GENERIC_READ),
-                null,
-                SMB2ShareAccess.ALL,
-                SMB2CreateDisposition.FILE_OPEN,
-                null
-            )
-        } catch (_: Throwable) {
-            return false
-        }
+    ) {
         try {
             var offset = start
-            val buf = ByteArray(256 * 1024)
+            val buf = ByteArray(128 * 1024)
             while (offset <= end) {
                 val toRead = min(buf.size.toLong(), end - offset + 1).toInt()
                 val n = try {
                     file.read(buf, offset, 0, toRead)
                 } catch (_: Throwable) {
-                    return true
+                    break
                 }
                 if (n <= 0) break
                 try {
                     out.write(buf, 0, n)
+                    out.flush()
                 } catch (_: Throwable) {
                     // 客户端（如 FFmpeg/mpv seek 时）主动断开 Socket，属正常行为
-                    return true
+                    break
                 }
                 offset += n
             }
-            try {
-                out.flush()
-            } catch (_: Throwable) {}
-            return true
         } finally {
             try { file.close() } catch (_: Throwable) {}
         }

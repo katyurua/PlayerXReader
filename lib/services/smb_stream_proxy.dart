@@ -162,26 +162,7 @@ class SmbStreamProxy {
           ],
         }).catchError((_) {}));
       }
-    } else if (!isWebDav && Platform.isAndroid) {
-      final srv = SmbService.instance.getConfig(serverId);
-      if (srv != null) {
-        unawaited(_nativeSmbChannel.invokeMethod('syncSmbConfigs', {
-          'configs': [
-            {
-              'id': srv.id,
-              'host': srv.host,
-              'port': srv.port,
-              'share': srv.share,
-              'username': srv.username,
-              'password': srv.password,
-              'domain': srv.domain,
-              'seal': srv.requireEncryption,
-              'timeoutSec': 30,
-            }
-          ],
-        }).catchError((_) {}));
-      }
-    }
+
     return 'http://127.0.0.1:$activePort/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$previewParam$protoParam';
   }
 

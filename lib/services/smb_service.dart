@@ -40,6 +40,16 @@ class SmbService {
     await _channel.invokeMethod('connect', {'config': cfgMap});
   }
 
+  void registerConfig(SmbServerConfig config) {
+    final existed = _configs.containsKey(config.id);
+    _configs[config.id] = config;
+    if (!existed) {
+      _toNativeConfigMap(config).then((m) {
+        _channel.invokeMethod('syncSmbConfigs', {'configs': [m]}).catchError((_) {});
+      });
+    }
+  }
+
   SmbServerConfig? getConfig(String serverId) => _configs[serverId];
 
   Future<List<String>> listShares(SmbServerConfig config) async {

@@ -224,11 +224,25 @@ class NativeHttpProxyHandler(
                 isRange = true
             }
 
+            val openedSmbFile = if (method != "HEAD" && proto == "smb" && nativeSmbHandler != null && nativeSmbHandler.isReadyFor(serverId)) {
+                try {
+                    nativeSmbHandler.openFileForDataSource(serverId, smbPath)
+                } catch (_: Throwable) {
+                    null
+                }
+            } else null
+
+            if (method != "HEAD" && proto == "smb" && nativeSmbHandler != null && nativeSmbHandler.isReadyFor(serverId) && openedSmbFile == null) {
+                writeSimpleResponse(out, 502, "text/plain", "SMB open failed".toByteArray())
+                return
+            }
+
             val contentLength = end - start + 1
             val statusLine = if (isRange) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
+            val mimeType = guessMime(smbPath)
             val hdr = StringBuilder()
                 .append(statusLine).append("\r\n")
-                .append("Content-Type: application/octet-stream\r\n")
+                .append("Content-Type: ").append(mimeType).append("\r\n")
                 .append("Accept-Ranges: bytes\r\n")
                 .append("Content-Length: ").append(contentLength).append("\r\n")
             if (isRange) {
@@ -240,8 +254,8 @@ class NativeHttpProxyHandler(
 
             if (method == "HEAD") return
 
-            if (proto == "smb" && nativeSmbHandler != null && nativeSmbHandler.isReadyFor(serverId)) {
-                nativeSmbHandler.streamRangeTo(serverId, smbPath, start, end, out)
+            if (openedSmbFile != null && nativeSmbHandler != null) {
+                nativeSmbHandler.streamOpenedRangeTo(openedSmbFile, start, end, out)
                 return
             }
 
@@ -379,6 +393,22 @@ class NativeHttpProxyHandler(
         out.write(hdr.toByteArray())
         if (body.isNotEmpty()) out.write(body)
         out.flush()
+    }
+
+
+    private fun guessMime(path: String): String {
+        val lower = path.lowercase()
+        return when {
+            lower.endsWith(".mp4") || lower.endsWith(".m4v") -> "video/mp4"
+            lower.endsWith(".mkv") -> "video/x-matroska"
+            lower.endsWith(".webm") -> "video/webm"
+            lower.endsWith(".avi") -> "video/x-msvideo"
+            lower.endsWith(".mov") -> "video/quicktime"
+            lower.endsWith(".ts") || lower.endsWith(".m2ts") -> "video/mp2t"
+            lower.endsWith(".mp3") -> "audio/mpeg"
+            lower.endsWith(".flac") -> "audio/flac"
+            else -> "application/octet-stream"
+        }
     }
 
     private fun parseQuery(q: String): Map<String, String> {

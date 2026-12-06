@@ -66,6 +66,8 @@ class RemoteServerRepository {
   void prepareForUse(SmbServerConfig server) {
     if (server.isWebDav) {
       WebDavService.instance.registerConfig(server);
+    } else if (server.share.isNotEmpty()) {
+      SmbService.instance.registerConfig(server);
     }
   }
 
