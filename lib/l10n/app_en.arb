@@ -814,7 +814,7 @@
   "viewAllLicensesBtn": "View All Third-Party Licenses",
   "aboutVersion": "Version: 1.0.3",
   "aboutSummary": "Lightweight Android local, SMB 2.0/3.0/3.1.1 & WebDAV media and comic player.",
-  "aboutKernel": "Engines: libmpv (media_kit) + smbj (Native SMB2/3)",
+  "aboutKernel": "Engines: libmpv (media_kit) + libsmb2 (dart_smb2)",
   "licensePrefix": "License: {lic}",
   "@licensePrefix": {
     "placeholders": {
@@ -869,7 +869,7 @@
     }
   },
   "thumbNativeTitle": "Experimental: Android Native Thumbnails (MediaMetadataRetriever)",
-  "thumbNativeSub": "Single-open via smbj (SmbMediaDataSource) returning duration & 50% 320p frame; auto-falls back to FFmpeg",
+  "thumbNativeSub": "Single-open extraction returning both duration and 50% 320p frame in memory; auto-falls back to FFmpeg",
   "thumbDebugTitle": "Thumbnail Debug Overlay",
   "thumbDebugSub": "Show translucent gray HUD with live thumbnail extraction stats and logs in file browser",
   "thumbDebugLine1": "Queue:{q} Active:{active} | RAM:{mem} Disk:{disk}",

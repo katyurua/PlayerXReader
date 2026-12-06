@@ -66,8 +66,6 @@ class RemoteServerRepository {
   void prepareForUse(SmbServerConfig server) {
     if (server.isWebDav) {
       WebDavService.instance.registerConfig(server);
-    } else if (server.share.isNotEmpty) {
-      SmbService.instance.registerConfig(server);
     }
   }
 
@@ -120,12 +118,9 @@ class RemoteServerRepository {
         length: length,
       );
     }
-    return SmbService.instance.readFileRange(
-      item.smbServerId!,
-      item.path,
-      offset: offset,
-      length: length,
-    );
+    final pool = SmbService.instance.getCachedPool(item.smbServerId!);
+    if (pool == null) throw StateError('SMB not connected');
+    return pool.readFileRange(item.path, offset: offset, length: length);
   }
 
 

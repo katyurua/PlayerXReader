@@ -165,6 +165,106 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                     ],
                   ),
                 ),
+                Container(
+                  margin: const EdgeInsets.only(top: 16, bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.amber.withValues(alpha: 0.45)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.science_rounded, size: 18, color: Colors.amber),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          context.l10n.experimentalSectionTitle,
+                          style: const TextStyle(
+                            color: Colors.amber,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.amber,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          context.l10n.experimentalBadge,
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Card(
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        secondary: const Icon(Icons.science_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expNativeSmbTitle),
+                        subtitle: Text(context.l10n.expNativeSmbSub),
+                        value: _settings.expNativeSmbEnabled,
+                        onChanged: (v) => _update(_settings.copyWith(expNativeSmbEnabled: v)),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.bolt_rounded, color: Colors.amber),
+                        title: Text(context.l10n.expProxyOptTitle),
+                        subtitle: Text(context.l10n.expProxyOptSub),
+                        value: _settings.expProxyOptEnabled,
+                        onChanged: (v) => _update(_settings.copyWith(expProxyOptEnabled: v)),
+                      ),
+                      if (_settings.expProxyOptEnabled) ...[
+                        const Divider(height: 1),
+                        ListTile(
+                          title: Text(context.l10n.expProxyModeTitle),
+                          subtitle: Text(
+                            _settings.expProxyMode == ExpProxyMode.nativeProxy
+                                ? context.l10n.expProxyModeThroughput
+                                : context.l10n.expProxyModeLowLatency,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final chosen = await showModalBottomSheet<ExpProxyMode>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: [
+                                    ListTile(
+                                      title: Text(context.l10n.expProxyModeLowLatency),
+                                      subtitle: Text(context.l10n.expProxyModeLowLatencySub, style: const TextStyle(fontSize: 12)),
+                                      trailing: _settings.expProxyMode == ExpProxyMode.isolateProxy ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpProxyMode.isolateProxy),
+                                    ),
+                                    ListTile(
+                                      title: Text(context.l10n.expProxyModeThroughput),
+                                      subtitle: Text(context.l10n.expProxyModeThroughputSub, style: const TextStyle(fontSize: 12)),
+                                      trailing: _settings.expProxyMode == ExpProxyMode.nativeProxy ? const Icon(Icons.check) : null,
+                                      onTap: () => Navigator.pop(ctx, ExpProxyMode.nativeProxy),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(_settings.copyWith(expProxyMode: chosen));
+                            }
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ],
             ),
     );

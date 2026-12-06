@@ -184,6 +184,12 @@ class StreamingZipReader implements ComicPageSource {
       if (item.sourceType == MediaSourceType.local) {
         final st = await File(item.path).stat();
         return st.modified.millisecondsSinceEpoch;
+      } else {
+        final pool = SmbService.instance.getCachedPool(item.smbServerId!);
+        if (pool != null) {
+          final st = await pool.stat(item.path);
+          return st.modified.millisecondsSinceEpoch;
+        }
       }
     } catch (_) {}
     return 0;

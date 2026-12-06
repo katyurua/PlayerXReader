@@ -1,96 +1,72 @@
-import 'dart:typed_data';
-
-import 'package:flutter/services.dart';
-
+import 'package:dart_smb2/dart_smb2.dart';
 import '../models/browser_item.dart';
 import '../models/smb_server.dart';
 import '../models/smb_settings.dart';
 
-/// 统一基于 Android 原生 smbj 引擎的 SMB 客户端服务：
-/// 所有共享枚举、目录列表、连接池与并发文件读写均通过原生 MethodChannel 执行。
 class SmbService {
   SmbService._();
   static final SmbService instance = SmbService._();
 
-  static const MethodChannel _channel = MethodChannel(
-    'com.katyurua.playerxreader/native_smb',
-  );
-
+  final Map<String, Smb2Pool> _pools = {};
   final Map<String, SmbServerConfig> _configs = {};
 
-  Future<Map<String, dynamic>> _toNativeConfigMap(SmbServerConfig config) async {
-    final s = await SmbSettings.load();
-    return {
-      'id': config.id,
-      'host': config.host,
-      'port': config.port,
-      'share': config.share,
-      'username': config.username,
-      'password': config.password,
-      'domain': config.domain,
-      'seal': config.requireEncryption || s.defaultSeal,
-      'timeoutSec': s.timeoutSeconds,
-      'workers': s.workers,
-    };
-  }
+  Future<Smb2Pool> getPool(SmbServerConfig config) async {
+    final existing = _pools[config.id];
+    if (existing != null) return existing;
 
-  Future<void> ensureConnected(SmbServerConfig config) async {
+    final smbSettings = await SmbSettings.load();
+    final hostWithPort =
+        config.port == 445 ? config.host : '${config.host}:${config.port}';
+    final pool = await Smb2Pool.connect(
+      host: hostWithPort,
+      share: config.share,
+      user: config.username.isEmpty ? 'guest' : config.username,
+      password: config.password,
+      domain: config.domain.isEmpty ? null : config.domain,
+      seal: config.requireEncryption || smbSettings.defaultSeal,
+      workers: smbSettings.workers,
+      timeout: Duration(seconds: smbSettings.timeoutSeconds),
+    );
+    _pools[config.id] = pool;
     _configs[config.id] = config;
-    final cfgMap = await _toNativeConfigMap(config);
-    await _channel.invokeMethod('connect', {'config': cfgMap});
+    return pool;
   }
 
-  void registerConfig(SmbServerConfig config) {
-    final existed = _configs.containsKey(config.id);
-    _configs[config.id] = config;
-    if (!existed) {
-      _toNativeConfigMap(config).then((m) {
-        _channel.invokeMethod('syncSmbConfigs', {'configs': [m]}).catchError((_) {});
-      });
-    }
-  }
-
+  Smb2Pool? getCachedPool(String serverId) => _pools[serverId];
   SmbServerConfig? getConfig(String serverId) => _configs[serverId];
 
   Future<List<String>> listShares(SmbServerConfig config) async {
-    final cfgMap = await _toNativeConfigMap(config);
-    final raw = await _channel.invokeListMethod<dynamic>(
-      'listShares',
-      {'config': cfgMap},
+    final hostWithPort =
+        config.port == 445 ? config.host : '${config.host}:${config.port}';
+    final shares = await Smb2Pool.listSharesOn(
+      host: hostWithPort,
+      user: config.username.isEmpty ? 'guest' : config.username,
+      password: config.password,
+      domain: config.domain.isEmpty ? null : config.domain,
     );
-    if (raw == null) return const [];
-    return raw.map((e) => '$e').where((e) => e.isNotEmpty).toList();
+    return shares
+        .where((s) => !s.name.endsWith(r'$'))
+        .map((s) => s.name)
+        .toList();
   }
 
   Future<List<BrowserItem>> listDirectory(
     SmbServerConfig config,
     String relativePath,
   ) async {
-    await ensureConnected(config);
-    final rawList = await _channel.invokeListMethod<dynamic>(
-      'listDirectory',
-      {
-        'serverId': config.id,
-        'path': relativePath,
-      },
-    );
-    if (rawList == null) return const [];
+    final pool = await getPool(config);
+    final entries = await pool.listDirectory(relativePath);
     final items = <BrowserItem>[];
-    for (final raw in rawList) {
-      if (raw is! Map) continue;
-      final name = raw['name'] as String? ?? '';
-      if (name.isEmpty || name == '.' || name == '..') continue;
-      final isDir = raw['isDirectory'] as bool? ?? false;
-      final size = (raw['size'] as num?)?.toInt() ?? 0;
-      final modMs = (raw['modifiedMs'] as num?)?.toInt() ?? 0;
+    for (final entry in entries) {
+      if (entry.name == '.' || entry.name == '..') continue;
       final childPath =
-          relativePath.isEmpty ? name : '$relativePath/$name';
+          relativePath.isEmpty ? entry.name : '$relativePath/${entry.name}';
       final item = BrowserItem(
-        name: name,
+        name: entry.name,
         path: childPath,
-        isDirectory: isDir,
-        size: size,
-        modified: modMs > 0 ? DateTime.fromMillisecondsSinceEpoch(modMs) : null,
+        isDirectory: entry.isDirectory,
+        size: entry.size,
+        modified: entry.stat.modified,
         sourceType: MediaSourceType.smb,
         smbServerId: config.id,
       );
@@ -101,32 +77,31 @@ class SmbService {
     return items;
   }
 
-  Future<Uint8List> readFileRange(
+  Future<void> downloadToFile(
     String serverId,
-    String smbPath, {
-    required int offset,
-    required int length,
+    String smbPath,
+    String destPath, {
+    void Function(int received, int total)? onProgress,
   }) async {
-    if (length <= 0) return Uint8List(0);
-    final res = await _channel.invokeMethod<Uint8List>(
-      'readFileRange',
-      {
-        'serverId': serverId,
-        'path': smbPath,
-        'offset': offset,
-        'length': length,
-      },
-    );
-    return res ?? Uint8List(0);
+    final pool = _pools[serverId];
+    if (pool == null) throw StateError('SMB not connected');
+    await pool.downloadToFile(smbPath, destPath, onProgress: onProgress);
   }
 
   Future<void> disconnect(String serverId) async {
+    final pool = _pools.remove(serverId);
     _configs.remove(serverId);
-    await _channel.invokeMethod('disconnect', {'serverId': serverId});
+    if (pool != null) {
+      await pool.disconnect();
+    }
   }
 
   Future<void> disconnectAll() async {
+    final pools = _pools.values.toList();
+    _pools.clear();
     _configs.clear();
-    await _channel.invokeMethod('disconnect', {'serverId': ''});
+    for (final pool in pools) {
+      await pool.disconnect();
+    }
   }
 }

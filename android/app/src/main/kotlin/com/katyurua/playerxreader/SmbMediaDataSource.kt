@@ -53,6 +53,7 @@ class SmbMediaDataSource(
             // 尝试重连一次
             try { fileHandle?.close() } catch (_: Throwable) {}
             fileHandle = null
+            smbHandler.invalidateShare(serverId)
             val f = ensureOpen()
             total = 0
             while (total < toRead) {
