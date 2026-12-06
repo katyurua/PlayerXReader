@@ -359,7 +359,6 @@ class SmbStreamProxy {
           lower.endsWith('.m4v') ||
           lower.endsWith('.mov')) {
         await _prewarmMp4(
-          pool,
           serverId,
           smbPath,
           head,
@@ -368,7 +367,6 @@ class SmbStreamProxy {
         );
       } else if (lower.endsWith('.mkv') || lower.endsWith('.webm')) {
         await _prewarmMkv(
-          pool,
           serverId,
           smbPath,
           head,
@@ -392,7 +390,7 @@ class SmbStreamProxy {
       steps++;
       final header = offset + 16 <= head.length
           ? Uint8List.sublistView(head, offset, offset + 16)
-          : await _readSlice(pool, serverId, smbPath, offset, 16, totalSize, webDavConfig: webDavConfig);
+          : await _readSlice(serverId, smbPath, offset, 16, totalSize, webDavConfig: webDavConfig);
       if (header.length < 8) break;
 
       final bd = ByteData.sublistView(header);
@@ -408,7 +406,7 @@ class SmbStreamProxy {
 
       if (type == 'moov') {
         final warmLen = min(boxSize, 512 * 1024);
-        await _readSlice(pool, serverId, smbPath, offset, warmLen, totalSize, webDavConfig: webDavConfig);
+        await _readSlice(serverId, smbPath, offset, warmLen, totalSize, webDavConfig: webDavConfig);
         break;
       }
       offset += boxSize;
@@ -465,7 +463,6 @@ class SmbStreamProxy {
           final absCues = segmentDataStart + cuesOffset;
           if (absCues >= 0 && absCues < totalSize) {
             await _readSlice(
-              pool,
               serverId,
               smbPath,
               absCues,
@@ -600,7 +597,7 @@ class SmbStreamProxy {
         return;
       }
 
-      final totalSize = sizeParam ?? (pool != null ? (await pool.stat(smbPath)).size : 0);
+      final totalSize = sizeParam ?? 0;
       final mime = _guessMimeType(smbPath);
       final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
 
