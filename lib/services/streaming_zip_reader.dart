@@ -82,9 +82,14 @@ class StreamingZipReader implements ComicPageSource {
   static final Set<String> knownNonComicKeys = {};
 
   final _memCache = LinkedHashMap<int, Uint8List>();
+  int _memBytes = 0;
   final _inFlight = <int, Future<({Uint8List? bytes, String? error})>>{};
   final Map<int, double> pageRatios = {};
   static const int _maxMemPages = 40;
+  static const int _maxMemBytes = 200 * 1024 * 1024;
+  int _activePrefetchCenter = -1;
+  Timer? _silentPrefetchTimer;
+  bool _silentPrefetchRunning = false;
 
   int prefetchCount = 1;
   int maxCacheBytes = 1024 * 1024 * 1024;
@@ -106,6 +111,7 @@ class StreamingZipReader implements ComicPageSource {
     maxCacheBytes = settings.cacheSizeMb * 1024 * 1024;
     if (changed) {
       _memCache.clear();
+      _memBytes = 0;
       pageRatios.clear();
     }
   }
@@ -447,11 +453,16 @@ class StreamingZipReader implements ComicPageSource {
   }
 
   void _putMem(int index, Uint8List data) {
-    _memCache.remove(index);
-    if (_memCache.length >= _maxMemPages) {
-      _memCache.remove(_memCache.keys.first);
+    final prev = _memCache.remove(index);
+    if (prev != null) _memBytes -= prev.length;
+    while ((_memCache.length >= _maxMemPages ||
+            _memBytes + data.length > _maxMemBytes) &&
+        _memCache.isNotEmpty) {
+      final evicted = _memCache.remove(_memCache.keys.first);
+      if (evicted != null) _memBytes -= evicted.length;
     }
     _memCache[index] = data;
+    _memBytes += data.length;
     if (!pageRatios.containsKey(index)) {
       final r = _parseImageAspectRatio(data);
       if (r != null && r > 0.05 && r < 20.0) {
@@ -679,23 +690,50 @@ class StreamingZipReader implements ComicPageSource {
   }
 
   void _prefetchAround(int index) {
-    for (int i = 1; i <= prefetchCount; i++) {
-      final next = index + i;
-      if (next >= 0 &&
-          next < entries.length &&
-          !_memCache.containsKey(next) &&
-          !_inFlight.containsKey(next)) {
-        getPage(next, prefetchNeighbors: false);
+    _activePrefetchCenter = index;
+    // Tier 1 (高优先级): 立即预取相邻 ±1 页
+    for (final adj in [index + 1, index - 1]) {
+      if (adj >= 0 &&
+          adj < entries.length &&
+          !_memCache.containsKey(adj) &&
+          !_inFlight.containsKey(adj)) {
+        unawaited(getPage(adj, prefetchNeighbors: false).catchError((_) => null));
       }
     }
-    final prev = index - 1;
-    if (prev >= 0 && !_memCache.containsKey(prev) && !_inFlight.containsKey(prev)) {
-      getPage(prev, prefetchNeighbors: false);
+    // Tier 2 (后台静默低优先级): 停留 120ms 后串行预取后续 3-5 页，翻页即自动让路
+    _silentPrefetchTimer?.cancel();
+    _silentPrefetchTimer = Timer(const Duration(milliseconds: 120), () {
+      unawaited(_runSilentPrefetch(index));
+    });
+  }
+
+  Future<void> _runSilentPrefetch(int center) async {
+    if (_silentPrefetchRunning || center != _activePrefetchCenter) return;
+    _silentPrefetchRunning = true;
+    try {
+      final ahead = max(prefetchCount, 4).clamp(1, 6);
+      for (int i = 2; i <= ahead; i++) {
+        if (center != _activePrefetchCenter || _raf == null && item.sourceType == MediaSourceType.local) {
+          break;
+        }
+        final target = center + i;
+        if (target < 0 || target >= entries.length) break;
+        if (_memCache.containsKey(target) || _inFlight.containsKey(target)) {
+          continue;
+        }
+        await getPage(target, prefetchNeighbors: false).catchError((_) => null);
+      }
+    } finally {
+      _silentPrefetchRunning = false;
     }
   }
 
   Future<void> close() async {
+    _activePrefetchCenter = -1;
+    _silentPrefetchTimer?.cancel();
+    _silentPrefetchTimer = null;
     _memCache.clear();
+    _memBytes = 0;
     _inFlight.clear();
     await _raf?.close();
     _raf = null;

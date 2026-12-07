@@ -18,7 +18,11 @@ import java.io.OutputStream
 import java.util.EnumSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.ArrayDeque
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
 /**
@@ -62,6 +66,114 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
     private val executor = Executors.newCachedThreadPool()
     private val configs = ConcurrentHashMap<String, SmbServerCfg>()
     private val shares = ConcurrentHashMap<String, PooledShare>()
+
+    private class CachedFileHandle(
+        val file: com.hierynomus.smbj.share.File,
+        var lastUsedMs: Long,
+    )
+
+    private class PipeChunk(
+        val buf: ByteArray,
+        val len: Int,
+    )
+
+    private val filePoolLock = Any()
+    private val filePool = LinkedHashMap<String, ArrayDeque<CachedFileHandle>>(16, 0.75f, true)
+    private val maxPooledFiles = 8
+    private val fileHandleTtlMs = 15_000L
+
+    private fun borrowFile(serverId: String, rawPath: String): Pair<String, com.hierynomus.smbj.share.File>? {
+        val cfg = configs[serverId] ?: return null
+        val relPath = normalizeShareRelativePath(cfg, rawPath)
+        val poolKey = "$serverId|$relPath"
+        val now = System.currentTimeMillis()
+        synchronized(filePoolLock) {
+            pruneExpiredFilesLocked(now)
+            val deque = filePool[poolKey]
+            while (deque != null && deque.isNotEmpty()) {
+                val entry = deque.removeLast()
+                if (now - entry.lastUsedMs <= fileHandleTtlMs) {
+                    return poolKey to entry.file
+                }
+                try { entry.file.close() } catch (_: Throwable) {}
+            }
+        }
+        val share = getOrConnectShare(serverId) ?: return null
+        val opened = share.openFile(
+            relPath,
+            EnumSet.of(AccessMask.GENERIC_READ),
+            null,
+            SMB2ShareAccess.ALL,
+            SMB2CreateDisposition.FILE_OPEN,
+            null
+        )
+        return poolKey to opened
+    }
+
+    private fun releaseFile(poolKey: String, file: com.hierynomus.smbj.share.File, broken: Boolean) {
+        if (broken) {
+            try { file.close() } catch (_: Throwable) {}
+            return
+        }
+        val now = System.currentTimeMillis()
+        synchronized(filePoolLock) {
+            pruneExpiredFilesLocked(now)
+            var total = 0
+            for (d in filePool.values) total += d.size
+            while (total >= maxPooledFiles && filePool.isNotEmpty()) {
+                val oldestKey = filePool.keys.firstOrNull() ?: break
+                val dq = filePool[oldestKey]
+                if (dq != null && dq.isNotEmpty()) {
+                    val evicted = dq.removeFirst()
+                    try { evicted.file.close() } catch (_: Throwable) {}
+                    total--
+                    if (dq.isEmpty()) filePool.remove(oldestKey)
+                } else {
+                    filePool.remove(oldestKey)
+                }
+            }
+            val deque = filePool.getOrPut(poolKey) { ArrayDeque() }
+            deque.addLast(CachedFileHandle(file, now))
+        }
+    }
+
+    private fun pruneExpiredFilesLocked(now: Long) {
+        val it = filePool.entries.iterator()
+        while (it.hasNext()) {
+            val dq = it.next().value
+            while (dq.isNotEmpty() && now - dq.peekFirst().lastUsedMs > fileHandleTtlMs) {
+                try { dq.removeFirst().file.close() } catch (_: Throwable) {}
+            }
+            if (dq.isEmpty()) it.remove()
+        }
+    }
+
+    private fun closePooledFilesForServer(serverId: String) {
+        val prefix = "$serverId|"
+        synchronized(filePoolLock) {
+            val it = filePool.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                if (e.key.startsWith(prefix)) {
+                    while (e.value.isNotEmpty()) {
+                        try { e.value.removeFirst().file.close() } catch (_: Throwable) {}
+                    }
+                    it.remove()
+                }
+            }
+        }
+    }
+
+    private fun clearAllPooledFiles() {
+        synchronized(filePoolLock) {
+            for (dq in filePool.values) {
+                while (dq.isNotEmpty()) {
+                    try { dq.removeFirst().file.close() } catch (_: Throwable) {}
+                }
+            }
+            filePool.clear()
+        }
+    }
 
     @Volatile
     var enabled: Boolean = false
@@ -146,6 +258,7 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
     }
 
     fun invalidateShare(serverId: String) {
+        closePooledFilesForServer(serverId)
         shares.remove(serverId)?.closeQuietly()
     }
 
@@ -189,17 +302,9 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
     }
 
     fun readRange(serverId: String, rawPath: String, offset: Long, length: Int): ByteArray? {
-        val cfg = configs[serverId] ?: return null
-        val relPath = normalizeShareRelativePath(cfg, rawPath)
-        val share = getOrConnectShare(serverId) ?: return null
-        val file = share.openFile(
-            relPath,
-            EnumSet.of(AccessMask.GENERIC_READ),
-            null,
-            SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OPEN,
-            null
-        )
+        val borrowed = borrowFile(serverId, rawPath) ?: return null
+        val (poolKey, file) = borrowed
+        var broken = false
         return try {
             val buf = ByteArray(length)
             var totalRead = 0
@@ -209,8 +314,11 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
                 totalRead += n
             }
             if (totalRead == length) buf else buf.copyOf(totalRead)
+        } catch (e: Throwable) {
+            broken = true
+            throw e
         } finally {
-            try { file.close() } catch (_: Throwable) {}
+            releaseFile(poolKey, file, broken)
         }
     }
 
@@ -221,40 +329,98 @@ class NativeSmbHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHan
         end: Long,
         out: OutputStream,
     ): Boolean {
-        val cfg = configs[serverId] ?: return false
         return try {
-            val relPath = normalizeShareRelativePath(cfg, rawPath)
-            val share = getOrConnectShare(serverId) ?: return false
-            val file = share.openFile(
-                relPath,
-                EnumSet.of(AccessMask.GENERIC_READ),
-                null,
-                SMB2ShareAccess.ALL,
-                SMB2CreateDisposition.FILE_OPEN,
-                null
-            )
+            val borrowed = borrowFile(serverId, rawPath) ?: return false
+            val (poolKey, file) = borrowed
+            val totalBytes = end - start + 1
+            var smbBroken = false
             try {
-                var offset = start
-                val buf = ByteArray(256 * 1024)
-                while (offset <= end) {
-                    val toRead = min(buf.size.toLong(), end - offset + 1).toInt()
-                    val n = file.read(buf, offset, 0, toRead)
-                    if (n <= 0) break
-                    out.write(buf, 0, n)
-                    offset += n
+                if (totalBytes <= 512L * 1024) {
+                    var offset = start
+                    val buf = ByteArray(256 * 1024)
+                    while (offset <= end) {
+                        val toRead = min(buf.size.toLong(), end - offset + 1).toInt()
+                        val n = try {
+                            file.read(buf, offset, 0, toRead)
+                        } catch (e: Throwable) {
+                            smbBroken = true
+                            throw e
+                        }
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        offset += n
+                    }
+                    out.flush()
+                    true
+                } else {
+                    // 异步流水线双缓冲：后台线程预读 SMB 块入队，当前线程并发写入本地 Socket
+                    val queue = ArrayBlockingQueue<PipeChunk>(2)
+                    val cancelled = AtomicBoolean(false)
+                    val producerDone = CountDownLatch(1)
+                    var producerSmbError: Throwable? = null
+
+                    executor.execute {
+                        try {
+                            var offset = start
+                            val chunkSize = 256 * 1024L
+                            while (offset <= end && !cancelled.get()) {
+                                val toRead = min(chunkSize, end - offset + 1).toInt()
+                                val buf = ByteArray(toRead)
+                                var readTotal = 0
+                                while (readTotal < toRead && !cancelled.get()) {
+                                    val n = file.read(buf, offset + readTotal, readTotal, toRead - readTotal)
+                                    if (n <= 0) break
+                                    readTotal += n
+                                }
+                                if (readTotal <= 0) break
+                                val chunk = PipeChunk(buf, readTotal)
+                                while (!cancelled.get()) {
+                                    if (queue.offer(chunk, 150, TimeUnit.MILLISECONDS)) break
+                                }
+                                offset += readTotal
+                            }
+                            while (!cancelled.get()) {
+                                if (queue.offer(PipeChunk(ByteArray(0), -1), 150, TimeUnit.MILLISECONDS)) break
+                            }
+                        } catch (e: Throwable) {
+                            producerSmbError = e
+                            smbBroken = true
+                            queue.offer(PipeChunk(ByteArray(0), -1))
+                        } finally {
+                            producerDone.countDown()
+                        }
+                    }
+
+                    try {
+                        while (true) {
+                            val chunk = queue.take()
+                            if (chunk.len < 0) break
+                            out.write(chunk.buf, 0, chunk.len)
+                        }
+                        out.flush()
+                        producerSmbError == null
+                    } catch (_: Throwable) {
+                        cancelled.set(true)
+                        queue.clear()
+                        false
+                    } finally {
+                        cancelled.set(true)
+                        queue.clear()
+                        try { producerDone.await(5, TimeUnit.SECONDS) } catch (_: Throwable) {}
+                    }
                 }
-                out.flush()
-                true
             } finally {
-                try { file.close() } catch (_: Throwable) {}
+                releaseFile(poolKey, file, smbBroken)
             }
         } catch (_: Throwable) {
+            closePooledFilesForServer(serverId)
             shares.remove(serverId)?.closeQuietly()
             false
         }
     }
 
     private fun clearAllShares() {
+        clearAllPooledFiles()
         val all = shares.values.toList()
         shares.clear()
         for (ps in all) {

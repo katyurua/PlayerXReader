@@ -130,143 +130,183 @@ class NativeHttpProxyHandler(
     private fun handleClient(socket: Socket) {
         try {
             socket.tcpNoDelay = true
+            socket.soTimeout = 30_000
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-            val requestLine = reader.readLine() ?: return
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) return
-            val method = parts[0].uppercase()
-            val rawTarget = parts[1]
-
-            var rangeHeader: String? = null
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (line.isEmpty()) break
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    val name = line.substring(0, colon).trim().lowercase()
-                    if (name == "range") {
-                        rangeHeader = line.substring(colon + 1).trim()
-                    }
-                }
-            }
-
-            val qIdx = rawTarget.indexOf('?')
-            val path = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
-            val query = if (qIdx >= 0) parseQuery(rawTarget.substring(qIdx + 1)) else emptyMap()
             val out = BufferedOutputStream(socket.getOutputStream(), 65536)
 
-            if (path == "/comic_view" || path == "/comic_page") {
-                val res = invokeDartFetch(mapOf("type" to path, "query" to query))
-                if (res == null) {
-                    writeSimpleResponse(out, 502, "text/plain", "Native proxy fetch failed".toByteArray())
-                    return
+            while (!socket.isClosed && serverSocket != null) {
+                var requestLine: String? = reader.readLine()
+                while (requestLine != null && requestLine.isEmpty()) {
+                    requestLine = reader.readLine()
                 }
-                val status = (res["status"] as? Number)?.toInt() ?: 200
-                val contentType = res["contentType"] as? String ?: "application/octet-stream"
-                val body = res["bytes"] as? ByteArray ?: ByteArray(0)
-                writeSimpleResponse(out, status, contentType, body)
-                return
-            }
+                if (requestLine == null) break
+                val parts = requestLine.split(" ")
+                if (parts.size < 2) break
+                val method = parts[0].uppercase()
+                val rawTarget = parts[1]
+                val httpVersion = if (parts.size >= 3) parts[2].uppercase() else "HTTP/1.1"
 
-            if (path != "/stream") {
-                writeSimpleResponse(out, 404, "text/plain", "Not Found".toByteArray())
-                return
-            }
-
-            val proto = query["proto"] ?: "smb"
-            val serverId = query["serverId"] ?: ""
-            val smbPath = query["path"] ?: ""
-            val totalSize = query["size"]?.toLongOrNull() ?: 0L
-            val isThumb = query["thumb"] == "1"
-
-            // WebDAV 原生直通转发（完全绕过 Dart VM）
-            val davCfg = if (proto == "webdav") webDavConfigs[serverId] else null
-            if (davCfg != null && smbPath.isNotEmpty()) {
-                if (proxyWebDavNative(davCfg, smbPath, method, rangeHeader, totalSize, out)) {
-                    return
+                var rangeHeader: String? = null
+                var connectionHeader: String? = null
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        val name = line.substring(0, colon).trim().lowercase()
+                        val value = line.substring(colon + 1).trim()
+                        if (name == "range") {
+                            rangeHeader = value
+                        } else if (name == "connection") {
+                            connectionHeader = value.lowercase()
+                        }
+                    }
                 }
-            }
 
-            if (totalSize <= 0L) {
-                writeSimpleResponse(out, 200, "application/octet-stream", ByteArray(0))
-                return
-            }
-
-            var start = 0L
-            var end = totalSize - 1
-            var isRange = false
-            if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
-                isRange = true
-                val spec = rangeHeader.substring(6).split(",").first().trim()
-                val rp = spec.split("-")
-                if (rp[0].isNotEmpty()) {
-                    start = rp[0].toLongOrNull() ?: 0L
+                val keepAlive = if (httpVersion == "HTTP/1.0") {
+                    connectionHeader == "keep-alive"
+                } else {
+                    connectionHeader != "close"
                 }
-                if (rp.size > 1 && rp[1].isNotEmpty()) {
-                    end = rp[1].toLongOrNull() ?: (totalSize - 1)
-                } else if (rp[0].isEmpty() && rp.size > 1) {
-                    val suffix = rp[1].toLongOrNull() ?: 0L
-                    start = max(0L, totalSize - suffix)
-                    end = totalSize - 1
-                }
-                if (end >= totalSize) end = totalSize - 1
-            }
+                val connHdrVal = if (keepAlive) "keep-alive" else "close"
 
-            if (start > end || start >= totalSize) {
-                val hdr = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$totalSize\r\nConnection: close\r\n\r\n"
-                out.write(hdr.toByteArray())
+                val qIdx = rawTarget.indexOf('?')
+                val path = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
+                val query = if (qIdx >= 0) parseQuery(rawTarget.substring(qIdx + 1)) else emptyMap()
+
+                if (path == "/comic_view" || path == "/comic_page") {
+                    val res = invokeDartFetch(mapOf("type" to path, "query" to query))
+                    if (res == null) {
+                        writeSimpleResponse(out, 502, "text/plain", "Native proxy fetch failed".toByteArray(), false)
+                        break
+                    }
+                    val status = (res["status"] as? Number)?.toInt() ?: 200
+                    val contentType = res["contentType"] as? String ?: "application/octet-stream"
+                    val body = res["bytes"] as? ByteArray ?: ByteArray(0)
+                    writeSimpleResponse(out, status, contentType, body, keepAlive)
+                    if (!keepAlive) break
+                    continue
+                }
+
+                if (path != "/stream") {
+                    writeSimpleResponse(out, 404, "text/plain", "Not Found".toByteArray(), keepAlive)
+                    if (!keepAlive) break
+                    continue
+                }
+
+                val proto = query["proto"] ?: "smb"
+                val serverId = query["serverId"] ?: ""
+                val smbPath = query["path"] ?: ""
+                val totalSize = query["size"]?.toLongOrNull() ?: 0L
+                val isThumb = query["thumb"] == "1"
+
+                // WebDAV 原生直通转发（完全绕过 Dart VM）
+                val davCfg = if (proto == "webdav") webDavConfigs[serverId] else null
+                if (davCfg != null && smbPath.isNotEmpty()) {
+                    val davResult = proxyWebDavNative(davCfg, smbPath, method, rangeHeader, totalSize, out, keepAlive)
+                    if (davResult == 1) {
+                        if (!keepAlive) break
+                        continue
+                    } else if (davResult == -1) {
+                        break
+                    }
+                }
+
+                if (totalSize <= 0L) {
+                    writeSimpleResponse(out, 200, "application/octet-stream", ByteArray(0), keepAlive)
+                    if (!keepAlive) break
+                    continue
+                }
+
+                var start = 0L
+                var end = totalSize - 1
+                var isRange = false
+                if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                    isRange = true
+                    val spec = rangeHeader.substring(6).split(",").first().trim()
+                    val rp = spec.split("-")
+                    if (rp[0].isNotEmpty()) {
+                        start = rp[0].toLongOrNull() ?: 0L
+                    }
+                    if (rp.size > 1 && rp[1].isNotEmpty()) {
+                        end = rp[1].toLongOrNull() ?: (totalSize - 1)
+                    } else if (rp[0].isEmpty() && rp.size > 1) {
+                        val suffix = rp[1].toLongOrNull() ?: 0L
+                        start = max(0L, totalSize - suffix)
+                        end = totalSize - 1
+                    }
+                    if (end >= totalSize) end = totalSize - 1
+                }
+
+                if (start > end || start >= totalSize) {
+                    val hdr = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$totalSize\r\nContent-Length: 0\r\nConnection: $connHdrVal\r\n\r\n"
+                    out.write(hdr.toByteArray())
+                    out.flush()
+                    if (!keepAlive) break
+                    continue
+                }
+
+                if (isThumb && (end - start + 1) > 2L * 1024 * 1024) {
+                    end = start + 2L * 1024 * 1024 - 1
+                    isRange = true
+                }
+
+                val contentLength = end - start + 1
+                val statusLine = if (isRange) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
+                val hdr = StringBuilder()
+                    .append(statusLine).append("\r\n")
+                    .append("Content-Type: application/octet-stream\r\n")
+                    .append("Accept-Ranges: bytes\r\n")
+                    .append("Content-Length: ").append(contentLength).append("\r\n")
+                if (isRange) {
+                    hdr.append("Content-Range: bytes ").append(start).append("-").append(end).append("/").append(totalSize).append("\r\n")
+                }
+                hdr.append("Connection: ").append(connHdrVal).append("\r\n\r\n")
+                out.write(hdr.toString().toByteArray())
                 out.flush()
-                return
-            }
 
-            if (isThumb && (end - start + 1) > 2L * 1024 * 1024) {
-                end = start + 2L * 1024 * 1024 - 1
-                isRange = true
-            }
-
-            val contentLength = end - start + 1
-            val statusLine = if (isRange) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
-            val hdr = StringBuilder()
-                .append(statusLine).append("\r\n")
-                .append("Content-Type: application/octet-stream\r\n")
-                .append("Accept-Ranges: bytes\r\n")
-                .append("Content-Length: ").append(contentLength).append("\r\n")
-            if (isRange) {
-                hdr.append("Content-Range: bytes ").append(start).append("-").append(end).append("/").append(totalSize).append("\r\n")
-            }
-            hdr.append("Connection: close\r\n\r\n")
-            out.write(hdr.toString().toByteArray())
-            out.flush()
-
-            if (method == "HEAD") return
-
-            // 若同时开启功能 5 (Native SMB) 与功能 6 方案 B (Native Proxy)，直接在 Kotlin 线程零跨界吐流
-            if (proto == "smb" && nativeSmbHandler != null && nativeSmbHandler.isReadyFor(serverId)) {
-                if (nativeSmbHandler.streamRangeTo(serverId, smbPath, start, end, out)) {
-                    return
+                if (method == "HEAD") {
+                    if (!keepAlive) break
+                    continue
                 }
-            }
 
-            var offset = start
-            val chunkSize = 256 * 1024L
-            while (offset <= end) {
-                val len = min(chunkSize, end - offset + 1).toInt()
-                val res = invokeDartFetch(
-                    mapOf(
-                        "type" to "/stream_slice",
-                        "serverId" to serverId,
-                        "path" to smbPath,
-                        "proto" to proto,
-                        "size" to totalSize,
-                        "offset" to offset,
-                        "length" to len,
+                // 若同时开启功能 5 (Native SMB) 与功能 6 方案 B (Native Proxy)，直接在 Kotlin 线程零跨界吐流
+                if (proto == "smb" && nativeSmbHandler != null && nativeSmbHandler.isReadyFor(serverId)) {
+                    if (nativeSmbHandler.streamRangeTo(serverId, smbPath, start, end, out)) {
+                        if (!keepAlive) break
+                        continue
+                    } else {
+                        break
+                    }
+                }
+
+                var offset = start
+                val chunkSize = 512 * 1024L
+                var completed = true
+                while (offset <= end) {
+                    val len = min(chunkSize, end - offset + 1).toInt()
+                    val res = invokeDartFetch(
+                        mapOf(
+                            "type" to "/stream_slice",
+                            "serverId" to serverId,
+                            "path" to smbPath,
+                            "proto" to proto,
+                            "size" to totalSize,
+                            "offset" to offset,
+                            "length" to len,
+                        )
                     )
-                ) ?: break
-                val bytes = res["bytes"] as? ByteArray ?: break
-                if (bytes.isEmpty()) break
-                out.write(bytes)
+                    val bytes = res?.get("bytes") as? ByteArray
+                    if (bytes == null || bytes.isEmpty()) {
+                        completed = false
+                        break
+                    }
+                    out.write(bytes)
+                    offset += bytes.size
+                }
+                if (!completed) break
                 out.flush()
-                offset += bytes.size
+                if (!keepAlive) break
             }
         } catch (_: Throwable) {
         } finally {
@@ -276,6 +316,7 @@ class NativeHttpProxyHandler(
         }
     }
 
+    // 返回 1 表示成功且可继续 Keep-Alive，-1 表示需断开连接，0 表示未处理可回退
     private fun proxyWebDavNative(
         cfg: WebDavInfo,
         remotePath: String,
@@ -283,8 +324,10 @@ class NativeHttpProxyHandler(
         rangeHeader: String?,
         totalSize: Long,
         out: BufferedOutputStream,
-    ): Boolean {
+        keepAlive: Boolean,
+    ): Int {
         var conn: HttpURLConnection? = null
+        var headersSent = false
         return try {
             val fullUrl = buildWebDavUrl(cfg.baseUrl, remotePath)
             conn = URL(fullUrl).openConnection() as HttpURLConnection
@@ -318,17 +361,24 @@ class NativeHttpProxyHandler(
                 .append("HTTP/1.1 ").append(code).append(" ").append(conn.responseMessage ?: "OK").append("\r\n")
                 .append("Content-Type: ").append(contentType).append("\r\n")
                 .append("Accept-Ranges: bytes\r\n")
-            if (contentLen >= 0) {
-                hdr.append("Content-Length: ").append(contentLen).append("\r\n")
+            val knownLen = if (contentLen >= 0) {
+                contentLen
             } else if (totalSize > 0 && rangeHeader == null) {
-                hdr.append("Content-Length: ").append(totalSize).append("\r\n")
+                totalSize
+            } else {
+                -1L
+            }
+            val canKeepAlive = keepAlive && (method == "HEAD" || knownLen >= 0)
+            if (knownLen >= 0) {
+                hdr.append("Content-Length: ").append(knownLen).append("\r\n")
             }
             if (contentRange != null) {
                 hdr.append("Content-Range: ").append(contentRange).append("\r\n")
             }
-            hdr.append("Connection: close\r\n\r\n")
+            hdr.append("Connection: ").append(if (canKeepAlive) "keep-alive" else "close").append("\r\n\r\n")
             out.write(hdr.toString().toByteArray())
             out.flush()
+            headersSent = true
 
             if (method != "HEAD") {
                 val stream = BufferedInputStream(conn.inputStream, 65536)
@@ -340,9 +390,9 @@ class NativeHttpProxyHandler(
                 }
                 out.flush()
             }
-            true
+            if (canKeepAlive) 1 else -1
         } catch (_: Throwable) {
-            false
+            if (headersSent) -1 else 0
         } finally {
             conn?.disconnect()
         }
@@ -376,8 +426,15 @@ class NativeHttpProxyHandler(
         return outMap
     }
 
-    private fun writeSimpleResponse(out: BufferedOutputStream, status: Int, mime: String, body: ByteArray) {
-        val hdr = "HTTP/1.1 $status OK\r\nContent-Type: $mime\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+    private fun writeSimpleResponse(
+        out: BufferedOutputStream,
+        status: Int,
+        mime: String,
+        body: ByteArray,
+        keepAlive: Boolean = false,
+    ) {
+        val connVal = if (keepAlive) "keep-alive" else "close"
+        val hdr = "HTTP/1.1 $status OK\r\nContent-Type: $mime\r\nContent-Length: ${body.size}\r\nConnection: $connVal\r\n\r\n"
         out.write(hdr.toByteArray())
         if (body.isNotEmpty()) out.write(body)
         out.flush()
