@@ -28,6 +28,7 @@ jobs:
         with:
           channel: 'stable'
           cache: true
+      - uses: gradle/actions/setup-gradle@v4
       - run: flutter pub get
       - run: flutter build apk --release --split-per-abi --android-skip-build-dependency-validation
       - name: Prepare Release Metadata & Rename APKs
