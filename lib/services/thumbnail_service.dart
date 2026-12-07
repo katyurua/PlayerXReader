@@ -223,6 +223,14 @@ class ThumbnailService {
     _maxWorkers = count.clamp(1, 4);
   }
 
+  void syncSettings(PlaybackSettings ps, BrowserSettings bs) {
+    _maxWorkers = ps.thumbnailConcurrency.clamp(1, 4);
+    _useNativeEngine = ps.thumbNativeEngine;
+    debugOverlayEnabled.value = ps.thumbDebugOverlay;
+    syncExpOptions(bs);
+    _emitDebugStats();
+  }
+
   Future<void> cancelPendingAsync() async {
     cancelPending();
     await FFmpegKit.cancel().catchError((_) {});
@@ -584,6 +592,14 @@ class ThumbnailService {
         _releaseAudioSlot();
       }
       if (bytes != null && bytes.length > 500 && await _isDecodableImage(bytes)) {
+        if (bytes.length > 256 * 1024 && Platform.isAndroid) {
+          bytes = await ComicDownscaleService.instance.compressThumbnailNative(
+                bytes,
+                targetShortEdge: 320,
+                quality: 80,
+              ) ??
+              bytes;
+        }
         _failedKeys.remove(key);
         _putMemory(key, bytes);
         unawaited(_writeToDisk(key, bytes));
@@ -682,10 +698,10 @@ class ThumbnailService {
         _scrollDebounceTimer?.cancel();
         _scrollDebounceTimer = Timer(
           const Duration(milliseconds: 150),
-          () => unawaited(_pumpQueue()),
+          () => _pumpQueue(),
         );
       } else {
-        unawaited(_pumpQueue());
+        _pumpQueue();
       }
     } catch (e) {
       AppLogger.instance.log('THUMB', '入队异常(${item.name}): $e');
@@ -694,13 +710,17 @@ class ThumbnailService {
     }
   }
 
-  Future<void> _pumpQueue() async {
-    final ps = await PlaybackSettings.load();
-    _maxWorkers = ps.thumbnailConcurrency;
-    _useNativeEngine = ps.thumbNativeEngine;
-    final bs = await BrowserSettings.load();
-    syncExpOptions(bs);
-    debugOverlayEnabled.value = ps.thumbDebugOverlay;
+  void _pumpQueue() {
+    final ps = PlaybackSettings.cached;
+    if (ps != null) {
+      _maxWorkers = ps.thumbnailConcurrency.clamp(1, 4);
+      _useNativeEngine = ps.thumbNativeEngine;
+      debugOverlayEnabled.value = ps.thumbDebugOverlay;
+    }
+    final bs = BrowserSettings.cached;
+    if (bs != null) {
+      syncExpOptions(bs);
+    }
     _emitDebugStats();
     while (_taskQueue.isNotEmpty) {
       final nextIsLocal = _taskQueue.first.item.sourceType == MediaSourceType.local;
@@ -825,7 +845,7 @@ class ThumbnailService {
       }
       _activeWorkers = (_activeWorkers - 1).clamp(0, _maxWorkers);
       _emitDebugStats();
-      unawaited(_pumpQueue());
+      _pumpQueue();
     }
   }
 

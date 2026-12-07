@@ -1,5 +1,4 @@
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -126,18 +125,14 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    ClipRect(
-                      child: ImageFiltered(
-                        imageFilter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                        child: Image.memory(
-                          data,
-                          fit: BoxFit.cover,
-                          cacheWidth: 96,
-                          gaplessPlayback: true,
-                        ),
-                      ),
+                    Image.memory(
+                      data,
+                      fit: BoxFit.cover,
+                      cacheWidth: 24,
+                      filterQuality: FilterQuality.low,
+                      gaplessPlayback: true,
                     ),
-                    Container(color: Colors.black.withValues(alpha: 0.25)),
+                    Container(color: Colors.black.withValues(alpha: 0.45)),
                     Center(
                       child: Image.memory(
                         data,

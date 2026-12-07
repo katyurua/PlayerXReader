@@ -222,7 +222,7 @@ Future<void> _proxyIsolateMain(List<dynamic> args) async {
       );
 
       int offset = start;
-      const chunkSize = 256 * 1024;
+      const chunkSize = 512 * 1024;
       while (offset <= end && !clientClosed) {
         final len = min(chunkSize, end - offset + 1);
         final res = await fetchFromMain({
@@ -238,7 +238,6 @@ Future<void> _proxyIsolateMain(List<dynamic> args) async {
         final bytes = ttd?.materialize().asUint8List();
         if (bytes == null || bytes.isEmpty || clientClosed) break;
         req.response.add(bytes);
-        await req.response.flush();
         offset += bytes.length;
       }
       if (!clientClosed) {

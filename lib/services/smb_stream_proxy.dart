@@ -51,6 +51,7 @@ class SmbStreamProxy {
     return port;
   }
   final _blockCache = LinkedHashMap<String, Uint8List>();
+  int _cachedBytes = 0;
   final _inFlightBlocks = <String, Future<Uint8List>>{};
   int _playbackGeneration = 0;
 
@@ -102,13 +103,15 @@ class SmbStreamProxy {
     if (newSize != _blockSize) {
       _blockSize = newSize;
       _blockCache.clear();
+      _cachedBytes = 0;
     }
     _readAheadBlocks = s.readAheadBlocks;
     _maxCacheBytes = ps.proxyCacheMb * 1024 * 1024;
     _expProxyOptEnabled = s.expProxyOptEnabled;
     _expProxyMode = s.expProxyMode;
-    while (estimatedCacheBytes > _maxCacheBytes && _blockCache.isNotEmpty) {
-      _blockCache.remove(_blockCache.keys.first);
+    while (_cachedBytes > _maxCacheBytes && _blockCache.isNotEmpty) {
+      final removed = _blockCache.remove(_blockCache.keys.first);
+      if (removed != null) _cachedBytes -= removed.length;
     }
     await _syncIsolationProxy();
   }
@@ -144,16 +147,11 @@ class SmbStreamProxy {
     }
   }
 
-  int get estimatedCacheBytes {
-    int sum = 0;
-    for (final b in _blockCache.values) {
-      sum += b.length;
-    }
-    return sum;
-  }
+  int get estimatedCacheBytes => _cachedBytes;
 
   void clearVideoCache() {
     _blockCache.clear();
+    _cachedBytes = 0;
   }
 
   final Map<String, ComicPageSource> _comicSources = {};
@@ -288,10 +286,15 @@ class SmbStreamProxy {
             );
       }
       final maxBlocks = max(16, _maxCacheBytes ~/ _blockSize);
-      while (_blockCache.length >= maxBlocks && _blockCache.isNotEmpty) {
-        _blockCache.remove(_blockCache.keys.first);
+      while ((_blockCache.length >= maxBlocks || _cachedBytes > _maxCacheBytes) &&
+          _blockCache.isNotEmpty) {
+        final removed = _blockCache.remove(_blockCache.keys.first);
+        if (removed != null) _cachedBytes -= removed.length;
       }
+      final prev = _blockCache.remove(key);
+      if (prev != null) _cachedBytes -= prev.length;
       _blockCache[key] = bytes;
+      _cachedBytes += bytes.length;
       return bytes;
     }();
 

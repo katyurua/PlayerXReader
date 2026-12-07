@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import '../models/browser_item.dart';
 import '../models/smb_server.dart';
@@ -88,44 +89,50 @@ class WebDavService {
       throw HttpException('WebDAV PROPFIND 失败: HTTP ${res.statusCode}', uri: uri);
     }
 
-    return _parsePropfindXml(config, relativePath, uri.path, body);
+    final serverId = config.id;
+    final reqPath = uri.path;
+    if (body.length > 64 * 1024) {
+      return Isolate.run(() => _parsePropfindXmlStatic(serverId, relativePath, reqPath, body));
+    }
+    return _parsePropfindXmlStatic(serverId, relativePath, reqPath, body);
   }
 
-  List<BrowserItem> _parsePropfindXml(
-    SmbServerConfig config,
+  static final _respRegex = RegExp(
+    r'<(?:[A-Za-z0-9_-]+:)?response\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?response>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final _hrefRegex = RegExp(
+    r'<(?:[A-Za-z0-9_-]+:)?href\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?href>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final _lenRegex = RegExp(
+    r'<(?:[A-Za-z0-9_-]+:)?getcontentlength\b[^>]*>(\d+)</(?:[A-Za-z0-9_-]+:)?getcontentlength>',
+    caseSensitive: false,
+  );
+  static final _modRegex = RegExp(
+    r'<(?:[A-Za-z0-9_-]+:)?getlastmodified\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?getlastmodified>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final _colRegex = RegExp(
+    r'<(?:[A-Za-z0-9_-]+:)?collection\b',
+    caseSensitive: false,
+  );
+
+  static List<BrowserItem> _parsePropfindXmlStatic(
+    String serverId,
     String relativePath,
     String requestUriPath,
     String xml,
   ) {
-    final normReqPath = _normalizeUrlPath(requestUriPath);
-    final respRegex = RegExp(
-      r'<(?:[A-Za-z0-9_-]+:)?response\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?response>',
-      caseSensitive: false,
-      dotAll: true,
-    );
-    final hrefRegex = RegExp(
-      r'<(?:[A-Za-z0-9_-]+:)?href\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?href>',
-      caseSensitive: false,
-      dotAll: true,
-    );
-    final lenRegex = RegExp(
-      r'<(?:[A-Za-z0-9_-]+:)?getcontentlength\b[^>]*>(\d+)</(?:[A-Za-z0-9_-]+:)?getcontentlength>',
-      caseSensitive: false,
-    );
-    final modRegex = RegExp(
-      r'<(?:[A-Za-z0-9_-]+:)?getlastmodified\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?getlastmodified>',
-      caseSensitive: false,
-      dotAll: true,
-    );
-    final colRegex = RegExp(
-      r'<(?:[A-Za-z0-9_-]+:)?collection\b',
-      caseSensitive: false,
-    );
+    final normReqPath = _normalizeUrlPathStatic(requestUriPath);
 
     final items = <BrowserItem>[];
-    for (final m in respRegex.allMatches(xml)) {
+    for (final m in _respRegex.allMatches(xml)) {
       final block = m.group(1) ?? '';
-      final hrefRaw = hrefRegex.firstMatch(block)?.group(1)?.trim();
+      final hrefRaw = _hrefRegex.firstMatch(block)?.group(1)?.trim();
       if (hrefRaw == null || hrefRaw.isEmpty) continue;
 
       String decodedHrefPath;
@@ -135,7 +142,7 @@ class WebDavService {
       } catch (_) {
         decodedHrefPath = Uri.decodeFull(hrefRaw);
       }
-      final normHref = _normalizeUrlPath(decodedHrefPath);
+      final normHref = _normalizeUrlPathStatic(decodedHrefPath);
       if (normHref == normReqPath) continue; // 跳过当前目录自身
 
       final trimmed = normHref.replaceAll(RegExp(r'/+$'), '');
@@ -143,13 +150,13 @@ class WebDavService {
       final name = trimmed.split('/').last;
       if (name.isEmpty || name == '.' || name == '..') continue;
 
-      final isDir = colRegex.hasMatch(block) || decodedHrefPath.endsWith('/');
+      final isDir = _colRegex.hasMatch(block) || decodedHrefPath.endsWith('/');
       final size = isDir
           ? 0
-          : (int.tryParse(lenRegex.firstMatch(block)?.group(1) ?? '') ?? 0);
+          : (int.tryParse(_lenRegex.firstMatch(block)?.group(1) ?? '') ?? 0);
 
       DateTime? modified;
-      final modStr = modRegex.firstMatch(block)?.group(1)?.trim();
+      final modStr = _modRegex.firstMatch(block)?.group(1)?.trim();
       if (modStr != null && modStr.isNotEmpty) {
         try {
           modified = HttpDate.parse(modStr);
@@ -167,7 +174,7 @@ class WebDavService {
         size: size,
         modified: modified,
         sourceType: MediaSourceType.webdav,
-        smbServerId: config.id,
+        smbServerId: serverId,
       );
       if (item.isVisibleInBrowser) {
         items.add(item);
@@ -176,7 +183,7 @@ class WebDavService {
     return items;
   }
 
-  String _normalizeUrlPath(String rawPath) {
+  static String _normalizeUrlPathStatic(String rawPath) {
     String decoded;
     try {
       decoded = Uri.decodeFull(rawPath);
@@ -208,11 +215,16 @@ class WebDavService {
       throw HttpException('WebDAV Range 读取失败: HTTP ${res.statusCode}', uri: uri);
     }
     final builder = BytesBuilder(copy: false);
+    final isFullOk = res.statusCode == HttpStatus.ok;
+    final targetNeed = isFullOk ? (offset + length) : length;
+    int received = 0;
     await for (final chunk in res) {
       builder.add(chunk);
+      received += chunk.length;
+      if (received >= targetNeed) break;
     }
     final bytes = builder.takeBytes();
-    if (res.statusCode == HttpStatus.ok && bytes.length > offset) {
+    if (isFullOk && bytes.length > offset) {
       final end = (offset + length).clamp(0, bytes.length);
       return Uint8List.sublistView(bytes, offset, end);
     }

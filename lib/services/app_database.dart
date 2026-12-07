@@ -62,6 +62,12 @@ class AppDatabase {
     final db = await openDatabase(
       dbPath,
       version: _dbVersion,
+      onConfigure: (db) async {
+        try {
+          await db.rawQuery('PRAGMA journal_mode = WAL');
+          await db.rawQuery('PRAGMA synchronous = NORMAL');
+        } catch (_) {}
+      },
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE media_history (

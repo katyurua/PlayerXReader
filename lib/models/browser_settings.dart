@@ -178,17 +178,27 @@ class BrowserSettings {
     );
   }
 
-  static Future<BrowserSettings> load() async {
+  static BrowserSettings? _cached;
+
+  static BrowserSettings? get cached => _cached;
+
+  static Future<BrowserSettings> load({bool forceRefresh = false}) async {
+    if (!forceRefresh && _cached != null) return _cached!;
     final raw = await AppDatabase.instance.getKv(_prefsKey);
-    if (raw == null || raw.isEmpty) return const BrowserSettings();
+    if (raw == null || raw.isEmpty) {
+      return _cached = const BrowserSettings();
+    }
     try {
-      return BrowserSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      return _cached = BrowserSettings.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
     } catch (_) {
-      return const BrowserSettings();
+      return _cached = const BrowserSettings();
     }
   }
 
   Future<void> save() async {
+    _cached = this;
     await AppDatabase.instance.setKv(_prefsKey, jsonEncode(toJson()));
   }
 }

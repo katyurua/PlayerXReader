@@ -153,13 +153,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _pageController?.dispose();
       _pageController = PageController(initialPage: savedPage);
 
-      // 原生模式在加载时预热首图；WebView 条漫模式交由 WebView 映射本地 HTTP 地址按需加载
+      // 原生模式仅等待首图数据就绪即刻渲染；纹理预解码与相邻页预取异步进行，避免阻塞首屏
+      Uint8List? initBytes;
       if (!_useWebViewStrip && reader.pageCount > 0) {
-        final initBytes = await reader.getPage(savedPage);
-        if (initBytes != null && mounted) {
-          await precacheImage(MemoryImage(initBytes), context).catchError((_) {});
-        }
-        if (savedPage > 0) await reader.getPage(savedPage - 1);
+        initBytes = await reader.getPage(savedPage);
       }
 
       if (!mounted) {
@@ -187,7 +184,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         _pageNotifier.value = savedPage;
         _loading = false;
       });
-      await _savePage(savedPage);
+      if (initBytes != null && mounted) {
+        unawaited(precacheImage(MemoryImage(initBytes), context).catchError((_) {}));
+      }
+      if (!_useWebViewStrip && reader.pageCount > 0) {
+        _precacheNeighbors(savedPage);
+      }
+      unawaited(_savePage(savedPage));
       if (_settings.autoDownscale) {
         _scheduleFullDownscale(savedPage);
       }

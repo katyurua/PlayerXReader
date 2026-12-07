@@ -222,17 +222,27 @@ class PlaybackSettings {
     return false;
   }
 
-  static Future<PlaybackSettings> load() async {
+  static PlaybackSettings? _cached;
+
+  static PlaybackSettings? get cached => _cached;
+
+  static Future<PlaybackSettings> load({bool forceRefresh = false}) async {
+    if (!forceRefresh && _cached != null) return _cached!;
     final raw = await AppDatabase.instance.getKv(_prefsKey);
-    if (raw == null || raw.isEmpty) return const PlaybackSettings();
+    if (raw == null || raw.isEmpty) {
+      return _cached = const PlaybackSettings();
+    }
     try {
-      return PlaybackSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      return _cached = PlaybackSettings.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
     } catch (_) {
-      return const PlaybackSettings();
+      return _cached = const PlaybackSettings();
     }
   }
 
   Future<void> save() async {
+    _cached = this;
     await AppDatabase.instance.setKv(_prefsKey, jsonEncode(toJson()));
   }
 }

@@ -312,7 +312,14 @@ class StreamingZipReader implements ComicPageSource {
     final cdSize = bd.getUint32(12, Endian.little);
     final cdOffset = bd.getUint32(16, Endian.little);
 
-    final cdBytes = await _readRange(cdOffset, cdSize);
+    final Uint8List cdBytes;
+    if (cdOffset >= tailOffset &&
+        cdOffset + cdSize <= tailOffset + tail.length) {
+      final rel = cdOffset - tailOffset;
+      cdBytes = Uint8List.sublistView(tail, rel, rel + cdSize);
+    } else {
+      cdBytes = await _readRange(cdOffset, cdSize);
+    }
     final parsed = <ZipImageEntry>[];
     int nonImageCount = 0;
     int pos = 0;
@@ -388,39 +395,55 @@ class StreamingZipReader implements ComicPageSource {
     entries = parsed;
   }
 
+  static final _InflateWorkerPool _inflatePool = _InflateWorkerPool(2);
+
   static Future<Uint8List> _inflateRawInIsolate(
     Uint8List compData, {
     bool useDartIoZlib = false,
   }) {
-    return Isolate.run(() {
-      if (useDartIoZlib) {
-        try {
-          final out = ZLibCodec(raw: true).decoder.convert(compData);
-          return out is Uint8List ? out : Uint8List.fromList(out);
-        } catch (_) {}
-      }
-      final raw = ZLibDecoder(raw: true).convert(compData);
-      return raw is Uint8List ? raw : Uint8List.fromList(raw);
-    });
+    return _inflatePool.inflate(compData, useDartIoZlib: useDartIoZlib);
   }
 
   static int _naturalCompare(String a, String b) {
-    final reg = RegExp(r'(\d+|\D+)');
-    final ma = reg.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
-    final mb = reg.allMatches(b.toLowerCase()).map((m) => m.group(0)!).toList();
-    final len = min(ma.length, mb.length);
-    for (int i = 0; i < len; i++) {
-      final na = int.tryParse(ma[i]);
-      final nb = int.tryParse(mb[i]);
-      if (na != null && nb != null) {
-        final cmp = na.compareTo(nb);
-        if (cmp != 0) return cmp;
+    int ia = 0, ib = 0;
+    final la = a.length, lb = b.length;
+    while (ia < la && ib < lb) {
+      final ca = a.codeUnitAt(ia);
+      final cb = b.codeUnitAt(ib);
+      final da = ca >= 48 && ca <= 57;
+      final db = cb >= 48 && cb <= 57;
+      if (da && db) {
+        int sa = ia, sb = ib;
+        while (ia < la && a.codeUnitAt(ia) >= 48 && a.codeUnitAt(ia) <= 57) {
+          ia++;
+        }
+        while (ib < lb && b.codeUnitAt(ib) >= 48 && b.codeUnitAt(ib) <= 57) {
+          ib++;
+        }
+        while (sa < ia && a.codeUnitAt(sa) == 48) {
+          sa++;
+        }
+        while (sb < ib && b.codeUnitAt(sb) == 48) {
+          sb++;
+        }
+        final lenA = ia - sa;
+        final lenB = ib - sb;
+        if (lenA != lenB) return lenA.compareTo(lenB);
+        for (int k = 0; k < lenA; k++) {
+          final diff = a.codeUnitAt(sa + k) - b.codeUnitAt(sb + k);
+          if (diff != 0) return diff;
+        }
+        final zeroDiff = (ia - sa) - (ib - sb);
+        if (zeroDiff != 0) return zeroDiff;
       } else {
-        final cmp = ma[i].compareTo(mb[i]);
-        if (cmp != 0) return cmp;
+        final laChar = (ca >= 65 && ca <= 90) ? ca + 32 : ca;
+        final lbChar = (cb >= 65 && cb <= 90) ? cb + 32 : cb;
+        if (laChar != lbChar) return laChar.compareTo(lbChar);
+        ia++;
+        ib++;
       }
     }
-    return ma.length.compareTo(mb.length);
+    return (la - ia).compareTo(lb - ib);
   }
 
   void _putMem(int index, Uint8List data) {
@@ -483,7 +506,20 @@ class StreamingZipReader implements ComicPageSource {
     return File(p.join(dir.path, '${_safeArchiveId}_p$index$dsTag.img'));
   }
 
+  static int _writesSinceLimitCheck = 0;
+  static int _lastLimitCheckMs = 0;
+  static bool _enforcingDiskLimit = false;
+
   Future<void> _enforceDiskLimit() async {
+    _writesSinceLimitCheck++;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (_enforcingDiskLimit ||
+        (_writesSinceLimitCheck < 20 && nowMs - _lastLimitCheckMs < 30000)) {
+      return;
+    }
+    _enforcingDiskLimit = true;
+    _writesSinceLimitCheck = 0;
+    _lastLimitCheckMs = nowMs;
     try {
       final dir = await _cacheDir();
       final files = <({File file, int size, DateTime mtime})>[];
@@ -504,7 +540,10 @@ class StreamingZipReader implements ComicPageSource {
           total -= f.size;
         } catch (_) {}
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _enforcingDiskLimit = false;
+    }
   }
 
   @override
@@ -543,18 +582,28 @@ class StreamingZipReader implements ComicPageSource {
           }
         }
 
-        // 2. Stream single entry from local or SMB archive
+        // 2. Stream single entry with merged local-header + payload read (1 RTT)
         final entry = entries[index];
-        final lh = await _readRange(entry.localHeaderOffset, 30);
-        if (lh.length < 30) {
-          return (bytes: null, error: 'ZIP 本地文件头读取不完整 (${lh.length}/30 B)');
+        final estNameLen = utf8.encode(entry.name).length;
+        const extraGuess = 64;
+        final mergedLen = 30 + estNameLen + extraGuess + entry.compressedSize;
+        final merged = await _readRange(entry.localHeaderOffset, mergedLen);
+        if (merged.length < 30) {
+          return (bytes: null, error: 'ZIP 本地文件头读取不完整 (${merged.length}/30 B)');
         }
-        final bd = ByteData.sublistView(lh);
+        final bd = ByteData.sublistView(merged, 0, 30);
         final nameLen = bd.getUint16(26, Endian.little);
         final extraLen = bd.getUint16(28, Endian.little);
-        final dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen;
+        final relDataStart = 30 + nameLen + extraLen;
+        final relDataEnd = relDataStart + entry.compressedSize;
 
-        final compData = await _readRange(dataOffset, entry.compressedSize);
+        final Uint8List compData;
+        if (relDataEnd <= merged.length) {
+          compData = Uint8List.sublistView(merged, relDataStart, relDataEnd);
+        } else {
+          final dataOffset = entry.localHeaderOffset + relDataStart;
+          compData = await _readRange(dataOffset, entry.compressedSize);
+        }
         if (compData.isEmpty && entry.compressedSize > 0) {
           return (bytes: null, error: '远程读取返回空数据 (${entry.name})');
         }
@@ -650,5 +699,113 @@ class StreamingZipReader implements ComicPageSource {
     _inFlight.clear();
     await _raf?.close();
     _raf = null;
+  }
+}
+
+
+class _InflateWorkerPool {
+  final int size;
+  final List<_InflateWorker> _workers = [];
+  int _next = 0;
+  Future<void>? _initFuture;
+
+  _InflateWorkerPool(this.size);
+
+  Future<void> _ensureInit() {
+    return _initFuture ??= () async {
+      for (int i = 0; i < size; i++) {
+        _workers.add(await _InflateWorker.spawn());
+      }
+    }();
+  }
+
+  Future<Uint8List> inflate(
+    Uint8List compData, {
+    bool useDartIoZlib = false,
+  }) async {
+    await _ensureInit();
+    final worker = _workers[_next % _workers.length];
+    _next++;
+    return worker.inflate(compData, useDartIoZlib: useDartIoZlib);
+  }
+}
+
+class _InflateWorker {
+  final SendPort _cmdPort;
+  final ReceivePort _replyPort;
+  final Map<int, Completer<Uint8List>> _pending = {};
+  int _nextId = 1;
+
+  _InflateWorker._(this._cmdPort, this._replyPort) {
+    _replyPort.listen((msg) {
+      if (msg is! List || msg.length < 2) return;
+      final id = msg[0] as int;
+      final c = _pending.remove(id);
+      if (c == null || c.isCompleted) return;
+      if (msg[1] is String) {
+        c.completeError(Exception(msg[1]));
+      } else if (msg[1] is TransferableTypedData) {
+        c.complete((msg[1] as TransferableTypedData).materialize().asUint8List());
+      } else {
+        c.complete(Uint8List(0));
+      }
+    });
+  }
+
+  static Future<_InflateWorker> spawn() async {
+    final initPort = ReceivePort();
+    final replyPort = ReceivePort();
+    await Isolate.spawn(_workerMain, [initPort.sendPort, replyPort.sendPort]);
+    final cmdPort = await initPort.first as SendPort;
+    initPort.close();
+    return _InflateWorker._(cmdPort, replyPort);
+  }
+
+  Future<Uint8List> inflate(
+    Uint8List compData, {
+    bool useDartIoZlib = false,
+  }) {
+    final id = _nextId++;
+    final c = Completer<Uint8List>();
+    _pending[id] = c;
+    _cmdPort.send([
+      id,
+      TransferableTypedData.fromList([compData]),
+      useDartIoZlib,
+    ]);
+    return c.future;
+  }
+
+  static void _workerMain(List<dynamic> args) {
+    final initSend = args[0] as SendPort;
+    final replySend = args[1] as SendPort;
+    final cmdPort = ReceivePort();
+    initSend.send(cmdPort.sendPort);
+
+    cmdPort.listen((msg) {
+      if (msg is! List || msg.length < 3) return;
+      final id = msg[0] as int;
+      final ttd = msg[1] as TransferableTypedData;
+      final useDartIo = msg[2] as bool;
+      try {
+        final compData = ttd.materialize().asUint8List();
+        Uint8List outBytes;
+        if (useDartIo) {
+          try {
+            final out = ZLibCodec(raw: true).decoder.convert(compData);
+            outBytes = out is Uint8List ? out : Uint8List.fromList(out);
+          } catch (_) {
+            final raw = ZLibDecoder(raw: true).convert(compData);
+            outBytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
+          }
+        } else {
+          final raw = ZLibDecoder(raw: true).convert(compData);
+          outBytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
+        }
+        replySend.send([id, TransferableTypedData.fromList([outBytes])]);
+      } catch (e) {
+        replySend.send([id, e.toString()]);
+      }
+    });
   }
 }

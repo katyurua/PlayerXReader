@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/material.dart';
 
@@ -150,20 +151,37 @@ class _BrowserScreenState extends State<BrowserScreen> {
     try {
       List<BrowserItem> loaded;
       if (widget.sourceType == MediaSourceType.local) {
-        final dir = Directory(_currentPath);
-        final entities = await dir.list().toList();
+        final targetPath = _currentPath;
+        final rawEntries = await Isolate.run(() {
+          final dir = Directory(targetPath);
+          final out = <({String name, String path, bool isDir, int size, int modMs})>[];
+          for (final entity in dir.listSync(followLinks: false)) {
+            final path = entity.path;
+            final slash = path.lastIndexOf('/');
+            final name = slash >= 0 ? path.substring(slash + 1) : path;
+            if (name.startsWith('.')) continue;
+            try {
+              final stat = entity.statSync();
+              final isDir = stat.type == FileSystemEntityType.directory;
+              out.add((
+                name: name,
+                path: path,
+                isDir: isDir,
+                size: isDir ? 0 : stat.size,
+                modMs: stat.modified.millisecondsSinceEpoch,
+              ));
+            } catch (_) {}
+          }
+          return out;
+        });
         loaded = [];
-        for (final entity in entities) {
-          final name = entity.path.split('/').last;
-          if (name.startsWith('.')) continue;
-          final stat = await entity.stat();
-          final isDir = stat.type == FileSystemEntityType.directory;
+        for (final e in rawEntries) {
           final item = BrowserItem(
-            name: name,
-            path: entity.path,
-            isDirectory: isDir,
-            size: isDir ? 0 : stat.size,
-            modified: stat.modified,
+            name: e.name,
+            path: e.path,
+            isDirectory: e.isDir,
+            size: e.size,
+            modified: DateTime.fromMillisecondsSinceEpoch(e.modMs),
             sourceType: MediaSourceType.local,
           );
           if (item.isVisibleInBrowser) {
@@ -189,17 +207,19 @@ class _BrowserScreenState extends State<BrowserScreen> {
             .toList();
       }
       _browserSettings = await BrowserSettings.load();
-      final resolvedViewMode = await _resolveDirViewMode(loaded);
-      await _loadDirSortConfig();
+      final (resolvedViewMode, _, _, latestKey, globalLatest) = await (
+        _resolveDirViewMode(loaded),
+        _loadDirSortConfig(),
+        StreamingZipReader.preloadNonComicFlags(loaded),
+        MediaHistoryService.instance.getLatestPlayedKey(
+          loaded.where((e) => e.isPlayableMedia).map((e) => e.cacheKey),
+        ),
+        MediaHistoryService.instance.getGlobalLatestPlayed(),
+      ).wait;
       _sortItems(loaded);
-      await StreamingZipReader.preloadNonComicFlags(loaded);
       if (isRefresh) {
         await ThumbnailService.instance.clearBrokenForItems(loaded);
       }
-      final latestKey = await MediaHistoryService.instance.getLatestPlayedKey(
-        loaded.where((e) => e.isPlayableMedia).map((e) => e.cacheKey),
-      );
-      final globalLatest = await MediaHistoryService.instance.getGlobalLatestPlayed();
       if (mounted) {
         setState(() {
           _items = loaded;

@@ -13,17 +13,16 @@ import 'services/smb_stream_proxy.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await AppVersionService.instance.init();
   MediaKit.ensureInitialized();
-  await AppLogger.instance.init();
-  await LocaleService.instance.load();
-  final pb = await PlaybackSettings.load();
-  ThumbnailService.instance.setMaxWorkers(pb.thumbnailConcurrency);
-  ThumbnailService.instance.setNativeEngine(pb.thumbNativeEngine);
-  final bs = await BrowserSettings.load();
-  ThumbnailService.instance.syncExpOptions(bs);
-  ThumbnailService.instance.setDebugOverlay(pb.thumbDebugOverlay);
-  await SmbStreamProxy.instance.start();
+  final (_, _, _, pb, bs, _) = await (
+    AppVersionService.instance.init(),
+    AppLogger.instance.init(),
+    LocaleService.instance.load(),
+    PlaybackSettings.load(),
+    BrowserSettings.load(),
+    SmbStreamProxy.instance.start(),
+  ).wait;
+  ThumbnailService.instance.syncSettings(pb, bs);
   runApp(const SmbVideoPlayerApp());
 }
 
