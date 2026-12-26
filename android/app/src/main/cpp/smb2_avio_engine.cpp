@@ -858,53 +858,119 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
     av_frame_unref(frame);
     bool got_frame = false;
 
+    int packets_seen = 0;
+    int video_packets_seen = 0;
     int key_pkts_seen = 0;
-    while (seek_ret >= 0 && !s->cancel_flag.load(std::memory_order_relaxed)) {
+    int video_packets_sent = 0;
+    int decoder_packet_errors = 0;
+    bool demux_eof = false;
+
+    // Drain every frame currently available from the decoder. Return 1 when a
+    // frame was produced, 0 when the decoder needs more input, and -1 on a
+    // decoder error. Do not send a NULL packet on EAGAIN: that signals end of
+    // stream and prematurely flushes delayed H.264/HEVC frames.
+    auto receive_available = [&]() -> int {
+        while (!s->cancel_flag.load(std::memory_order_relaxed)) {
+            const int fr = avcodec_receive_frame(s->codec_ctx, frame);
+            if (fr == 0) {
+                got_frame = true;
+                return 1;
+            }
+            if (fr == AVERROR(EAGAIN) || fr == AVERROR_EOF) {
+                return 0;
+            }
+            char errbuf[128]{0};
+            av_strerror(fr, errbuf, sizeof(errbuf));
+            res.error = std::string("avcodec_receive_frame failed: ") + errbuf;
+            return -1;
+        }
+        return 0;
+    };
+
+    while (!s->cancel_flag.load(std::memory_order_relaxed)) {
         const int r = av_read_frame(s->fmt_ctx, pkt);
         if (r < 0) {
-            if (r == AVERROR_EXIT || s->cancel_flag.load(std::memory_order_relaxed)) {
+            if (r == AVERROR_EOF) {
+                demux_eof = true;
+            } else if (r == AVERROR_EXIT || s->cancel_flag.load(std::memory_order_relaxed)) {
                 res.cancelled = true;
                 res.error = "Interrupted by newer seek request";
-            } else if (r != AVERROR_EOF) {
-                char errbuf[128]{0};
+            } else {
+                char errbuf[128]{};
                 av_strerror(r, errbuf, sizeof(errbuf));
                 res.error = std::string("av_read_frame failed: ") + errbuf;
             }
             break;
         }
-        if (pkt->stream_index == s->video_stream_index && (pkt->flags & AV_PKT_FLAG_KEY)) {
-            key_pkts_seen++;
-            const int sr = avcodec_send_packet(s->codec_ctx, pkt);
-            if (sr == 0 || sr == AVERROR(EAGAIN)) {
-                int fr = avcodec_receive_frame(s->codec_ctx, frame);
-                if (fr == 0) {
-                    got_frame = true;
+
+        ++packets_seen;
+        if (pkt->stream_index == s->video_stream_index) {
+            ++video_packets_seen;
+            if (pkt->flags & AV_PKT_FLAG_KEY) ++key_pkts_seen;
+
+            // Do not gate decoder input on AV_PKT_FLAG_KEY. Some Matroska/HEVC
+            // demux paths do not mark every random-access packet consistently.
+            // The codec's AVDISCARD_NONKEY policy already filters decoded
+            // output to key frames, while feeding every packet preserves codec
+            // reference/reorder state and avoids false "no keyframe" failures.
+            int sr = avcodec_send_packet(s->codec_ctx, pkt);
+            if (sr == AVERROR(EAGAIN)) {
+                const int drained = receive_available();
+                if (got_frame || drained < 0) {
                     av_packet_unref(pkt);
                     break;
                 }
-                if (fr == AVERROR(EAGAIN)) {
-                    // H.264/HEVC/AV1 等含重排缓冲的解码器首帧常返回 EAGAIN，立即 flush 拉出已解码 I 帧
-                    avcodec_send_packet(s->codec_ctx, nullptr);
-                    while (true) {
-                        fr = avcodec_receive_frame(s->codec_ctx, frame);
-                        if (fr == 0) {
-                            got_frame = true;
-                            break;
-                        }
-                        if (fr != AVERROR(EAGAIN)) break;
-                    }
-                    avcodec_flush_buffers(s->codec_ctx);
-                    if (got_frame) {
-                        av_packet_unref(pkt);
-                        break;
-                    }
+                // The decoder requested output before accepting more input.
+                sr = avcodec_send_packet(s->codec_ctx, pkt);
+            }
+
+            if (sr >= 0) {
+                ++video_packets_sent;
+                const int drained = receive_available();
+                if (got_frame || drained < 0) {
+                    av_packet_unref(pkt);
+                    break;
                 }
+            } else if (sr != AVERROR_EOF) {
+                // Ignore isolated corrupt/unsupported packets; a later valid
+                // random-access packet may still produce the requested frame.
+                ++decoder_packet_errors;
             }
         }
         av_packet_unref(pkt);
+        if (got_frame) break;
+    }
+
+    // Flush only after demux EOF, never after a normal EAGAIN. This lets codecs
+    // with frame reordering emit a delayed key frame at the end of the stream.
+    if (!got_frame && demux_eof && !s->cancel_flag.load(std::memory_order_relaxed)) {
+        int sr = avcodec_send_packet(s->codec_ctx, nullptr);
+        if (sr == AVERROR(EAGAIN)) {
+            const int drained = receive_available();
+            if (got_frame || drained < 0) sr = AVERROR_EOF;
+            else sr = avcodec_send_packet(s->codec_ctx, nullptr);
+        }
+        if (sr >= 0 || sr == AVERROR_EOF) {
+            while (!got_frame && !s->cancel_flag.load(std::memory_order_relaxed)) {
+                const int drained = receive_available();
+                if (drained <= 0) break;
+            }
+        }
+    }
+    // A concurrent explicit cancel can set cancel_flag between av_read_frame()
+    // returning and the next loop condition. Report that as cancellation rather
+    // than misdiagnosing it as a stream with no key packets.
+    if (!got_frame && !res.cancelled && s->cancel_flag.load(std::memory_order_relaxed)) {
+        res.cancelled = true;
+        res.error = "Interrupted by cancellation while extracting preview frame";
     }
     if (!got_frame && !res.cancelled && res.error.empty()) {
-        res.error = "No keyframe decoded at target timestamp (keyPktsSeen=" + std::to_string(key_pkts_seen) + ")";
+        res.error = "No keyframe decoded at target timestamp (packets=" +
+            std::to_string(packets_seen) + ", videoPackets=" +
+            std::to_string(video_packets_seen) + ", keyPktsSeen=" +
+            std::to_string(key_pkts_seen) + ", sent=" +
+            std::to_string(video_packets_sent) + ", packetErrors=" +
+            std::to_string(decoder_packet_errors) + ")";
     }
 
     int64_t selected_frame_ms = clamped_ms;

@@ -897,16 +897,18 @@ class SeekPreviewService {
       return;
     }
 
-    // Keep the worker count that was measured in the original 17 FPS build.
-    // The native AVIO session serializes access to its reusable demuxer and
-    // decoder; keeping the established queue depth avoids changing the
-    // scheduler while we remove the Phase-2 I/O contention and seek overhead.
-    final (workers, delayMs, startupDelayMs) = _levelParams(level);
+    // SMB preview workers use independent native AVIO/FFmpeg sessions. This
+    // preserves real parallel extraction without Latest-Wins cross-cancellation.
+    final (configuredWorkers, delayMs, startupDelayMs) = _levelParams(level);
+    // The native AVIO backend has three reusable worker sessions. Keep the
+    // aggressive three-way pipeline while ensuring each worker has an
+    // independent demuxer/decoder instead of sharing a Latest-Wins session.
+    final workers = isSmb ? min(configuredWorkers, 3) : configuredWorkers;
     _statusText = '等待延迟启动(${startupDelayMs}ms)';
     _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动拖动预览(${isSmb ? "libsmb2+AVIO" : "FFmpeg"}/${quality.name}/${level.name}, $workers路, 索引=固定间隔): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
+      '启动拖动预览(${isSmb ? "libsmb2+AVIO(独立会话)" : "FFmpeg"}/${quality.name}/${level.name}, $workers路, 索引=固定间隔): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
     );
 
     await Future.delayed(Duration(milliseconds: startupDelayMs));
@@ -1168,6 +1170,7 @@ class SeekPreviewService {
             maxEdge: 240,
             quality: 75,
             useBucket: false,
+            sessionSlot: workerId,
           );
           if (avioRes != null && avioRes.bytes.length > 300) {
             bytes = avioRes.bytes;

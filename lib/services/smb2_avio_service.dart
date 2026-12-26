@@ -37,6 +37,24 @@ class Smb2AvioKeyframeResult {
 /// Server configuration and raw filesystem/range I/O are owned by separate
 /// services so thumbnail scheduling does not depend on the filesystem facade.
 class Smb2AvioService {
+  // Each preview worker owns its own AVFormatContext/AVCodecContext and SMB
+  // connection. Latest-Wins cancellation is intentionally scoped to a slot;
+  // one worker must never cancel another worker's in-flight extraction.
+  static const int _previewSessionSlots = 3;
+
+  String _sessionKey(BrowserItem item, int slot) {
+    final serverId = item.smbServerId ?? '';
+    return '$serverId|${item.path}|w${slot.clamp(0, _previewSessionSlots - 1)}';
+  }
+
+  List<String> _allSessionKeys(BrowserItem item) {
+    final base = '${item.smbServerId}|${item.path}';
+    return <String>[
+      base, // release any session created by the previous Phase 3 build
+      for (var slot = 0; slot < _previewSessionSlots; slot++) '$base|w$slot',
+    ];
+  }
+
   Smb2AvioService._();
   static final Smb2AvioService instance = Smb2AvioService._();
 
@@ -90,7 +108,7 @@ class Smb2AvioService {
       final durationMs = await _channel.invokeMethod<int>(
         'probeDuration',
         {
-          'sessionKey': '$serverId|${item.path}',
+          'sessionKey': _sessionKey(item, 0),
           'serverId': serverId,
           'smbPath': item.path,
         },
@@ -113,6 +131,7 @@ class Smb2AvioService {
     int maxEdge = 320,
     int quality = 78,
     bool useBucket = true,
+    int sessionSlot = 0,
   }) async {
     if (!isSupportedPlatform ||
         item.sourceType != MediaSourceType.smb ||
@@ -125,7 +144,7 @@ class Smb2AvioService {
     if (srv == null) return null;
     await Smb2NativeConfigService.instance.syncServerConfig(srv);
 
-    final sessionKey = '${item.smbServerId}|${item.path}';
+    final sessionKey = _sessionKey(item, sessionSlot);
     final fileHash = CacheKeyUtils.safeFileStem(item.cacheKey);
 
     try {
@@ -147,7 +166,7 @@ class Smb2AvioService {
         if (!cancelled) {
           AppLogger.instance.log(
             'SMB2_AVIO',
-            '关键帧提取未命中(${item.name} @${targetMs}ms, bucket=${_bucketMs}ms): reason=${res?['reason'] ?? '-'} err=${res?['error'] ?? '-'}',
+            '关键帧提取未命中(${item.name} @${targetMs}ms, session=w${sessionSlot}, bucket=${_bucketMs}ms): reason=${res?['reason'] ?? '-'} err=${res?['error'] ?? '-'}',
           );
         }
         return null;
@@ -174,20 +193,22 @@ class Smb2AvioService {
 
   Future<void> cancelSession(BrowserItem item) async {
     if (!Platform.isAndroid || item.smbServerId == null) return;
-    try {
-      await _channel.invokeMethod('cancelSession', {
-        'sessionKey': '${item.smbServerId}|${item.path}',
-      });
-    } catch (_) {}
+    // Cancel the three independent preview workers, plus the legacy unsuffixed
+    // session key left by an in-place upgrade from the first Phase 3 build.
+    for (final sessionKey in _allSessionKeys(item)) {
+      try {
+        await _channel.invokeMethod('cancelSession', {'sessionKey': sessionKey});
+      } catch (_) {}
+    }
   }
 
   Future<void> releaseSession(BrowserItem item) async {
     if (!Platform.isAndroid || item.smbServerId == null) return;
-    try {
-      await _channel.invokeMethod('releaseSession', {
-        'sessionKey': '${item.smbServerId}|${item.path}',
-      });
-    } catch (_) {}
+    for (final sessionKey in _allSessionKeys(item)) {
+      try {
+        await _channel.invokeMethod('releaseSession', {'sessionKey': sessionKey});
+      } catch (_) {}
+    }
   }
 
   Future<void> clearDiskCache() async {

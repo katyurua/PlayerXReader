@@ -21,9 +21,9 @@ import java.util.concurrent.atomic.AtomicLong
  * 基于 libsmb2 (NDK) + FFmpeg 自定义 AVIO 的高速关键帧预览通道：
  * 1. 核心技术点①：AVDISCARD_NONKEY 仅解码关键帧 + SWS_FAST_BILINEAR 快速缩放；
  * 2. 核心技术点②：独立 SMB2 文件句柄 + 对齐分块 LRU 预读缓存 + probesize/analyze_duration 限制；
- * 3. 核心技术点③：复用 AVFormatContext/AVCodecContext + 固定常驻文件首尾索引块（O(1) Seek）；
- * 4. 核心技术点④：Latest-Wins 合并取消 + interrupt_callback 瞬时中断旧读取 + 时间戳量化 (Bucket)；
- * 5. AVIO 缓冲调优与 fileHash+keyframePts 磁盘二级 WebP 缓存。
+ * 3. 每个预览 Worker 使用独立 AVFormatContext/AVCodecContext 与 SMB 会话；
+ * 4. Latest-Wins 仅在同一 Worker 会话内合并取消，不跨 Worker 取消并行任务；
+ * 5. interrupt_callback 中断过期读取，AVIO 缓冲调优与磁盘二级 WebP 缓存。
  */
 internal data class NativeSmbRangeOpenResult(
     val ok: Boolean,
@@ -136,6 +136,9 @@ class NativeSmbAvioHandler(
     private val channel = MethodChannel(messenger, CHANNEL)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val decodePool = Executors.newFixedThreadPool(2)
+    // Three independent native AVIO sessions are used by the SMB preview workers.
+    // A dedicated pool prevents blocked frame extraction from starving filesystem RPCs.
+    private val extractPool = Executors.newFixedThreadPool(3)
     private val diskPool = Executors.newSingleThreadExecutor()
     private val sessionGenerations = ConcurrentHashMap<String, AtomicLong>()
     private val nativeZipSources = ConcurrentHashMap<String, NativeZipPageSource>()
@@ -380,14 +383,15 @@ class NativeSmbAvioHandler(
                     return
                 }
 
-                // 核心技术点④：Latest-Wins 生成代际并立即取消上一条读取
+                // Latest-Wins is scoped to this worker's unique sessionKey.
+                // Different preview workers use w0/w1/w2 and never cancel each other.
                 val genCounter = sessionGenerations.computeIfAbsent(sessionKey) { AtomicLong(0L) }
                 val myGen = genCounter.incrementAndGet()
                 try {
                     nativeCancelSession(sessionKey)
                 } catch (_: Throwable) {}
 
-                decodePool.execute {
+                extractPool.execute {
                     if (myGen < genCounter.get()) {
                         mainHandler.post {
                             result.success(mapOf("ok" to false, "cancelled" to true, "reason" to "superseded_before_start"))
@@ -780,6 +784,7 @@ class NativeSmbAvioHandler(
             } catch (_: Throwable) {}
         }
         decodePool.shutdown()
+        extractPool.shutdown()
         diskPool.shutdown()
     }
 }
