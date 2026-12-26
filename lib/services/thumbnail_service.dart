@@ -92,9 +92,7 @@ class ThumbnailService {
   );
   final ValueNotifier<bool> debugOverlayEnabled = ValueNotifier<bool>(false);
   bool _expComicThumbCompress = false;
-  bool _expThumbFastHead = false;
   bool _expThumbSlimFfmpeg = false;
-  bool _expThumbLocalHighConc = false;
   bool _expThumbScrollDebounceCancel = false;
   Timer? _scrollDebounceTimer;
   final Map<String, String> _keyToProxyPath = {};
@@ -169,9 +167,7 @@ class ThumbnailService {
 
   void syncExpOptions(BrowserSettings bs) {
     _expComicThumbCompress = bs.expComicThumbCompress;
-    _expThumbFastHead = bs.expThumbFastHead;
     _expThumbSlimFfmpeg = bs.expThumbSlimFfmpeg;
-    _expThumbLocalHighConc = bs.expThumbLocalHighConc;
     _expThumbScrollDebounceCancel = bs.expThumbScrollDebounceCancel;
     if (!_expThumbScrollDebounceCancel) {
       _canceledProxyPaths.clear();
@@ -722,11 +718,7 @@ class ThumbnailService {
     }
     _emitDebugStats();
     while (_taskQueue.isNotEmpty) {
-      final nextIsLocal = _taskQueue.first.item.sourceType == MediaSourceType.local;
-      final limit = (_expThumbLocalHighConc && nextIsLocal)
-          ? (_maxWorkers > 4 ? _maxWorkers : 4)
-          : _maxWorkers;
-      if (_activeWorkers >= limit) break;
+      if (_activeWorkers >= _maxWorkers) break;
       final task = _taskQueue.removeFirst();
       _activeWorkers++;
       unawaited(_executeQueuedTask(task));
@@ -986,7 +978,7 @@ class ThumbnailService {
     if (targetGen != _generation || _pausedForPlayback) return null;
 
     int durMs = knownDurationMs;
-    if (durMs <= 0 && !_expThumbFastHead) {
+    if (durMs <= 0) {
       try {
         final infoSession = await FFprobeKit.getMediaInformationFromCommandArguments([
           '-v', 'quiet',
@@ -1011,13 +1003,11 @@ class ThumbnailService {
     double seekSec = 0;
     if (atMs > 0) {
       seekSec = atMs / 1000.0;
-    } else if (_expThumbFastHead) {
-      seekSec = 2.0;
     } else if (durMs > 0) {
       seekSec = (durMs * 0.5) / 1000.0;
     }
 
-    if (seekSec <= 0 && !_expThumbFastHead) {
+    if (seekSec <= 0) {
       AppLogger.instance.log(
         'THUMB',
         '无法取得视频时长，拒绝生成首帧伪缩略图: ${item.name}',

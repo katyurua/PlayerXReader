@@ -148,26 +148,6 @@ class _ExperimentalSettingsScreenState
                   child: Column(
                     children: [
                       SwitchListTile(
-                        secondary: const Icon(Icons.speed_rounded),
-                        title: Text(l.expThumbLocalHighConcTitle),
-                        subtitle: Text(l.expThumbLocalHighConcSub),
-                        value: _browser.expThumbLocalHighConc,
-                        onChanged: (v) => _updateBrowser(
-                          _browser.copyWith(expThumbLocalHighConc: v),
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      SwitchListTile(
-                        secondary: const Icon(Icons.flash_on_rounded),
-                        title: Text(l.expThumbFastHeadTitle),
-                        subtitle: Text(l.expThumbFastHeadSub),
-                        value: _browser.expThumbFastHead,
-                        onChanged: (v) => _updateBrowser(
-                          _browser.copyWith(expThumbFastHead: v),
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      SwitchListTile(
                         secondary: const Icon(Icons.tune_rounded),
                         title: Text(l.expThumbSlimFfmpegTitle),
                         subtitle: Text(l.expThumbSlimFfmpegSub),
@@ -195,16 +175,6 @@ class _ExperimentalSettingsScreenState
                 Card(
                   child: Column(
                     children: [
-                      SwitchListTile(
-                        secondary: const Icon(Icons.transform_rounded,
-                            color: Colors.amber),
-                        title: Text(l.downscaleNativeEngineTitle),
-                        subtitle: Text(l.downscaleNativeEngineSub),
-                        value: _comic.downscaleNativeEngine,
-                        onChanged: (v) => _updateComic(
-                            _comic.copyWith(downscaleNativeEngine: v)),
-                      ),
-                      const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.layers_clear_rounded,
                             color: Colors.amber),

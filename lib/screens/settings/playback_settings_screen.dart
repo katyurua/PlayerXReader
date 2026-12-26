@@ -335,33 +335,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       ),
                       const Divider(height: 1),
                       SwitchListTile(
-                        secondary: const Icon(Icons.aspect_ratio_rounded),
-                        title: Text(context.l10n.seekFixedScaleTitle),
-                        subtitle: Text(context.l10n.seekFixedScaleSub),
-                        value: _settings.seekPreviewFixedScale,
-                        onChanged: (v) => _update(
-                          _settings.copyWith(seekPreviewFixedScale: v),
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      ListTile(
-                        leading: const Icon(Icons.memory_outlined),
-                        title: Text(context.l10n.proxyCacheMbTitle),
-                        subtitle: Text(context.l10n.proxyCacheMbSub(_settings.proxyCacheMb)),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _pickIntOption(
-                          title: context.l10n.proxyCacheMbTitle,
-                          options: PlaybackSettings.proxyCacheOptionsMb,
-                          current: _settings.proxyCacheMb,
-                          unit: 'MB',
-                          onSelected: (v) async {
-                            await _update(_settings.copyWith(proxyCacheMb: v));
-                            await SmbStreamProxy.instance.reloadSettings();
-                          },
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      SwitchListTile(
                         secondary: const Icon(Icons.bug_report_outlined),
                         title: Text(context.l10n.seekPreviewDebugTitle),
                         subtitle: Text(context.l10n.seekPreviewDebugSub),

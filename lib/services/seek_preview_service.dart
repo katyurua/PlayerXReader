@@ -188,8 +188,6 @@ class SeekPreviewService {
   int _durationMs = 0;
   SeekPreviewQuality _currentQuality = SeekPreviewQuality.performance;
   SeekPreviewLevel _currentLevel = SeekPreviewLevel.aggressive;
-  bool _useFixedScale = true;
-  String? _fixedScaleFilter;
 
   Directory? _activeVideoDir;
   String? _activeItemName;
@@ -444,7 +442,7 @@ class SeekPreviewService {
 
   /// 从已生成 JPEG 字节的 SOF0..SOF3 头快速提取输出宽高，用于锁定后续帧的固定 scale 滤镜。
   void _tryLockFixedScaleFromJpeg(Uint8List b) {
-    if (!_useFixedScale || _fixedScaleFilter != null || b.length < 24) return;
+    return;
     if (b[0] != 0xFF || b[1] != 0xD8) return;
     int i = 2;
     while (i + 9 < b.length) {
@@ -455,7 +453,7 @@ class SeekPreviewService {
         final h = (b[i + 5] << 8) | b[i + 6];
         final w = (b[i + 7] << 8) | b[i + 8];
         if (w > 0 && h > 0 && (w % 2 == 0) && (h % 2 == 0)) {
-          _fixedScaleFilter = 'scale=$w:$h:flags=fast_bilinear,format=yuv420p';
+          // Fixed scale lock removed; always use dynamic scale expression.
         }
         return;
       }
@@ -562,12 +560,6 @@ class SeekPreviewService {
         return (2, 30, 2000);
       case SeekPreviewLevel.aggressive:
         return (3, 0, 800);
-      case SeekPreviewLevel.test4:
-        return (4, 0, 500);
-      case SeekPreviewLevel.test5:
-        return (5, 0, 400);
-      case SeekPreviewLevel.test6:
-        return (6, 0, 300);
     }
   }
 
@@ -927,13 +919,11 @@ class SeekPreviewService {
     required int durationMs,
     required SeekPreviewLevel level,
     SeekPreviewQuality quality = SeekPreviewQuality.performance,
-    bool fixedScale = true,
     int maxCacheMb = 1024,
   }) async {
     await stopAndClear();
     _currentLevel = level;
     _currentQuality = quality;
-    _useFixedScale = fixedScale;
     if (!item.isVideo || level == SeekPreviewLevel.off || durationMs <= 2000) {
       _statusText = level == SeekPreviewLevel.off ? '已关闭' : '无需预览';
       _emitDebugStats();
@@ -1161,7 +1151,7 @@ class SeekPreviewService {
     final startSec = startIdx * _intervalSec;
     final durSec = max(1.0, (endIdx - startIdx + 1) * _intervalSec);
     final fpsExpr = '1/${_intervalSec.toStringAsFixed(4)}';
-    final scalePart = _fixedScaleFilter ??
+    final scalePart =
         "scale='if(gte(iw,ih),240,-2)':'if(gte(iw,ih),-2,240)':flags=fast_bilinear,format=yuv420p";
     final outPattern = p.join(batchDir.path, 'f_%05d.jpg');
 
@@ -1302,7 +1292,7 @@ class SeekPreviewService {
           if (await outFile.exists()) {
             await outFile.delete().catchError((_) => outFile);
           }
-          final vf = (_useFixedScale ? _fixedScaleFilter : null) ??
+          final vf =
               "scale='if(gte(iw,ih),240,-2)':'if(gte(iw,ih),-2,240)':flags=fast_bilinear,format=yuv420p";
 
           final args = <String>[
@@ -1437,7 +1427,6 @@ class SeekPreviewService {
     _sessionId++;
     _running = false;
     _pausedForBuffering = false;
-    _fixedScaleFilter = null;
     _pendingQueue.clear();
     _memFrames.clear();
     _slotKeyframePtsMs.clear();

@@ -848,17 +848,6 @@
   "libFfmpegKitDesc": "Fast single-keyframe thumbnail extraction & stream probing",
   "libArchiveImageDesc": "Streaming CBZ/ZIP comic parser & image downscale/sharpening",
   "libSecureStorageDesc": "Hardware-backed Android Keystore credential encryption",
-  "seekFixedScaleTitle": "Lock Fixed Scale Filter (FFmpeg only)",
-  "seekFixedScaleSub": "Locks scale=WxH after frame 1 to skip expression parsing (not needed by native mode)",
-  "proxyCacheMbTitle": "Proxy Memory Block Cache",
-  "proxyCacheMbSub": "{mb} MB (shared by FFmpeg & Native; improves header/index cache hits)",
-  "@proxyCacheMbSub": {
-    "placeholders": {
-      "mb": {
-        "type": "int"
-      }
-    }
-  },
   "thumbDebugTitle": "Thumbnail Debug Overlay",
   "thumbDebugSub": "Show translucent gray HUD with live thumbnail extraction stats and logs in file browser",
   "thumbDebugLine1": "Queue:{q} Active:{active} | RAM:{mem} Disk:{disk}",
@@ -908,8 +897,8 @@
   "sortDateShort": "Modified",
   "foldersAlwaysFirst": "Folders First",
   "thumbSectionTitle": "File Thumbnail Extraction",
-  "downscaleNativeEngineTitle": "Experimental: Android Native Downscale Engine",
-  "downscaleNativeEngineSub": "Uses native ImageDecoder & libjpeg-turbo for Nearest/Bilinear (10-30x faster); auto-falls back to Dart for Bicubic/Lanczos or errors",
+  "downscaleNativeEngineTitle": "Android Native Downscale Engine",
+  "downscaleNativeEngineSub": "Uses native ImageDecoder & libjpeg-turbo for Nearest/Bilinear (10-30x faster); auto-falls back to Dart on Bicubic/Lanczos or errors",
   "downscaleZeroReencodeTitle": "Experimental: Zero-Reencode Direct Decode (Native Reader)",
   "downscaleZeroReencodeSub": "Skips byte re-encoding in native single/double/strip modes and decodes directly to target size (WebView webtoon still encodes bytes)",
   "experimentalMenuTitle": "Experimental Features",
@@ -951,20 +940,10 @@
   "expZipInflateModeAndroidSub": "Decompresses on Android's native bionic zlib worker pool",
   "expComicThumbCompressTitle": "Experimental: Native Comic Cover Thumbnail Compression",
   "expComicThumbCompressSub": "Compress extracted comic covers to 320p JPEG via native libjpeg-turbo before disk caching",
-  "expThumbFastHeadTitle": "Experimental: Fast Head-Frame Video Thumbnails",
-  "expThumbFastHeadSub": "Skips FFprobe duration probing & 50% midpoint seek; extracts keyframe near 2s directly (2-3x faster, half traffic)",
   "expThumbSlimFfmpegTitle": "Experimental: Slim FFmpeg Thumbnail Pipeline",
   "expThumbSlimFfmpegSub": "Enables demuxer-level -discard nokey and 64KB probesize without redundant pixel format conversion",
-  "expThumbLocalHighConcTitle": "Experimental: High Local Thumbnail Concurrency",
-  "expThumbLocalHighConcSub": "Allows up to 4 concurrent local video thumbnail tasks; SMB AVIO uses its own scheduler.",
   "expThumbScrollDebounceTitle": "Experimental: Scroll Debounce & Proxy Abort",
   "expThumbScrollDebounceSub": "Debounces thumbnail queueing by 150ms during fast scroll and aborts proxy reads once scrolled offscreen",
-  "seekLevelTest4": "4 Workers [Test]",
-  "seekLevelTest4Desc": "4 concurrent extraction workers (high-speed LAN test tier)",
-  "seekLevelTest5": "5 Workers [Test]",
-  "seekLevelTest5Desc": "5 concurrent workers (stress test tier for fast devices & NAS)",
-  "seekLevelTest6": "6 Workers [Test]",
-  "seekLevelTest6Desc": "6 concurrent workers (maximum stress test tier; may contend with playback)",
   "smbChunkSub": "{kb} KB · Read chunk size per SMB request. Recommended: 128-256 KB (256-512 KB for 4K, 64-128 KB for frequent seeking)",
   "@smbChunkSub": {
     "placeholders": {

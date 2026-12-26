@@ -68,7 +68,7 @@ class ComicDownscaleService {
   final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
 
   bool _enabled = false;
-  bool _nativeEngine = false;
+  bool _nativeEngine = true;
   bool _zeroReencodeNative = false;
   bool _expHighOrderAccel = false;
   ExpHighOrderMode _expHighOrderMode = ExpHighOrderMode.dartOptimized;

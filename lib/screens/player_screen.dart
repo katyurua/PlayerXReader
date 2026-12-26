@@ -554,7 +554,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               durationMs: durMs,
               level: _playbackSettings.seekPreviewLevel,
               quality: _playbackSettings.seekPreviewQuality,
-              fixedScale: _playbackSettings.seekPreviewFixedScale,
               maxCacheMb: _playbackSettings.seekPreviewCacheMb,
             ),
           );

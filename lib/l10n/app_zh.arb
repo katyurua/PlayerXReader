@@ -848,17 +848,6 @@
   "libFfmpegKitDesc": "视频单关键帧极速缩略图抽取与流探测（libavformat + libavcodec + libswscale）",
   "libArchiveImageDesc": "CBZ / ZIP 流式漫画解析与图像锐化卷积滤镜",
   "libSecureStorageDesc": "Android Keystore 硬件级 SMB 凭据密文存储",
-  "seekFixedScaleTitle": "固定缩放参数（仅 FFmpeg 模式）",
-  "seekFixedScaleSub": "首帧探测宽高后锁定固定 scale 参数，省去每帧滤镜求值（原生硬解无需此项）",
-  "proxyCacheMbTitle": "代理内存块缓存上限",
-  "proxyCacheMbSub": "{mb} MB（FFmpeg 与原生硬解共用，增大可提升容器头与索引命中率）",
-  "@proxyCacheMbSub": {
-    "placeholders": {
-      "mb": {
-        "type": "int"
-      }
-    }
-  },
   "thumbDebugTitle": "缩略图调试悬浮层",
   "thumbDebugSub": "在文件浏览器界面叠加半透明灰底白字实时缩略图提取日志与性能统计",
   "thumbDebugLine1": "队列:{q} 并发:{active} | 内存:{mem} 磁盘:{disk}",
@@ -908,8 +897,8 @@
   "sortDateShort": "修改日期",
   "foldersAlwaysFirst": "文件夹始终置顶",
   "thumbSectionTitle": "文件缩略图生成",
-  "downscaleNativeEngineTitle": "实验性：Android 原生硬解降采样引擎",
-  "downscaleNativeEngineSub": "开启后邻近/双线性缩放改走原生 ImageDecoder 与 libjpeg-turbo，速度提升 10~30 倍；高阶算法或异常时自动回退 Dart",
+  "downscaleNativeEngineTitle": "Android 原生硬解降采样引擎",
+  "downscaleNativeEngineSub": "默认开启；邻近/双线性缩放改走原生 ImageDecoder 与 libjpeg-turbo（提速 10~30 倍），高阶算法或异常时自动回退 Dart",
   "downscaleZeroReencodeTitle": "实验性：原生阅读免重编码一步解码",
   "downscaleZeroReencodeSub": "在原生单页/双页/原生条漫模式下跳过重编码，直接读取图头并由引擎按目标尺寸一步解码（WebView 条漫仍走常规压缩）",
   "experimentalMenuTitle": "实验性功能",
@@ -951,20 +940,10 @@
   "expZipInflateModeAndroidSub": "交由 Android 底层 bionic C zlib 线程池解压",
   "expComicThumbCompressTitle": "实验性：漫画封面原生缩略图压缩",
   "expComicThumbCompressSub": "提取漫画首页封面后调用原生 libjpeg-turbo 压缩至 320p 再缓存，大幅降低磁盘占用与滑动卡顿",
-  "expThumbFastHeadTitle": "实验性：视频缩略图极速首部抽帧",
-  "expThumbFastHeadSub": "跳过前置 FFprobe 时长探测与 50% 中段 Seek，直接从前 2 秒顺序抽取关键帧（提速 2~3 倍、减半流量）",
   "expThumbSlimFfmpegTitle": "实验性：FFmpeg 缩略图参数瘦身",
   "expThumbSlimFfmpegSub": "启用 -discard nokey 解复用层丢帧与 64KB probesize，移除多余像素格式转换",
-  "expThumbLocalHighConcTitle": "实验性：本地视频缩略图高并发",
-  "expThumbLocalHighConcSub": "本地视频缩略图任务最多使用 4 路并发；SMB 抽帧使用 AVIO 独立调度。",
   "expThumbScrollDebounceTitle": "实验性：列表滑动防抖与滑出中断流",
   "expThumbScrollDebounceSub": "快速滑动时 150ms 防抖延迟入队，并在卡片滑出可见区后立即中断代理端剩余读取",
-  "seekLevelTest4": "4 路并发 [测试]",
-  "seekLevelTest4Desc": "4 路并发抽帧（高带宽局域网测试档，可能增加解码与带宽负载）",
-  "seekLevelTest5": "5 路并发 [测试]",
-  "seekLevelTest5Desc": "5 路并发抽帧（极限并发测试档，仅建议高性能设备与高速 NAS 使用）",
-  "seekLevelTest6": "6 路并发 [测试]",
-  "seekLevelTest6Desc": "6 路并发抽帧（最高压测档，可能与视频缓冲抢占资源）",
   "smbChunkSub": "当前 {kb} KB · 单次请求分块大小，推荐 128~256 KB（高码率 4K 可选 256~512 KB，拖动频繁可选 64~128 KB）",
   "@smbChunkSub": {
     "placeholders": {

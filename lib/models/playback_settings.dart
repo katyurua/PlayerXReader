@@ -1,7 +1,7 @@
 import 'dart:convert';
 import '../services/app_database.dart';
 
-enum SeekPreviewLevel { off, conservative, balanced, aggressive, test4, test5, test6 }
+enum SeekPreviewLevel { off, conservative, balanced, aggressive }
 
 enum SeekPreviewQuality { accurate, balanced, performance }
 
@@ -10,7 +10,6 @@ class PlaybackSettings {
   static const List<int> bufferSizeOptionsMb = [
     0, 16, 32, 64, 128, 256, 512, 1024, 2048,
   ];
-  static const List<int> proxyCacheOptionsMb = [16, 32, 64, 128, 256];
   static const List<int> seekPreviewCacheOptionsMb = [
     128, 256, 512, 1024, 1536, 2048,
   ];
@@ -23,8 +22,6 @@ class PlaybackSettings {
   final bool rememberAudioPosition;
   final SeekPreviewLevel seekPreviewLevel;
   final SeekPreviewQuality seekPreviewQuality;
-  final bool seekPreviewFixedScale;
-  final int proxyCacheMb;
   final bool thumbDebugOverlay;
   final bool seekPreviewDebug;
   final int seekPreviewCacheMb;
@@ -44,8 +41,6 @@ class PlaybackSettings {
     this.rememberAudioPosition = false,
     this.seekPreviewLevel = SeekPreviewLevel.aggressive,
     this.seekPreviewQuality = SeekPreviewQuality.performance,
-    this.seekPreviewFixedScale = true,
-    this.proxyCacheMb = 64,
     this.thumbDebugOverlay = false,
     this.seekPreviewDebug = false,
     this.seekPreviewCacheMb = 1024,
@@ -62,8 +57,6 @@ class PlaybackSettings {
     bool? rememberAudioPosition,
     SeekPreviewLevel? seekPreviewLevel,
     SeekPreviewQuality? seekPreviewQuality,
-    bool? seekPreviewFixedScale,
-    int? proxyCacheMb,
     bool? thumbDebugOverlay,
     bool? seekPreviewDebug,
     int? seekPreviewCacheMb,
@@ -81,8 +74,6 @@ class PlaybackSettings {
           rememberAudioPosition ?? this.rememberAudioPosition,
       seekPreviewLevel: seekPreviewLevel ?? this.seekPreviewLevel,
       seekPreviewQuality: seekPreviewQuality ?? this.seekPreviewQuality,
-      seekPreviewFixedScale: seekPreviewFixedScale ?? this.seekPreviewFixedScale,
-      proxyCacheMb: (proxyCacheMb ?? this.proxyCacheMb).clamp(16, 256),
       thumbDebugOverlay: thumbDebugOverlay ?? this.thumbDebugOverlay,
       seekPreviewDebug: seekPreviewDebug ?? this.seekPreviewDebug,
       seekPreviewCacheMb: (seekPreviewCacheMb ?? this.seekPreviewCacheMb).clamp(128, 2048),
@@ -101,8 +92,6 @@ class PlaybackSettings {
         'rememberAudioPosition': rememberAudioPosition,
         'seekPreviewLevel': seekPreviewLevel.name,
         'seekPreviewQuality': seekPreviewQuality.name,
-        'seekPreviewFixedScale': seekPreviewFixedScale,
-        'proxyCacheMb': proxyCacheMb,
         'thumbDebugOverlay': thumbDebugOverlay,
         'seekPreviewDebug': seekPreviewDebug,
         'seekPreviewCacheMb': seekPreviewCacheMb,
@@ -127,8 +116,6 @@ class PlaybackSettings {
         (m) => m.name == (json['seekPreviewQuality'] as String?),
         orElse: () => SeekPreviewQuality.performance,
       ),
-      seekPreviewFixedScale: json['seekPreviewFixedScale'] as bool? ?? true,
-      proxyCacheMb: ((json['proxyCacheMb'] as num?)?.toInt() ?? 64).clamp(16, 256),
       thumbDebugOverlay: json['thumbDebugOverlay'] as bool? ?? false,
       seekPreviewDebug: json['seekPreviewDebug'] as bool? ?? false,
       seekPreviewCacheMb:

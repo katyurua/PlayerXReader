@@ -220,6 +220,15 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                       ),
                       const Divider(height: 1),
                       SwitchListTile(
+                        secondary: const Icon(Icons.transform_rounded),
+                        title: Text(context.l10n.downscaleNativeEngineTitle),
+                        subtitle: Text(context.l10n.downscaleNativeEngineSub),
+                        value: _settings.downscaleNativeEngine,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(downscaleNativeEngine: v)),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
                         secondary: const Icon(Icons.auto_fix_high_outlined),
                         title: Text(context.l10n.sharpenFilterTitle),
                         subtitle: Text(context.l10n.sharpenFilterSub),

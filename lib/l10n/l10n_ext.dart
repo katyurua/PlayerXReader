@@ -106,12 +106,6 @@ extension SeekPreviewLevelL10n on SeekPreviewLevel {
         return l.seekLevelBalanced;
       case SeekPreviewLevel.aggressive:
         return l.seekLevelAggressive;
-      case SeekPreviewLevel.test4:
-        return l.seekLevelTest4;
-      case SeekPreviewLevel.test5:
-        return l.seekLevelTest5;
-      case SeekPreviewLevel.test6:
-        return l.seekLevelTest6;
     }
   }
 
@@ -125,12 +119,6 @@ extension SeekPreviewLevelL10n on SeekPreviewLevel {
         return l.seekLevelBalancedDesc;
       case SeekPreviewLevel.aggressive:
         return l.seekLevelAggressiveDesc;
-      case SeekPreviewLevel.test4:
-        return l.seekLevelTest4Desc;
-      case SeekPreviewLevel.test5:
-        return l.seekLevelTest5Desc;
-      case SeekPreviewLevel.test6:
-        return l.seekLevelTest6Desc;
     }
   }
 }
