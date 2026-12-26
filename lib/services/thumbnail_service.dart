@@ -760,15 +760,20 @@ class ThumbnailService {
       bool usedAvio = false;
       final isSmbAndroid =
           item.sourceType == MediaSourceType.smb && Platform.isAndroid;
+      final useNativeAvio =
+          Platform.isAndroid && Smb2AvioService.instance.canHandleItem(item);
+      final avioLabel = switch (item.sourceType) {
+        MediaSourceType.smb => 'libsmb2+AVIO',
+        MediaSourceType.local => 'Local+AVIO',
+        MediaSourceType.webdav => 'WebDAV+AVIO',
+      };
 
-      if (isSmbAndroid) {
-        // SMB thumbnails use the same C++ libsmb2 + FFmpeg AVIO engine as
-        // seek previews. SMB thumbnail extraction has no alternate engine path.
+      if (useNativeAvio) {
+        // SMB, Local, and WebDAV all share the reusable C++ FFmpeg AVIO engine.
+        // SMB has no fallback; Local/WebDAV fall back to FFmpegKit only if AVIO fails.
         int durationMs = progress.durationMs;
-        // SMB library thumbnails keep the midpoint contract even when the
-        // optional fast-head mode is enabled for local/WebDAV files.
         if (durationMs <= 0) {
-          final probeKey = '${item.smbServerId}|${item.path}|${targetGen}';
+          final probeKey = '${item.sourceType.name}|${item.smbServerId ?? ''}|${item.path}|$targetGen';
           _activeSmbAvioItems[probeKey] = item;
           try {
             durationMs = await _probeSmbDurationMs(item, targetGen);
@@ -785,7 +790,7 @@ class ThumbnailService {
             : (durationMs > 0 ? (durationMs * 0.5).round() : null);
 
         if (avioTargetMs != null && targetGen == _generation && !_pausedForPlayback) {
-          final avioKey = '${item.smbServerId}|${item.path}|$targetGen';
+          final avioKey = '${item.sourceType.name}|${item.smbServerId ?? ''}|${item.path}|$targetGen';
           _activeSmbAvioItems[avioKey] = item;
           Smb2AvioKeyframeResult? avioRes;
           try {
@@ -801,21 +806,23 @@ class ThumbnailService {
           if (avioRes != null && avioRes.bytes.length > 500) {
             bytes = avioRes.bytes;
             usedAvio = true;
-            actualEngine = avioRes.source == 'disk_l2'
-                ? 'AVIO(L2)'
-                : 'libsmb2+AVIO';
+            actualEngine = avioRes.source == 'disk_l2' ? 'AVIO(L2)' : avioLabel;
             if (avioRes.durationMs > 0 && progress.durationMs <= 0) {
               unawaited(MediaHistoryService.instance.saveDuration(key, avioRes.durationMs));
             }
           } else {
-            _addDebugLog('libsmb2+AVIO抽帧失败: ${item.name}');
+            _addDebugLog('$avioLabel抽帧失败: ${item.name}');
           }
         } else {
           _addDebugLog('AVIO无法确定目标时间，拒绝错误首帧: ${item.name}');
         }
-      } else {
-        // Local and WebDAV sources retain FFmpegKit compatibility. SMB never
-        // enters this path on Android, keeping its extraction engine uniform.
+      }
+
+      if (!isSmbAndroid &&
+          (bytes == null || bytes.length <= 500) &&
+          targetGen == _generation &&
+          !_pausedForPlayback) {
+        // Local/WebDAV fall back seamlessly to FFmpegKit if native AVIO failed or was unavailable.
         bytes = await _extractWithFfmpeg(
           item,
           targetGen,

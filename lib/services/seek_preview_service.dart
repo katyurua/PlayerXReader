@@ -209,7 +209,14 @@ class SeekPreviewService {
   String _statusText = '空闲';
   final List<String> _recentLogs = [];
 
+  static const int _maxFrameRetries = 8;
   final Map<int, Uint8List> _memFrames = {};
+  final Map<int, int> _slotKeyframePtsMs = {};
+  final Map<int, int> _frameRetryCounts = {};
+  final Map<int, int> _frameRetryTargetMs = {};
+  final Map<int, int> _frameForwardHops = {};
+  final Map<int, int> _frameBackwardHops = {};
+  final Map<int, bool> _frameShiftBackward = {};
   final Queue<int> _pendingQueue = Queue<int>();
   Future<void> _diskWriteChain = Future.value();
 
@@ -276,6 +283,105 @@ class SeekPreviewService {
     return (idx * _intervalSec * 1000).round();
   }
 
+  int _twoKeyframeStepMs() {
+    final byInterval = (_intervalSec * 1000 * 0.35).round();
+    return max(2000, min(8000, byInterval));
+  }
+
+  bool _collidesWithNextSlot(int idx, int candidateMs) {
+    if (_durationMs > 0 && candidateMs >= _durationMs) return true;
+    final nextIdx = idx + 1;
+    if (nextIdx < _totalFrames) {
+      if (candidateMs >= _timestampMsForIndex(nextIdx)) return true;
+      final nextKfMs = _slotKeyframePtsMs[nextIdx];
+      if (nextKfMs != null && (candidateMs - nextKfMs).abs() < 1500) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _collidesWithPrevSlot(int idx, int candidateMs) {
+    if (candidateMs < 0) return true;
+    final prevIdx = idx - 1;
+    if (prevIdx >= 0) {
+      final prevKfMs = _slotKeyframePtsMs[prevIdx];
+      if (prevKfMs != null && (candidateMs - prevKfMs).abs() < 1500) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 失败后安排重试并追加到任务队列末尾：
+  /// - 第 1 次重试：原位重试（相同时间戳）。
+  /// - 第 2 次起：每次往后移动 2 个关键帧步长；若与后面的关键帧/槽位重复或越界，则改为往前移动。
+  /// - 最多重试 8 次。
+  void _scheduleFrameRetry({
+    required int idx,
+    required int failedTsMs,
+    required int workerId,
+    required int elapsedMs,
+    required String itemName,
+  }) {
+    final prevCount = _frameRetryCounts[idx] ?? 0;
+    if (prevCount >= _maxFrameRetries) {
+      _addDebugLog('W$workerId #$idx 失败，已达重试上限($_maxFrameRetries)');
+      AppLogger.instance.log(
+        'PREVIEW',
+        '预览帧放弃重试($itemName #$idx @${failedTsMs}ms): 已重试 $_maxFrameRetries/$_maxFrameRetries 次, 耗时=${elapsedMs}ms',
+      );
+      return;
+    }
+
+    final nextRetry = prevCount + 1;
+    _frameRetryCounts[idx] = nextRetry;
+    final origMs = _timestampMsForIndex(idx);
+    final stepMs = _twoKeyframeStepMs();
+    int nextTsMs = origMs;
+    String action;
+
+    if (nextRetry == 1) {
+      nextTsMs = origMs;
+      action = '原位重试';
+    } else {
+      bool goBackward = _frameShiftBackward[idx] ?? false;
+      if (!goBackward) {
+        final fHop = (_frameForwardHops[idx] ?? 0) + 1;
+        final cand = origMs + fHop * stepMs;
+        if (_collidesWithNextSlot(idx, cand)) {
+          goBackward = true;
+          _frameShiftBackward[idx] = true;
+        } else {
+          _frameForwardHops[idx] = fHop;
+          nextTsMs = cand;
+          action = '后移+$fHop*2关键帧(+${fHop * stepMs}ms)';
+        }
+      }
+      if (goBackward) {
+        final bHop = (_frameBackwardHops[idx] ?? 0) + 1;
+        _frameBackwardHops[idx] = bHop;
+        int cand = max(0, origMs - bHop * stepMs);
+        if (_collidesWithPrevSlot(idx, cand) && cand > 0) {
+          cand = max(0, cand - stepMs ~/ 2);
+        }
+        nextTsMs = cand;
+        action = '前移-$bHop*2关键帧(-${bHop * stepMs}ms)';
+      } else {
+        final fHop = _frameForwardHops[idx] ?? 0;
+        action = '后移+$fHop*2关键帧(+${fHop * stepMs}ms)';
+      }
+    }
+
+    _frameRetryTargetMs[idx] = nextTsMs;
+    _pendingQueue.addLast(idx);
+    _addDebugLog('W$workerId #$idx 失败 -> 排队重试($nextRetry/$_maxFrameRetries, $action)');
+    AppLogger.instance.log(
+      'PREVIEW',
+      '预览帧失败加入末尾重试($itemName #$idx, $nextRetry/$_maxFrameRetries, $action): ${failedTsMs}ms -> ${nextTsMs}ms, 耗时=${elapsedMs}ms',
+    );
+  }
+
   int indexForPositionMs(int positionMs) {
     if (_totalFrames <= 1 || _durationMs <= 0 || _intervalSec <= 0) return 0;
     final sec = (positionMs.clamp(0, _durationMs)) / 1000.0;
@@ -311,8 +417,7 @@ class SeekPreviewService {
   }) async {
     final memHit = getFrameForPositionMs(positionMs);
     if (memHit != null) return memHit;
-    if (!Smb2AvioService.instance.isSupportedPlatform ||
-        item.sourceType != MediaSourceType.smb) {
+    if (!Smb2AvioService.instance.canHandleItem(item)) {
       return null;
     }
     final res = await Smb2AvioService.instance.extractKeyframe(
@@ -835,22 +940,27 @@ class SeekPreviewService {
       return;
     }
 
-    _activeSmbItem = item.sourceType == MediaSourceType.smb ? item : null;
+    final isSmb = item.sourceType == MediaSourceType.smb;
+    final useNativeAvio = Smb2AvioService.instance.canHandleItem(item);
+    final avioEngineName = switch (item.sourceType) {
+      MediaSourceType.smb => 'libsmb2+AVIO',
+      MediaSourceType.local => 'Local+AVIO',
+      MediaSourceType.webdav => 'WebDAV+AVIO',
+    };
+    _activeSmbItem = useNativeAvio ? item : null;
     final sid = ++_sessionId;
     _running = true;
     _avioExtractedCount = 0;
-    final isSmb = item.sourceType == MediaSourceType.smb;
-    _activeEngineLabel = isSmb ? 'libsmb2+FFmpeg AVIO' : 'FFmpeg';
+    _activeEngineLabel = useNativeAvio ? avioEngineName : 'FFmpeg';
     _statusText = '加载索引与缓存中';
-    _addDebugLog('启动抽帧: ${isSmb ? "libsmb2+AVIO" : "FFmpeg"}');
+    _addDebugLog('启动抽帧: ${useNativeAvio ? avioEngineName : "FFmpeg"}');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动参数: item=${item.name}, extraction=${isSmb ? "libsmb2+AVIO" : "FFmpeg"}',
+      '启动参数: item=${item.name}, extraction=${useNativeAvio ? avioEngineName : "FFmpeg"}',
     );
     _emitDebugStats();
 
-    // SMB frames bypass the HTTP proxy entirely and read through the AVIO
-    // file context; local/WebDAV sources retain the FFmpeg input URL.
+    // SMB bypasses the HTTP proxy; local/WebDAV keep src for optional FFmpegKit fallback.
     final String src = isSmb
         ? ''
         : (item.sourceType == MediaSourceType.local
@@ -903,15 +1013,14 @@ class SeekPreviewService {
     // decoder; keeping the established queue depth avoids changing the
     // scheduler while we remove the Phase-2 I/O contention and seek overhead.
     final (workers, delayMs, startupDelayMs) = _levelParams(level);
-    // Each SMB background preview worker uses its own independent AVIO session
-    // key (#pw<id>) so multiple workers extract in true parallel without
-    // io_mu contention or Latest-Wins cancellation storms.
-    _activeSmbWorkerCount = isSmb ? workers : 0;
+    // Each native AVIO background preview worker uses its own independent
+    // session key (#pw<id>) so multiple workers extract in true parallel.
+    _activeSmbWorkerCount = useNativeAvio ? workers : 0;
     _statusText = '等待延迟启动(${startupDelayMs}ms)';
     _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动拖动预览(${isSmb ? "libsmb2+AVIO" : "FFmpeg"}/${quality.name}/${level.name}, $workers路, 索引=固定间隔): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
+      '启动拖动预览(${useNativeAvio ? avioEngineName : "FFmpeg"}/${quality.name}/${level.name}, $workers路, 索引=固定间隔): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
     );
 
     await Future.delayed(Duration(milliseconds: startupDelayMs));
@@ -921,9 +1030,9 @@ class SeekPreviewService {
     _statusText = _pausedForBuffering ? '缓冲让路暂停中' : '后台抽帧中';
 
     final tmp = await getTemporaryDirectory();
-    // Preserve FFmpeg streaming-batch optimization for local/WebDAV files.
-    // SMB extraction stays on AVIO so it never falls back through HTTP/Dart.
-    final isHybrid = !isSmb && remainingOrder.length > 24;
+    // Native AVIO handles SMB, Local, and WebDAV directly with parallel workers;
+    // keep FFmpeg streaming-batch mode only when native AVIO is unavailable.
+    final isHybrid = !useNativeAvio && remainingOrder.length > 24;
 
     if (isHybrid) {
       final stage1 = remainingOrder.take(24).toList();
@@ -1158,15 +1267,15 @@ class SeekPreviewService {
 
         final idx = _pendingQueue.removeFirst();
         if (_memFrames.containsKey(idx)) continue;
-        final tsMs = _timestampMsForIndex(idx);
+        final tsMs = _frameRetryTargetMs[idx] ?? _timestampMsForIndex(idx);
         final sec = tsMs / 1000.0;
         final sw = Stopwatch()..start();
         Uint8List? bytes;
+        int? decodedKeyframePtsMs;
 
         final isSmb = item?.sourceType == MediaSourceType.smb;
-        if (isSmb && item != null) {
-          // SMB thumbnails and seek previews share the same native AVIO path.
-          // Never route SMB extraction through HTTP proxy or Dart byte copies.
+        final useAvio = item != null && Smb2AvioService.instance.canHandleItem(item);
+        if (useAvio) {
           final avioRes = await Smb2AvioService.instance.extractKeyframe(
             item: item,
             targetMs: tsMs,
@@ -1178,12 +1287,18 @@ class SeekPreviewService {
           );
           if (avioRes != null && avioRes.bytes.length > 300) {
             bytes = avioRes.bytes;
+            decodedKeyframePtsMs = avioRes.keyframePtsMs;
             _avioExtractedCount++;
             _activeEngineLabel = avioRes.source == 'disk_l2'
                 ? 'AVIO disk cache'
-                : 'libsmb2+FFmpeg AVIO';
+                : switch (item.sourceType) {
+                    MediaSourceType.smb => 'libsmb2+AVIO',
+                    MediaSourceType.local => 'Local+AVIO',
+                    MediaSourceType.webdav => 'WebDAV+AVIO',
+                  };
           }
-        } else if (sid == _sessionId && _running) {
+        }
+        if (bytes == null && !isSmb && src.isNotEmpty && sid == _sessionId && _running) {
           if (await outFile.exists()) {
             await outFile.delete().catchError((_) => outFile);
           }
@@ -1230,6 +1345,12 @@ class SeekPreviewService {
 
         if (bytes != null) {
           _memFrames[idx] = bytes;
+          _slotKeyframePtsMs[idx] = decodedKeyframePtsMs ?? tsMs;
+          _frameRetryCounts.remove(idx);
+          _frameRetryTargetMs.remove(idx);
+          _frameForwardHops.remove(idx);
+          _frameBackwardHops.remove(idx);
+          _frameShiftBackward.remove(idx);
           _memoryBytes += bytes.length;
           _generatedCount++;
           _dirtyForSpriteSheet = true;
@@ -1241,7 +1362,13 @@ class SeekPreviewService {
             '$tag$workerId #$idx (${sec.toStringAsFixed(1)}s) ${_lastFrameMs}ms ${kb}KB',
           );
         } else {
-          _addDebugLog('W$workerId #$idx 失败 (${sw.elapsedMilliseconds}ms)');
+          _scheduleFrameRetry(
+            idx: idx,
+            failedTsMs: tsMs,
+            workerId: workerId,
+            elapsedMs: sw.elapsedMilliseconds,
+            itemName: itemName,
+          );
         }
 
         if (delayMs > 0) {
@@ -1313,6 +1440,12 @@ class SeekPreviewService {
     _fixedScaleFilter = null;
     _pendingQueue.clear();
     _memFrames.clear();
+    _slotKeyframePtsMs.clear();
+    _frameRetryCounts.clear();
+    _frameRetryTargetMs.clear();
+    _frameForwardHops.clear();
+    _frameBackwardHops.clear();
+    _frameShiftBackward.clear();
     _activeVideoDir = null;
     _activeManifestMeta = null;
     _activeItemName = null;

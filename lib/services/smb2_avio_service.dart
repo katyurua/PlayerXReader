@@ -9,6 +9,7 @@ import '../utils/cache_key_utils.dart';
 import 'app_logger.dart';
 import 'smb_config_registry.dart';
 import 'smb2_native_config_service.dart';
+import 'smb_stream_proxy.dart';
 
 class Smb2AvioKeyframeResult {
   final Uint8List bytes;
@@ -43,10 +44,60 @@ class Smb2AvioService {
   static const MethodChannel _channel = MethodChannel(
     'com.katyurua.playerxreader/smb2_avio',
   );
+  static const String _localServerId = '__local__';
+  static const String _httpServerId = '__http__';
 
   int _bucketMs = 1000;
 
-  bool get isSupportedPlatform => Platform.isAndroid; // SMB AVIO is the production backend.
+  bool get isSupportedPlatform => Platform.isAndroid;
+
+  bool canHandleItem(BrowserItem item) {
+    if (!isSupportedPlatform) return false;
+    switch (item.sourceType) {
+      case MediaSourceType.smb:
+        return item.smbServerId != null && item.smbServerId!.isNotEmpty;
+      case MediaSourceType.local:
+        return item.path.isNotEmpty;
+      case MediaSourceType.webdav:
+        return item.smbServerId != null &&
+            item.smbServerId!.isNotEmpty &&
+            SmbStreamProxy.instance.activePort > 0;
+    }
+  }
+
+  String _sessionKeyFor(BrowserItem item, String sessionSuffix) {
+    final prefix = switch (item.sourceType) {
+      MediaSourceType.smb => item.smbServerId ?? '',
+      MediaSourceType.local => _localServerId,
+      MediaSourceType.webdav => _httpServerId,
+    };
+    return '$prefix|${item.path}$sessionSuffix';
+  }
+
+  Future<({String serverId, String path})?> _resolveSource(
+    BrowserItem item,
+  ) async {
+    if (!canHandleItem(item)) return null;
+    switch (item.sourceType) {
+      case MediaSourceType.smb:
+        final serverId = item.smbServerId!;
+        final srv = SmbConfigRegistry.instance.get(serverId);
+        if (srv == null) return null;
+        await Smb2NativeConfigService.instance.syncServerConfig(srv);
+        return (serverId: serverId, path: item.path);
+      case MediaSourceType.local:
+        return (serverId: _localServerId, path: item.path);
+      case MediaSourceType.webdav:
+        final url = SmbStreamProxy.instance.buildUrl(
+          serverId: item.smbServerId!,
+          smbPath: item.path,
+          size: item.size,
+          isPreview: true,
+          isWebDav: true,
+        );
+        return (serverId: _httpServerId, path: url);
+    }
+  }
 
   Future<void> reloadSettings() async {
     final s = await SmbSettings.load();
@@ -76,23 +127,15 @@ class Smb2AvioService {
   /// Probe media duration through the same reusable AVIO context used by
   /// frame extraction. This avoids a separate FFprobe/HTTP open on SMB files.
   Future<int> probeDurationMs(BrowserItem item) async {
-    if (!isSupportedPlatform ||
-        item.sourceType != MediaSourceType.smb ||
-        item.smbServerId == null ||
-        item.smbServerId!.isEmpty) {
-      return 0;
-    }
-    final serverId = item.smbServerId!;
-    final server = SmbConfigRegistry.instance.get(serverId);
-    if (server == null) return 0;
-    await Smb2NativeConfigService.instance.syncServerConfig(server);
+    final source = await _resolveSource(item);
+    if (source == null) return 0;
     try {
       final durationMs = await _channel.invokeMethod<int>(
         'probeDuration',
         {
-          'sessionKey': '$serverId|${item.path}',
-          'serverId': serverId,
-          'smbPath': item.path,
+          'sessionKey': _sessionKeyFor(item, ''),
+          'serverId': source.serverId,
+          'smbPath': source.path,
         },
       );
       return durationMs ?? 0;
@@ -116,18 +159,10 @@ class Smb2AvioService {
     bool latestWins = true,
     String sessionSuffix = '',
   }) async {
-    if (!isSupportedPlatform ||
-        item.sourceType != MediaSourceType.smb ||
-        item.smbServerId == null ||
-        item.smbServerId!.isEmpty) {
-      return null;
-    }
+    final source = await _resolveSource(item);
+    if (source == null) return null;
 
-    final srv = SmbConfigRegistry.instance.get(item.smbServerId!);
-    if (srv == null) return null;
-    await Smb2NativeConfigService.instance.syncServerConfig(srv);
-
-    final sessionKey = '${item.smbServerId}|${item.path}$sessionSuffix';
+    final sessionKey = _sessionKeyFor(item, sessionSuffix);
     final fileHash = CacheKeyUtils.safeFileStem(item.cacheKey);
 
     try {
@@ -135,8 +170,8 @@ class Smb2AvioService {
         'extractKeyframe',
         {
           'sessionKey': sessionKey,
-          'serverId': item.smbServerId!,
-          'smbPath': item.path,
+          'serverId': source.serverId,
+          'smbPath': source.path,
           'fileHash': fileHash,
           'targetMs': targetMs,
           'maxEdge': maxEdge,
@@ -179,10 +214,11 @@ class Smb2AvioService {
     BrowserItem item, {
     String sessionSuffix = '',
   }) async {
-    if (!Platform.isAndroid || item.smbServerId == null) return;
+    if (!Platform.isAndroid) return;
+    if (item.sourceType == MediaSourceType.smb && item.smbServerId == null) return;
     try {
       await _channel.invokeMethod('cancelSession', {
-        'sessionKey': '${item.smbServerId}|${item.path}$sessionSuffix',
+        'sessionKey': _sessionKeyFor(item, sessionSuffix),
       });
     } catch (_) {}
   }
@@ -191,10 +227,11 @@ class Smb2AvioService {
     BrowserItem item, {
     String sessionSuffix = '',
   }) async {
-    if (!Platform.isAndroid || item.smbServerId == null) return;
+    if (!Platform.isAndroid) return;
+    if (item.sourceType == MediaSourceType.smb && item.smbServerId == null) return;
     try {
       await _channel.invokeMethod('releaseSession', {
-        'sessionKey': '${item.smbServerId}|${item.path}$sessionSuffix',
+        'sessionKey': _sessionKeyFor(item, sessionSuffix),
       });
     } catch (_) {}
   }

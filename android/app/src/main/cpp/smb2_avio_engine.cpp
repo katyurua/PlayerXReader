@@ -7,9 +7,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <arpa/inet.h>
+#include <cctype>
+#include <cerrno>
 #include <fcntl.h>
 #include <fstream>
+#include <netinet/in.h>
 #include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
 extern "C" {
@@ -42,6 +49,42 @@ inline int64_t now_ms() {
 }
 
 #if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+static constexpr const char* kLocalServerId = "__local__";
+static constexpr const char* kHttpServerId = "__http__";
+
+static bool parse_loopback_http_url(
+    const std::string& url,
+    std::string* out_host,
+    int* out_port,
+    std::string* out_target
+) {
+    const std::string prefix = "http://";
+    if (url.rfind(prefix, 0) != 0) return false;
+    const size_t host_start = prefix.size();
+    const size_t path_pos = url.find('/', host_start);
+    const std::string authority = path_pos == std::string::npos
+        ? url.substr(host_start)
+        : url.substr(host_start, path_pos - host_start);
+    const std::string target = path_pos == std::string::npos ? "/" : url.substr(path_pos);
+    const size_t colon = authority.rfind(':');
+    if (colon == std::string::npos) {
+        *out_host = authority;
+        *out_port = 80;
+    } else {
+        *out_host = authority.substr(0, colon);
+        *out_port = std::atoi(authority.substr(colon + 1).c_str());
+    }
+    *out_target = target;
+    return !out_host->empty() && *out_port > 0 && *out_port <= 65535;
+}
+
+static std::string to_lower_ascii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
 std::string normalize_smb_path(const std::string& raw) {
     std::string p = raw;
     std::replace(p.begin(), p.end(), '\\', '/');
@@ -145,6 +188,12 @@ struct Smb2AvioEngine::Session {
     std::unique_ptr<BlockLruCache> block_cache;
 
 #if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+    enum class SourceKind { kSmb, kLocal, kHttp };
+    SourceKind source_kind = SourceKind::kSmb;
+    int local_fd = -1;
+    std::string http_host;
+    int http_port = 0;
+    std::string http_target;
     struct smb2_context* smb2 = nullptr;
     struct smb2fh* smb2_handle = nullptr;
     AVIOContext* avio_ctx = nullptr;
@@ -206,6 +255,10 @@ struct Smb2AvioEngine::Session {
             smb2_destroy_context(smb2);
             smb2 = nullptr;
         }
+        if (local_fd >= 0) {
+            close(local_fd);
+            local_fd = -1;
+        }
 #endif
         block_cache.reset();
     }
@@ -220,10 +273,279 @@ static int on_avio_interrupt(void* opaque) {
     return session->cancel_flag.load(std::memory_order_relaxed) ? 1 : 0;
 }
 
-// 自定义 AVIO read_packet：按对齐分块走 BlockLruCache -> libsmb2 pread
+// 本地文件 AVIO read_packet：直接 pread64 走内核页缓存，零额外内存拷贝
+static int local_avio_read(void* opaque, uint8_t* buf, int buf_size) {
+    auto* session = static_cast<Smb2AvioEngine::Session*>(opaque);
+    if (!session || session->local_fd < 0 || buf_size <= 0) {
+        return AVERROR_EOF;
+    }
+    if (session->cancel_flag.load(std::memory_order_relaxed)) {
+        return AVERROR_EXIT;
+    }
+    if (session->file_size > 0 && session->cursor_pos >= session->file_size) {
+        return AVERROR_EOF;
+    }
+    int total = 0;
+    while (total < buf_size) {
+        if (session->cancel_flag.load(std::memory_order_relaxed)) {
+            return total > 0 ? total : AVERROR_EXIT;
+        }
+        const ssize_t n = pread64(
+            session->local_fd,
+            buf + total,
+            static_cast<size_t>(buf_size - total),
+            session->cursor_pos
+        );
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            LOGE("local pread64 failed fd=%d offset=%lld errno=%d",
+                 session->local_fd, static_cast<long long>(session->cursor_pos), errno);
+            return total > 0 ? total : AVERROR(EIO);
+        }
+        if (n == 0) break;
+        total += static_cast<int>(n);
+        session->cursor_pos += static_cast<int64_t>(n);
+        session->bytes_read_smb.fetch_add(n);
+    }
+    return total > 0 ? total : AVERROR_EOF;
+}
+
+// 本地回环 HTTP/1.1 Range 读取（用于 WebDAV 复用代理的 TLS/鉴权/连接池，无需编入 OpenSSL）
+static int http_loopback_read_range(
+    Smb2AvioEngine::Session* session,
+    uint64_t offset,
+    uint32_t length,
+    uint8_t* dst,
+    int64_t* out_total_size,
+    bool* out_cancelled
+) {
+    if (out_cancelled) *out_cancelled = false;
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+
+    struct sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<uint16_t>(session->http_port));
+    if (inet_pton(AF_INET, session->http_host.c_str(), &addr.sin_addr) != 1) {
+        close(fd);
+        return -1;
+    }
+
+    const int flags = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    int cret = connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
+    if (cret < 0 && errno != EINPROGRESS) {
+        close(fd);
+        return -1;
+    }
+    if (cret < 0) {
+        int waited = 0;
+        while (waited < 5000) {
+            if (session->cancel_flag.load(std::memory_order_relaxed)) {
+                if (out_cancelled) *out_cancelled = true;
+                close(fd);
+                return -1;
+            }
+            struct pollfd pfd{fd, POLLOUT, 0};
+            const int pr = poll(&pfd, 1, 100);
+            if (pr > 0) {
+                int so_err = 0;
+                socklen_t slen = sizeof(so_err);
+                getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen);
+                if (so_err != 0) {
+                    close(fd);
+                    return -1;
+                }
+                break;
+            }
+            if (pr < 0 && errno != EINTR) {
+                close(fd);
+                return -1;
+            }
+            waited += 100;
+        }
+        if (waited >= 5000) {
+            close(fd);
+            return -1;
+        }
+    }
+
+    const uint64_t end = length > 0 ? (offset + length - 1) : offset;
+    std::string req = "GET " + session->http_target + " HTTP/1.1
+"
+                      "Host: " + session->http_host + ":" + std::to_string(session->http_port) + "
+"
+                      "Range: bytes=" + std::to_string(offset) + "-" + std::to_string(end) + "
+"
+                      "Connection: close
+
+";
+
+    size_t sent = 0;
+    while (sent < req.size()) {
+        if (session->cancel_flag.load(std::memory_order_relaxed)) {
+            if (out_cancelled) *out_cancelled = true;
+            close(fd);
+            return -1;
+        }
+        struct pollfd pfd{fd, POLLOUT, 0};
+        const int pr = poll(&pfd, 1, 100);
+        if (pr < 0 && errno != EINTR) {
+            close(fd);
+            return -1;
+        }
+        if (pr == 0) continue;
+        const ssize_t n = send(fd, req.data() + sent, req.size() - sent, MSG_NOSIGNAL);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            close(fd);
+            return -1;
+        }
+        sent += static_cast<size_t>(n);
+    }
+
+    std::string header_buf;
+    header_buf.reserve(1024);
+    size_t header_end = std::string::npos;
+    uint8_t tmp[4096];
+    size_t leftover_len = 0;
+    size_t leftover_off = 0;
+
+    int idle_ms = 0;
+    while (header_end == std::string::npos && header_buf.size() < 32768) {
+        if (session->cancel_flag.load(std::memory_order_relaxed)) {
+            if (out_cancelled) *out_cancelled = true;
+            close(fd);
+            return -1;
+        }
+        struct pollfd pfd{fd, POLLIN, 0};
+        const int pr = poll(&pfd, 1, 100);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return -1;
+        }
+        if (pr == 0) {
+            idle_ms += 100;
+            if (idle_ms >= 15000) {
+                close(fd);
+                return -1;
+            }
+            continue;
+        }
+        idle_ms = 0;
+        const ssize_t n = recv(fd, tmp, sizeof(tmp), 0);
+        if (n <= 0) {
+            if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+            close(fd);
+            return -1;
+        }
+        header_buf.append(reinterpret_cast<const char*>(tmp), static_cast<size_t>(n));
+        header_end = header_buf.find("
+
+");
+        if (header_end != std::string::npos) {
+            leftover_off = header_end + 4;
+            leftover_len = header_buf.size() - leftover_off;
+        }
+    }
+    if (header_end == std::string::npos) {
+        close(fd);
+        return -1;
+    }
+
+    const std::string headers = header_buf.substr(0, header_end);
+    const size_t first_nl = headers.find("
+");
+    const std::string status_line = first_nl == std::string::npos ? headers : headers.substr(0, first_nl);
+    int status_code = 0;
+    const size_t sp = status_line.find(' ');
+    if (sp != std::string::npos) {
+        status_code = std::atoi(status_line.c_str() + sp + 1);
+    }
+    if (status_code != 200 && status_code != 206) {
+        LOGW("http_loopback_read_range status=%d offset=%llu len=%u",
+             status_code, static_cast<unsigned long long>(offset), length);
+        close(fd);
+        return -1;
+    }
+
+    if (out_total_size) {
+        const std::string low = to_lower_ascii(headers);
+        const size_t cr_pos = low.find("content-range:");
+        if (cr_pos != std::string::npos) {
+            const size_t cr_end = headers.find("
+", cr_pos);
+            const std::string line = headers.substr(cr_pos, cr_end - cr_pos);
+            const size_t slash = line.rfind('/');
+            if (slash != std::string::npos) {
+                const std::string total_str = line.substr(slash + 1);
+                if (total_str.find('*') == std::string::npos) {
+                    const int64_t total_val = std::strtoll(total_str.c_str(), nullptr, 10);
+                    if (total_val > 0) *out_total_size = total_val;
+                }
+            }
+        } else if (status_code == 200) {
+            const size_t cl_pos = low.find("content-length:");
+            if (cl_pos != std::string::npos) {
+                const size_t cl_end = headers.find("
+", cl_pos);
+                const int64_t cl_val = std::strtoll(headers.c_str() + cl_pos + 15, nullptr, 10);
+                if (cl_val > 0 && cl_end > cl_pos) *out_total_size = cl_val;
+            }
+        }
+    }
+
+    uint32_t copied = 0;
+    if (dst && length > 0 && leftover_len > 0) {
+        const size_t to_copy = std::min<size_t>(leftover_len, length);
+        std::memcpy(dst, header_buf.data() + leftover_off, to_copy);
+        copied += static_cast<uint32_t>(to_copy);
+    }
+
+    idle_ms = 0;
+    while (dst && copied < length) {
+        if (session->cancel_flag.load(std::memory_order_relaxed)) {
+            if (out_cancelled) *out_cancelled = true;
+            close(fd);
+            return copied > 0 ? static_cast<int>(copied) : -1;
+        }
+        struct pollfd pfd{fd, POLLIN, 0};
+        const int pr = poll(&pfd, 1, 100);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pr == 0) {
+            idle_ms += 100;
+            if (idle_ms >= 15000) break;
+            continue;
+        }
+        idle_ms = 0;
+        const ssize_t n = recv(fd, dst + copied, length - copied, 0);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            break;
+        }
+        if (n == 0) break;
+        copied += static_cast<uint32_t>(n);
+    }
+    close(fd);
+    return static_cast<int>(copied);
+}
+
+// 自定义 AVIO read_packet：按对齐分块走 BlockLruCache -> libsmb2 pread 或回环 HTTP Range
 static int smb2_avio_read(void* opaque, uint8_t* buf, int buf_size) {
     auto* session = static_cast<Smb2AvioEngine::Session*>(opaque);
-    if (!session || !session->smb2 || !session->smb2_handle || buf_size <= 0) {
+    if (!session || buf_size <= 0) {
+        return AVERROR_EOF;
+    }
+    if (session->source_kind == Smb2AvioEngine::Session::SourceKind::kSmb &&
+        (!session->smb2 || !session->smb2_handle)) {
+        return AVERROR_EOF;
+    }
+    if (session->source_kind == Smb2AvioEngine::Session::SourceKind::kHttp &&
+        session->http_port <= 0) {
         return AVERROR_EOF;
     }
     if (session->cancel_flag.load(std::memory_order_relaxed)) {
@@ -259,26 +581,47 @@ static int smb2_avio_read(void* opaque, uint8_t* buf, int buf_size) {
 
             auto buf_vec = std::make_shared<std::vector<uint8_t>>(req_len);
             uint32_t filled = 0;
-            while (filled < req_len) {
-                if (session->cancel_flag.load(std::memory_order_relaxed)) {
+            if (session->source_kind == Smb2AvioEngine::Session::SourceKind::kHttp) {
+                bool cancelled = false;
+                int64_t discovered_total = 0;
+                const int n = http_loopback_read_range(
+                    session, req_offset, req_len, buf_vec->data(), &discovered_total, &cancelled
+                );
+                if (discovered_total > 0 && session->file_size <= 0) {
+                    session->file_size = discovered_total;
+                }
+                if (cancelled) {
                     return total_copied > 0 ? total_copied : AVERROR_EXIT;
                 }
-                const int n = smb2_pread(
-                    session->smb2,
-                    session->smb2_handle,
-                    buf_vec->data() + filled,
-                    req_len - filled,
-                    req_offset + filled
-                );
                 if (n < 0) {
-                    LOGE("smb2_pread failed offset=%llu err=%s",
-                         static_cast<unsigned long long>(req_offset + filled),
-                         smb2_get_error(session->smb2));
+                    LOGE("http_loopback_read_range failed offset=%llu len=%u",
+                         static_cast<unsigned long long>(req_offset), req_len);
                     return total_copied > 0 ? total_copied : AVERROR(EIO);
                 }
-                if (n == 0) break;
-                filled += static_cast<uint32_t>(n);
+                filled = static_cast<uint32_t>(n);
                 session->bytes_read_smb.fetch_add(n);
+            } else {
+                while (filled < req_len) {
+                    if (session->cancel_flag.load(std::memory_order_relaxed)) {
+                        return total_copied > 0 ? total_copied : AVERROR_EXIT;
+                    }
+                    const int n = smb2_pread(
+                        session->smb2,
+                        session->smb2_handle,
+                        buf_vec->data() + filled,
+                        req_len - filled,
+                        req_offset + filled
+                    );
+                    if (n < 0) {
+                        LOGE("smb2_pread failed offset=%llu err=%s",
+                             static_cast<unsigned long long>(req_offset + filled),
+                             smb2_get_error(session->smb2));
+                        return total_copied > 0 ? total_copied : AVERROR(EIO);
+                    }
+                    if (n == 0) break;
+                    filled += static_cast<uint32_t>(n);
+                    session->bytes_read_smb.fetch_add(n);
+                }
             }
             buf_vec->resize(filled);
             if (buf_vec->empty()) break;
@@ -501,59 +844,99 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
         if (out_err) *out_err = msg;
     };
 
-    s->smb2 = smb2_init_context();
-    if (!s->smb2) {
-        LOGE("smb2_init_context failed for session=%s", session_key.c_str());
-        set_err("smb2_init_context failed");
-        return nullptr;
-    }
+    std::string norm_path = smb_path;
+    if (cfg.id == kLocalServerId) {
+        s->source_kind = Session::SourceKind::kLocal;
+        s->local_fd = open(smb_path.c_str(), O_RDONLY);
+        if (s->local_fd < 0) {
+            LOGE("local open failed (%s): errno=%d", smb_path.c_str(), errno);
+            set_err("local open failed (" + smb_path + "): errno=" + std::to_string(errno));
+            return nullptr;
+        }
+        struct stat st{};
+        if (fstat(s->local_fd, &st) == 0) {
+            s->file_size = static_cast<int64_t>(st.st_size);
+        }
+    } else if (cfg.id == kHttpServerId) {
+        s->source_kind = Session::SourceKind::kHttp;
+        if (!parse_loopback_http_url(smb_path, &s->http_host, &s->http_port, &s->http_target)) {
+            LOGE("invalid loopback HTTP URL: %s", smb_path.c_str());
+            set_err("invalid loopback HTTP URL");
+            return nullptr;
+        }
+        // Probe total file size with a 1-byte Range request for accurate SEEK_END and pinned tail Cues.
+        uint8_t probe_byte = 0;
+        int64_t total_size = 0;
+        bool cancelled = false;
+        const int pr = http_loopback_read_range(s.get(), 0, 1, &probe_byte, &total_size, &cancelled);
+        if (pr < 0) {
+            LOGE("HTTP loopback probe failed (%s)", s->http_target.c_str());
+            set_err("HTTP loopback probe failed");
+            return nullptr;
+        }
+        if (total_size > 0) s->file_size = total_size;
+        s->block_cache = std::make_unique<BlockLruCache>(
+            static_cast<size_t>(opts.block_size_kb) * 1024,
+            static_cast<size_t>(opts.max_cache_blocks),
+            static_cast<size_t>(opts.pin_edge_blocks),
+            s->file_size
+        );
+    } else {
+        s->source_kind = Session::SourceKind::kSmb;
+        s->smb2 = smb2_init_context();
+        if (!s->smb2) {
+            LOGE("smb2_init_context failed for session=%s", session_key.c_str());
+            set_err("smb2_init_context failed");
+            return nullptr;
+        }
 
-    smb2_set_security_mode(s->smb2, SMB2_NEGOTIATE_SIGNING_ENABLED);
-    if (!cfg.username.empty()) {
-        smb2_set_user(s->smb2, cfg.username.c_str());
-    }
-    if (!cfg.password.empty()) {
-        smb2_set_password(s->smb2, cfg.password.c_str());
-    }
-    if (!cfg.domain.empty()) {
-        smb2_set_domain(s->smb2, cfg.domain.c_str());
-    }
-    smb2_set_timeout(s->smb2, cfg.timeout_sec > 0 ? cfg.timeout_sec : 30);
+        smb2_set_security_mode(s->smb2, SMB2_NEGOTIATE_SIGNING_ENABLED);
+        if (!cfg.username.empty()) {
+            smb2_set_user(s->smb2, cfg.username.c_str());
+        }
+        if (!cfg.password.empty()) {
+            smb2_set_password(s->smb2, cfg.password.c_str());
+        }
+        if (!cfg.domain.empty()) {
+            smb2_set_domain(s->smb2, cfg.domain.c_str());
+        }
+        smb2_set_timeout(s->smb2, cfg.timeout_sec > 0 ? cfg.timeout_sec : 30);
 
-    std::string server_addr = cfg.host;
-    if (cfg.port > 0 && cfg.port != 445) {
-        server_addr += ":" + std::to_string(cfg.port);
-    }
-    const char* share_user = cfg.username.empty() ? nullptr : cfg.username.c_str();
-    if (smb2_connect_share(s->smb2, server_addr.c_str(), cfg.share.c_str(), share_user) < 0) {
-        const char* e = smb2_get_error(s->smb2);
-        LOGE("smb2_connect_share failed (%s/%s): %s",
-             server_addr.c_str(), cfg.share.c_str(), e ? e : "unknown");
-        set_err(std::string("smb2_connect_share failed (") + server_addr + "/" + cfg.share + "): " + (e ? e : "unknown"));
-        return nullptr;
-    }
+        std::string server_addr = cfg.host;
+        if (cfg.port > 0 && cfg.port != 445) {
+            server_addr += ":" + std::to_string(cfg.port);
+        }
+        const char* share_user = cfg.username.empty() ? nullptr : cfg.username.c_str();
+        if (smb2_connect_share(s->smb2, server_addr.c_str(), cfg.share.c_str(), share_user) < 0) {
+            const char* e = smb2_get_error(s->smb2);
+            LOGE("smb2_connect_share failed (%s/%s): %s",
+                 server_addr.c_str(), cfg.share.c_str(), e ? e : "unknown");
+            set_err(std::string("smb2_connect_share failed (") + server_addr + "/" + cfg.share + "): " + (e ? e : "unknown"));
+            return nullptr;
+        }
 
-    const std::string norm_path = normalize_smb_path(smb_path);
-    s->smb2_handle = smb2_open(s->smb2, norm_path.c_str(), O_RDONLY);
-    if (!s->smb2_handle) {
-        const char* e = smb2_get_error(s->smb2);
-        LOGE("smb2_open failed (%s): %s", norm_path.c_str(), e ? e : "unknown");
-        set_err(std::string("smb2_open failed (") + norm_path + "): " + (e ? e : "unknown"));
-        return nullptr;
-    }
+        norm_path = normalize_smb_path(smb_path);
+        s->smb2_handle = smb2_open(s->smb2, norm_path.c_str(), O_RDONLY);
+        if (!s->smb2_handle) {
+            const char* e = smb2_get_error(s->smb2);
+            LOGE("smb2_open failed (%s): %s", norm_path.c_str(), e ? e : "unknown");
+            set_err(std::string("smb2_open failed (") + norm_path + "): " + (e ? e : "unknown"));
+            return nullptr;
+        }
 
-    struct smb2_stat_64 st{};
-    if (smb2_fstat(s->smb2, s->smb2_handle, &st) == 0) {
-        s->file_size = static_cast<int64_t>(st.smb2_size);
-    }
+        struct smb2_stat_64 st{};
+        if (smb2_fstat(s->smb2, s->smb2_handle, &st) == 0) {
+            s->file_size = static_cast<int64_t>(st.smb2_size);
+        }
 
-    // 核心技术点②：独立句柄 + 对齐分块 LRU（固定常驻首尾索引块）
-    s->block_cache = std::make_unique<BlockLruCache>(
-        static_cast<size_t>(opts.block_size_kb) * 1024,
-        static_cast<size_t>(opts.max_cache_blocks),
-        static_cast<size_t>(opts.pin_edge_blocks),
-        s->file_size
-    );
+        // 核心技术点②：独立句柄 + 对齐分块 LRU（固定常驻首尾索引块）
+        s->block_cache = std::make_unique<BlockLruCache>(
+            static_cast<size_t>(opts.block_size_kb) * 1024,
+            static_cast<size_t>(opts.max_cache_blocks),
+            static_cast<size_t>(opts.pin_edge_blocks),
+            s->file_size
+        );
+    }
 
     // 进阶技巧：avio_alloc_context 缓冲区控制在 64KB~256KB
     const int avio_buf_size = opts.avio_buffer_kb * 1024;
@@ -568,7 +951,7 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
         avio_buf_size,
         0, // read-only
         s.get(),
-        smb2_avio_read,
+        s->source_kind == Session::SourceKind::kLocal ? local_avio_read : smb2_avio_read,
         nullptr,
         smb2_avio_seek
     );
@@ -700,10 +1083,14 @@ int64_t Smb2AvioEngine::probe_duration_ms(
     EngineOptions opts;
     {
         std::lock_guard<std::mutex> lock(config_mu_);
-        const auto it = server_configs_.find(server_id);
-        if (it == server_configs_.end()) return 0;
-        cfg = it->second;
         opts = options_;
+        if (server_id == kLocalServerId || server_id == kHttpServerId) {
+            cfg.id = server_id;
+        } else {
+            const auto it = server_configs_.find(server_id);
+            if (it == server_configs_.end()) return 0;
+            cfg = it->second;
+        }
     }
 
     // Duration probing and frame extraction share one reusable AVIO session.
@@ -755,14 +1142,18 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
     EngineOptions opts;
     {
         std::lock_guard<std::mutex> lock(config_mu_);
-        auto it = server_configs_.find(server_id);
-        if (it == server_configs_.end()) {
-            res.error = "SMB server config not synced: " + server_id;
-            res.elapsed_ms = now_ms() - t0;
-            return res;
-        }
-        cfg = it->second;
         opts = options_;
+        if (server_id == kLocalServerId || server_id == kHttpServerId) {
+            cfg.id = server_id;
+        } else {
+            auto it = server_configs_.find(server_id);
+            if (it == server_configs_.end()) {
+                res.error = "SMB server config not synced: " + server_id;
+                res.elapsed_ms = now_ms() - t0;
+                return res;
+            }
+            cfg = it->second;
+        }
     }
 
     // Prioritize seek-preview I/O over speculative playback read-ahead.
