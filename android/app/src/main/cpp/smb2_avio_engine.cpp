@@ -15,6 +15,8 @@
 extern "C" {
 #include <smb2/smb2.h>
 #include <smb2/libsmb2.h>
+#include <smb2/libsmb2-raw.h>
+#include <smb2/libsmb2-share-enum.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/avutil.h>
@@ -1012,20 +1014,35 @@ struct ShareEnumState {
     std::vector<std::string> shares;
 };
 
-static void on_share_enum_cb(struct smb2_context* /*smb2*/, int status, void* command_data, void* private_data) {
+static void on_share_enum_cb(struct smb2_context* smb2, int status, void* command_data, void* private_data) {
     auto* st = static_cast<ShareEnumState*>(private_data);
     if (!st) return;
     st->done = true;
     st->status = status;
     if (status == 0 && command_data) {
-        auto* rep = static_cast<struct srvsvc_netshareenumall_rep*>(command_data);
-        for (uint32_t i = 0; i < rep->ctr.ctr1.count; ++i) {
-            const char* name = rep->ctr.ctr1.array[i].name;
-            if (name && name[0] != '\0') {
-                st->shares.emplace_back(name);
+#ifdef LIBSMB2_SHARE_ENUM_V2
+        auto* rep = static_cast<struct srvsvc_NetrShareEnum_rep*>(command_data);
+        struct srvsvc_SHARE_INFO_1_CONTAINER* ctr = &rep->ses.ShareEnum.Level1;
+        if (ctr->share_info_1) {
+            for (uint32_t i = 0; i < ctr->EntriesRead; ++i) {
+                const char* name = ctr->share_info_1[i].netname;
+                if (name && name[0] != '\0') {
+                    st->shares.emplace_back(name);
+                }
             }
         }
-        smb2_free_data(nullptr, rep);
+#else
+        auto* rep = static_cast<struct srvsvc_netshareenumall_rep*>(command_data);
+        if (rep->ctr) {
+            for (uint32_t i = 0; i < rep->ctr->ctr1.count; ++i) {
+                const char* name = rep->ctr->ctr1.array[i].name;
+                if (name && name[0] != '\0') {
+                    st->shares.emplace_back(name);
+                }
+            }
+        }
+#endif
+        smb2_free_data(smb2, command_data);
     }
 }
 
@@ -1096,7 +1113,11 @@ SmbShareListResult Smb2AvioEngine::list_shares(const std::string& server_id) {
     }
 
     ShareEnumState st;
+#ifdef LIBSMB2_SHARE_ENUM_V2
+    if (smb2_share_enum_async(ctx, SHARE_INFO_1, on_share_enum_cb, &st) != 0) {
+#else
     if (smb2_share_enum_async(ctx, on_share_enum_cb, &st) != 0) {
+#endif
         const char* e = smb2_get_error(ctx);
         res.error = std::string("smb2_share_enum_async failed: ") + (e ? e : "unknown");
         close_fs_context(ctx);
