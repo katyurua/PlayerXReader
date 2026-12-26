@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <fstream>
+#include <poll.h>
 #include <sstream>
 
 #if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
@@ -996,6 +998,302 @@ KeyframeIndexResult Smb2AvioEngine::get_keyframe_index(
     LOGI("get_keyframe_index OK session=%s rawEntries=%d uniqueKeys=%zu sampled=%zu dur=%lldms elapsed=%lldms",
          session_key.c_str(), nb_entries, dedup.size(), res.timestamps_ms.size(),
          static_cast<long long>(res.duration_ms), static_cast<long long>(res.elapsed_ms));
+    return res;
+#endif
+}
+
+
+#if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+namespace {
+
+struct ShareEnumState {
+    bool done = false;
+    int status = 0;
+    std::vector<std::string> shares;
+};
+
+static void on_share_enum_cb(struct smb2_context* /*smb2*/, int status, void* command_data, void* private_data) {
+    auto* st = static_cast<ShareEnumState*>(private_data);
+    if (!st) return;
+    st->done = true;
+    st->status = status;
+    if (status == 0 && command_data) {
+        auto* rep = static_cast<struct srvsvc_netshareenumall_rep*>(command_data);
+        for (uint32_t i = 0; i < rep->ctr.ctr1.count; ++i) {
+            const char* name = rep->ctr.ctr1.array[i].name;
+            if (name && name[0] != '\0') {
+                st->shares.emplace_back(name);
+            }
+        }
+        smb2_free_data(nullptr, rep);
+    }
+}
+
+static struct smb2_context* open_fs_context(const SmbServerConfig& cfg, const char* share, std::string* out_err) {
+    struct smb2_context* ctx = smb2_init_context();
+    if (!ctx) {
+        if (out_err) *out_err = "smb2_init_context failed";
+        return nullptr;
+    }
+    smb2_set_security_mode(ctx, SMB2_NEGOTIATE_SIGNING_ENABLED);
+    if (!cfg.username.empty()) smb2_set_user(ctx, cfg.username.c_str());
+    if (!cfg.password.empty()) smb2_set_password(ctx, cfg.password.c_str());
+    if (!cfg.domain.empty()) smb2_set_domain(ctx, cfg.domain.c_str());
+    smb2_set_timeout(ctx, cfg.timeout_sec > 0 ? cfg.timeout_sec : 30);
+
+    std::string server_addr = cfg.host;
+    if (cfg.port > 0 && cfg.port != 445) {
+        server_addr += ":" + std::to_string(cfg.port);
+    }
+    const char* share_user = cfg.username.empty() ? nullptr : cfg.username.c_str();
+    if (smb2_connect_share(ctx, server_addr.c_str(), share, share_user) < 0) {
+        const char* e = smb2_get_error(ctx);
+        if (out_err) {
+            *out_err = std::string("smb2_connect_share failed (") + server_addr + "/" + share + "): " + (e ? e : "unknown");
+        }
+        smb2_destroy_context(ctx);
+        return nullptr;
+    }
+    return ctx;
+}
+
+static void close_fs_context(struct smb2_context* ctx) {
+    if (!ctx) return;
+    smb2_disconnect_share(ctx);
+    smb2_destroy_context(ctx);
+}
+
+} // namespace
+#endif
+
+SmbShareListResult Smb2AvioEngine::list_shares(const std::string& server_id) {
+    SmbShareListResult res;
+    const int64_t t0 = now_ms();
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)server_id;
+    res.error = "libsmb2 prebuilt library not bundled";
+    res.elapsed_ms = now_ms() - t0;
+    return res;
+#else
+    SmbServerConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            res.error = "SMB server config not synced: " + server_id;
+            res.elapsed_ms = now_ms() - t0;
+            return res;
+        }
+        cfg = it->second;
+    }
+
+    std::string err;
+    struct smb2_context* ctx = open_fs_context(cfg, "IPC$", &err);
+    if (!ctx) {
+        res.error = err;
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    ShareEnumState st;
+    if (smb2_share_enum_async(ctx, on_share_enum_cb, &st) != 0) {
+        const char* e = smb2_get_error(ctx);
+        res.error = std::string("smb2_share_enum_async failed: ") + (e ? e : "unknown");
+        close_fs_context(ctx);
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    const int timeout_ms = std::max(5, cfg.timeout_sec) * 1000;
+    const int64_t deadline = now_ms() + timeout_ms;
+    while (!st.done && now_ms() < deadline) {
+        struct pollfd pfd{};
+        pfd.fd = smb2_get_fd(ctx);
+        pfd.events = static_cast<short>(smb2_which_events(ctx));
+        const int pr = poll(&pfd, 1, 500);
+        if (pr < 0) {
+            res.error = "poll failed during share enum";
+            break;
+        }
+        if (pr > 0 && pfd.revents) {
+            if (smb2_service(ctx, pfd.revents) < 0) {
+                const char* e = smb2_get_error(ctx);
+                res.error = std::string("smb2_service failed: ") + (e ? e : "unknown");
+                break;
+            }
+        }
+    }
+
+    close_fs_context(ctx);
+    res.elapsed_ms = now_ms() - t0;
+    if (!st.done) {
+        if (res.error.empty()) res.error = "share enum timeout";
+        return res;
+    }
+    if (st.status != 0) {
+        res.error = "share enum status=" + std::to_string(st.status);
+        return res;
+    }
+    res.shares = std::move(st.shares);
+    res.ok = true;
+    LOGI("list_shares OK server=%s count=%zu elapsed=%lldms",
+         server_id.c_str(), res.shares.size(), static_cast<long long>(res.elapsed_ms));
+    return res;
+#endif
+}
+
+SmbDirListResult Smb2AvioEngine::list_directory(const std::string& server_id, const std::string& relative_path) {
+    SmbDirListResult res;
+    const int64_t t0 = now_ms();
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)server_id;
+    (void)relative_path;
+    res.error = "libsmb2 prebuilt library not bundled";
+    res.elapsed_ms = now_ms() - t0;
+    return res;
+#else
+    SmbServerConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            res.error = "SMB server config not synced: " + server_id;
+            res.elapsed_ms = now_ms() - t0;
+            return res;
+        }
+        cfg = it->second;
+    }
+
+    std::string err;
+    struct smb2_context* ctx = open_fs_context(cfg, cfg.share.c_str(), &err);
+    if (!ctx) {
+        res.error = err;
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    const std::string norm_path = normalize_smb_path(relative_path);
+    struct smb2dir* dir = smb2_opendir(ctx, norm_path.c_str());
+    if (!dir) {
+        const char* e = smb2_get_error(ctx);
+        res.error = std::string("smb2_opendir failed (") + norm_path + "): " + (e ? e : "unknown");
+        close_fs_context(ctx);
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    struct smb2dirent* ent = nullptr;
+    while ((ent = smb2_readdir(ctx, dir)) != nullptr) {
+        if (!ent->name || ent->name[0] == '\0') continue;
+        if (std::strcmp(ent->name, ".") == 0 || std::strcmp(ent->name, "..") == 0) continue;
+        SmbDirEntry out;
+        out.name = ent->name;
+        out.is_directory = (ent->st.smb2_type == SMB2_TYPE_DIRECTORY);
+        out.size = static_cast<int64_t>(ent->st.smb2_size);
+        out.modified_ms = static_cast<int64_t>(ent->st.smb2_mtime) * 1000LL;
+        res.entries.push_back(std::move(out));
+    }
+
+    smb2_closedir(ctx, dir);
+    close_fs_context(ctx);
+    res.ok = true;
+    res.elapsed_ms = now_ms() - t0;
+    LOGI("list_directory OK server=%s path=%s count=%zu elapsed=%lldms",
+         server_id.c_str(), norm_path.c_str(), res.entries.size(), static_cast<long long>(res.elapsed_ms));
+    return res;
+#endif
+}
+
+SmbDownloadResult Smb2AvioEngine::download_to_file(
+    const std::string& server_id,
+    const std::string& smb_path,
+    const std::string& dest_path
+) {
+    SmbDownloadResult res;
+    const int64_t t0 = now_ms();
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)server_id;
+    (void)smb_path;
+    (void)dest_path;
+    res.error = "libsmb2 prebuilt library not bundled";
+    res.elapsed_ms = now_ms() - t0;
+    return res;
+#else
+    SmbServerConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            res.error = "SMB server config not synced: " + server_id;
+            res.elapsed_ms = now_ms() - t0;
+            return res;
+        }
+        cfg = it->second;
+    }
+
+    std::string err;
+    struct smb2_context* ctx = open_fs_context(cfg, cfg.share.c_str(), &err);
+    if (!ctx) {
+        res.error = err;
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    const std::string norm_path = normalize_smb_path(smb_path);
+    struct smb2fh* fh = smb2_open(ctx, norm_path.c_str(), O_RDONLY);
+    if (!fh) {
+        const char* e = smb2_get_error(ctx);
+        res.error = std::string("smb2_open failed (") + norm_path + "): " + (e ? e : "unknown");
+        close_fs_context(ctx);
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    struct smb2_stat_64 st{};
+    if (smb2_fstat(ctx, fh, &st) == 0) {
+        res.total_bytes = static_cast<int64_t>(st.smb2_size);
+    }
+
+    std::ofstream ofs(dest_path, std::ios::binary | std::ios::trunc);
+    if (!ofs.is_open()) {
+        res.error = "Failed to open local destination file: " + dest_path;
+        smb2_close(ctx, fh);
+        close_fs_context(ctx);
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    constexpr uint32_t kChunkSize = 512 * 1024;
+    std::vector<uint8_t> buf(kChunkSize);
+    uint64_t offset = 0;
+    while (true) {
+        const int n = smb2_pread(ctx, fh, buf.data(), kChunkSize, offset);
+        if (n < 0) {
+            const char* e = smb2_get_error(ctx);
+            res.error = std::string("smb2_pread failed: ") + (e ? e : "unknown");
+            break;
+        }
+        if (n == 0) {
+            res.ok = true;
+            break;
+        }
+        ofs.write(reinterpret_cast<const char*>(buf.data()), n);
+        if (!ofs.good()) {
+            res.error = "Failed writing to local destination file";
+            break;
+        }
+        offset += static_cast<uint64_t>(n);
+        res.bytes_downloaded = static_cast<int64_t>(offset);
+    }
+
+    ofs.close();
+    smb2_close(ctx, fh);
+    close_fs_context(ctx);
+    res.elapsed_ms = now_ms() - t0;
+    LOGI("download_to_file %s server=%s path=%s bytes=%lld elapsed=%lldms err=%s",
+         res.ok ? "OK" : "FAIL", server_id.c_str(), norm_path.c_str(),
+         static_cast<long long>(res.bytes_downloaded), static_cast<long long>(res.elapsed_ms),
+         res.error.c_str());
     return res;
 #endif
 }

@@ -969,7 +969,7 @@
   "expProxyModeLowLatencySub": "Runs HttpServer inside a background Dart Isolate with zero-copy TransferableTypedData",
   "expProxyModeThroughput": "Option B: Android Native Background HTTP Proxy",
   "expProxyModeThroughputSub": "Runs on Kotlin ServerSocket thread pool (streams WebDAV directly, bypassing Dart VM)",
-  "expLibsmb2AvioTitle": "Experimental: libsmb2 (NDK) + FFmpeg Custom AVIO Keyframes",
+  "expLibsmb2AvioTitle": "libsmb2 + FFmpeg 9.1 AVIO (Recommended)",
   "expLibsmb2AvioSub": "Dedicated SMB2 handle + pinned edge block LRU + AVDISCARD_NONKEY keyframe-only + Latest-Wins interrupt + L2 WebP disk cache (auto-fallback if prebuilt libs missing)",
   "expLibsmb2AvioBlockTitle": "Block Read-Ahead Cache Size",
   "expLibsmb2AvioBufferTitle": "AVIO Buffer Size",
@@ -1006,6 +1006,6 @@
       }
     }
   },
-  "expSeekPreviewKeyframeIndexTitle": "Use keyframe index for seek preview (FFprobe)",
-  "expSeekPreviewKeyframeIndexSub": "Use FFprobe to extract seek preview frames at the video's native keyframe timestamps. Automatically falls back to fixed-interval extraction if unsupported or failed."
+  "expLibsmb2FsTitle": "libsmb2 browse & download (Phase 1, Recommended)",
+  "expLibsmb2FsSub": "Use NDK libsmb2 for share listing, directory browsing, and file downloads with automatic fallback to dart_smb2."
 }

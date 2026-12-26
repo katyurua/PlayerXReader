@@ -24,6 +24,7 @@ class SmbSettings {
   final bool expProxyOptEnabled;
   final ExpProxyMode expProxyMode;
   final bool expLibsmb2AvioEnabled;
+  final bool expLibsmb2FsEnabled;
   final int expLibsmb2AvioBlockKb;
   final int expLibsmb2AvioBufferKb;
   final int expLibsmb2AvioBucketMs;
@@ -37,7 +38,8 @@ class SmbSettings {
     this.readAheadBlocks = 2,
     this.expProxyOptEnabled = true,
     this.expProxyMode = ExpProxyMode.nativeProxy,
-    this.expLibsmb2AvioEnabled = false,
+    this.expLibsmb2AvioEnabled = true,
+    this.expLibsmb2FsEnabled = true,
     this.expLibsmb2AvioBlockKb = 512,
     this.expLibsmb2AvioBufferKb = 128,
     this.expLibsmb2AvioBucketMs = 1000,
@@ -53,6 +55,7 @@ class SmbSettings {
     bool? expProxyOptEnabled,
     ExpProxyMode? expProxyMode,
     bool? expLibsmb2AvioEnabled,
+    bool? expLibsmb2FsEnabled,
     int? expLibsmb2AvioBlockKb,
     int? expLibsmb2AvioBufferKb,
     int? expLibsmb2AvioBucketMs,
@@ -68,6 +71,7 @@ class SmbSettings {
       expProxyMode: expProxyMode ?? this.expProxyMode,
       expLibsmb2AvioEnabled:
           expLibsmb2AvioEnabled ?? this.expLibsmb2AvioEnabled,
+      expLibsmb2FsEnabled: expLibsmb2FsEnabled ?? this.expLibsmb2FsEnabled,
       expLibsmb2AvioBlockKb:
           (expLibsmb2AvioBlockKb ?? this.expLibsmb2AvioBlockKb).clamp(256, 1024),
       expLibsmb2AvioBufferKb:
@@ -88,6 +92,7 @@ class SmbSettings {
         'expProxyOptEnabled': expProxyOptEnabled,
         'expProxyMode': expProxyMode.name,
         'expLibsmb2AvioEnabled': expLibsmb2AvioEnabled,
+        'expLibsmb2FsEnabled': expLibsmb2FsEnabled,
         'expLibsmb2AvioBlockKb': expLibsmb2AvioBlockKb,
         'expLibsmb2AvioBufferKb': expLibsmb2AvioBufferKb,
         'expLibsmb2AvioBucketMs': expLibsmb2AvioBucketMs,
@@ -103,7 +108,8 @@ class SmbSettings {
       readAheadBlocks: (json['readAheadBlocks'] as num?)?.toInt() ?? 2,
       expProxyOptEnabled: json['expProxyOptEnabled'] as bool? ?? true,
       expProxyMode: ExpProxyMode.fromName(json['expProxyMode'] as String?),
-      expLibsmb2AvioEnabled: json['expLibsmb2AvioEnabled'] as bool? ?? false,
+      expLibsmb2AvioEnabled: json['expLibsmb2AvioEnabled'] as bool? ?? true,
+      expLibsmb2FsEnabled: json['expLibsmb2FsEnabled'] as bool? ?? true,
       expLibsmb2AvioBlockKb:
           ((json['expLibsmb2AvioBlockKb'] as num?)?.toInt() ?? 512).clamp(256, 1024),
       expLibsmb2AvioBufferKb:

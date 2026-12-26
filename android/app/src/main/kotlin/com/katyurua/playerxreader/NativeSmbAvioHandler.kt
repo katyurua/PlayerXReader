@@ -79,6 +79,9 @@ class NativeSmbAvioHandler(
     private external fun nativeReleaseSession(sessionKey: String)
     private external fun nativeReleaseAllSessions()
     private external fun nativeGetStatsJson(): String
+    private external fun nativeListShares(serverId: String): Array<Any?>
+    private external fun nativeListDirectory(serverId: String, relativePath: String): Array<Any?>
+    private external fun nativeDownloadToFile(serverId: String, smbPath: String, destPath: String): Array<Any?>
     private external fun nativeGetKeyframeIndex(
         sessionKey: String,
         serverId: String,
@@ -409,6 +412,88 @@ class NativeSmbAvioHandler(
                         mainHandler.post {
                             result.success(mapOf("ok" to false, "error" to (t.message ?: "unknown")))
                         }
+                    }
+                }
+            }
+            "listShares" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                if (serverId.isEmpty() || !checkBackendAvailable()) {
+                    val detail = if (!nativeLibLoaded) (nativeLoadError ?: "native_lib_not_loaded") else "native_backend_unavailable"
+                    result.success(mapOf("ok" to false, "error" to detail))
+                    return
+                }
+                decodePool.execute {
+                    try {
+                        val arr = nativeListShares(serverId)
+                        val ok = (arr.getOrNull(0) as? Boolean) ?: false
+                        val error = (arr.getOrNull(1) as? String) ?: ""
+                        val elapsedMs = (arr.getOrNull(2) as? Long) ?: 0L
+                        val shares = (arr.getOrNull(3) as? Array<*>)?.mapNotNull { it as? String } ?: emptyList()
+                        Log.d(TAG, "listShares server=$serverId ok=$ok count=${shares.size} elapsed=${elapsedMs}ms err=$error")
+                        mainHandler.post {
+                            result.success(mapOf("ok" to ok, "error" to error, "elapsedMs" to elapsedMs, "shares" to shares))
+                        }
+                    } catch (t: Throwable) {
+                        mainHandler.post { result.success(mapOf("ok" to false, "error" to (t.message ?: "unknown"))) }
+                    }
+                }
+            }
+            "listDirectory" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                val relativePath = call.argument<String>("relativePath") ?: ""
+                if (serverId.isEmpty() || !checkBackendAvailable()) {
+                    val detail = if (!nativeLibLoaded) (nativeLoadError ?: "native_lib_not_loaded") else "native_backend_unavailable"
+                    result.success(mapOf("ok" to false, "error" to detail))
+                    return
+                }
+                decodePool.execute {
+                    try {
+                        val arr = nativeListDirectory(serverId, relativePath)
+                        val ok = (arr.getOrNull(0) as? Boolean) ?: false
+                        val error = (arr.getOrNull(1) as? String) ?: ""
+                        val elapsedMs = (arr.getOrNull(2) as? Long) ?: 0L
+                        val rawRows = arr.getOrNull(3) as? Array<*>
+                        val entries = mutableListOf<Map<String, Any>>()
+                        rawRows?.forEach { r ->
+                            val row = r as? Array<*> ?: return@forEach
+                            val name = row.getOrNull(0) as? String ?: return@forEach
+                            val isDir = (row.getOrNull(1) as? Boolean) ?: false
+                            val size = (row.getOrNull(2) as? Long) ?: 0L
+                            val modMs = (row.getOrNull(3) as? Long) ?: 0L
+                            entries.add(mapOf("name" to name, "isDirectory" to isDir, "size" to size, "modifiedMs" to modMs))
+                        }
+                        Log.d(TAG, "listDirectory server=$serverId path=$relativePath ok=$ok count=${entries.size} elapsed=${elapsedMs}ms err=$error")
+                        mainHandler.post {
+                            result.success(mapOf("ok" to ok, "error" to error, "elapsedMs" to elapsedMs, "entries" to entries))
+                        }
+                    } catch (t: Throwable) {
+                        mainHandler.post { result.success(mapOf("ok" to false, "error" to (t.message ?: "unknown"))) }
+                    }
+                }
+            }
+            "downloadToFile" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                val destPath = call.argument<String>("destPath") ?: ""
+                if (serverId.isEmpty() || smbPath.isEmpty() || destPath.isEmpty() || !checkBackendAvailable()) {
+                    val detail = if (!nativeLibLoaded) (nativeLoadError ?: "native_lib_not_loaded") else "native_backend_unavailable"
+                    result.success(mapOf("ok" to false, "error" to detail))
+                    return
+                }
+                decodePool.execute {
+                    try {
+                        val arr = nativeDownloadToFile(serverId, smbPath, destPath)
+                        val ok = (arr.getOrNull(0) as? Boolean) ?: false
+                        val error = (arr.getOrNull(1) as? String) ?: ""
+                        val bytes = (arr.getOrNull(2) as? Long) ?: 0L
+                        val total = (arr.getOrNull(3) as? Long) ?: 0L
+                        val elapsedMs = (arr.getOrNull(4) as? Long) ?: 0L
+                        Log.d(TAG, "downloadToFile server=$serverId path=$smbPath ok=$ok bytes=$bytes elapsed=${elapsedMs}ms err=$error")
+                        mainHandler.post {
+                            result.success(mapOf("ok" to ok, "error" to error, "bytes" to bytes, "total" to total, "elapsedMs" to elapsedMs))
+                        }
+                    } catch (t: Throwable) {
+                        mainHandler.post { result.success(mapOf("ok" to false, "error" to (t.message ?: "unknown"))) }
                     }
                 }
             }

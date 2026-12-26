@@ -55,12 +55,14 @@ class Smb2AvioService {
     'com.katyurua.playerxreader/smb2_avio',
   );
 
-  bool _enabled = false;
+  bool _enabled = true;
+  bool _fsEnabled = true;
   bool? _cachedAvailable;
   int _bucketMs = 1000;
   TrickplayFrameProvider? trickplayProvider;
 
   bool get isEnabled => _enabled && Platform.isAndroid;
+  bool get isFsEnabled => _fsEnabled && Platform.isAndroid;
 
   Future<bool> isAvailable({bool forceRefresh = false}) async {
     if (!Platform.isAndroid) return false;
@@ -80,6 +82,7 @@ class Smb2AvioService {
   Future<void> reloadSettings() async {
     final s = await SmbSettings.load();
     _enabled = s.expLibsmb2AvioEnabled;
+    _fsEnabled = s.expLibsmb2FsEnabled;
     _bucketMs = s.expLibsmb2AvioBucketMs;
     if (!Platform.isAndroid) return;
     try {
@@ -105,7 +108,7 @@ class Smb2AvioService {
   }
 
   Future<void> syncServerConfig(SmbServerConfig srv) async {
-    if (!Platform.isAndroid || !_enabled) return;
+    if (!Platform.isAndroid || (!_enabled && !_fsEnabled)) return;
     try {
       await _channel.invokeMethod('syncSmbConfigs', {
         'configs': [
@@ -262,6 +265,117 @@ class Smb2AvioService {
     } catch (e) {
       AppLogger.instance.log('SMB2_AVIO', '调用 getKeyframeIndex 异常(${item.name}): $e');
       return null;
+    }
+  }
+
+  Future<List<String>?> listSharesNative(SmbServerConfig cfg) async {
+    if (!isFsEnabled) return null;
+    await syncServerConfig(cfg);
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'listShares',
+        {'serverId': cfg.id},
+      );
+      if (res == null || res['ok'] != true) {
+        AppLogger.instance.log(
+          'SMB2_FS',
+          'listShares 失败(${cfg.host}): err=${res?['error'] ?? '-'}，回退 dart_smb2',
+        );
+        return null;
+      }
+      final raw = res['shares'] as List<dynamic>? ?? const [];
+      final list = raw
+          .map((e) => e.toString())
+          .where((n) => !n.endsWith(r'$'))
+          .toList();
+      final elapsed = (res['elapsedMs'] as num?)?.toInt() ?? 0;
+      AppLogger.instance.log('SMB2_FS', 'listShares 成功(${cfg.host}): ${list.length} 个共享, ${elapsed}ms');
+      return list;
+    } catch (e) {
+      AppLogger.instance.log('SMB2_FS', 'listShares 异常(${cfg.host}): $e，回退 dart_smb2');
+      return null;
+    }
+  }
+
+  Future<List<BrowserItem>?> listDirectoryNative(
+    SmbServerConfig cfg,
+    String relativePath,
+  ) async {
+    if (!isFsEnabled) return null;
+    await syncServerConfig(cfg);
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'listDirectory',
+        {'serverId': cfg.id, 'relativePath': relativePath},
+      );
+      if (res == null || res['ok'] != true) {
+        AppLogger.instance.log(
+          'SMB2_FS',
+          'listDirectory 失败(${cfg.host}/$relativePath): err=${res?['error'] ?? '-'}，回退 dart_smb2',
+        );
+        return null;
+      }
+      final raw = res['entries'] as List<dynamic>? ?? const [];
+      final items = <BrowserItem>[];
+      for (final e in raw) {
+        if (e is! Map) continue;
+        final name = e['name'] as String? ?? '';
+        if (name.isEmpty || name == '.' || name == '..') continue;
+        final isDir = e['isDirectory'] as bool? ?? false;
+        final size = (e['size'] as num?)?.toInt() ?? 0;
+        final modMs = (e['modifiedMs'] as num?)?.toInt() ?? 0;
+        final childPath = relativePath.isEmpty ? name : '$relativePath/$name';
+        final item = BrowserItem(
+          name: name,
+          path: childPath,
+          isDirectory: isDir,
+          size: size,
+          modified: modMs > 0 ? DateTime.fromMillisecondsSinceEpoch(modMs) : null,
+          sourceType: MediaSourceType.smb,
+          smbServerId: cfg.id,
+        );
+        if (item.isVisibleInBrowser) {
+          items.add(item);
+        }
+      }
+      final elapsed = (res['elapsedMs'] as num?)?.toInt() ?? 0;
+      AppLogger.instance.log('SMB2_FS', 'listDirectory 成功(${cfg.host}/$relativePath): ${items.length} 项, ${elapsed}ms');
+      return items;
+    } catch (e) {
+      AppLogger.instance.log('SMB2_FS', 'listDirectory 异常(${cfg.host}/$relativePath): $e，回退 dart_smb2');
+      return null;
+    }
+  }
+
+  Future<bool> downloadToFileNative(
+    SmbServerConfig cfg,
+    String smbPath,
+    String destPath, {
+    void Function(int received, int total)? onProgress,
+  }) async {
+    if (!isFsEnabled) return false;
+    await syncServerConfig(cfg);
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'downloadToFile',
+        {'serverId': cfg.id, 'smbPath': smbPath, 'destPath': destPath},
+      );
+      if (res == null || res['ok'] != true) {
+        AppLogger.instance.log(
+          'SMB2_FS',
+          'downloadToFile 失败(${cfg.host}/$smbPath): err=${res?['error'] ?? '-'}，回退 dart_smb2',
+        );
+        return false;
+      }
+      final bytes = (res['bytes'] as num?)?.toInt() ?? 0;
+      final total = (res['total'] as num?)?.toInt() ?? bytes;
+      final elapsed = (res['elapsedMs'] as num?)?.toInt() ?? 0;
+      onProgress?.call(bytes, total > 0 ? total : bytes);
+      AppLogger.instance.log('SMB2_FS', 'downloadToFile 成功($smbPath): ${bytes}B, ${elapsed}ms');
+      return true;
+    } catch (e) {
+      AppLogger.instance.log('SMB2_FS', 'downloadToFile 异常($smbPath): $e，回退 dart_smb2');
+      return false;
     }
   }
 

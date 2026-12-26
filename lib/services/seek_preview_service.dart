@@ -7,7 +7,6 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -40,8 +39,6 @@ class SeekPreviewDebugStats {
   final int lastFrameMs;
   final double framesPerSec;
   final bool pausedForBuffering;
-  final bool usingKeyframeIndex;
-  final String keyframeIndexSource;
   final String spriteStatus;
   final List<String> logs;
 
@@ -63,8 +60,6 @@ class SeekPreviewDebugStats {
     this.lastFrameMs = 0,
     this.framesPerSec = 0,
     this.pausedForBuffering = false,
-    this.usingKeyframeIndex = false,
-    this.keyframeIndexSource = '固定间隔',
     this.spriteStatus = '-',
     this.logs = const [],
   });
@@ -202,10 +197,6 @@ class SeekPreviewService {
   SeekPreviewLevel _currentLevel = SeekPreviewLevel.aggressive;
   SeekPreviewEngine _currentEngine = SeekPreviewEngine.ffmpeg;
   bool _useFixedScale = true;
-  bool _usingKeyframeIndex = false;
-  String _keyframeIndexSource = '固定间隔';
-  List<int> _keyframeTimestampsMs = const [];
-  int? _activeProbeSessionId;
   String? _fixedScaleFilter;
 
   Directory? _activeVideoDir;
@@ -233,7 +224,6 @@ class SeekPreviewService {
   int get totalFrames => _totalFrames;
   double get intervalSec => _intervalSec;
   int get cachedCount => _memFrames.length;
-  bool get usingKeyframeIndex => _usingKeyframeIndex;
 
   void _addDebugLog(String msg) {
     final now = DateTime.now();
@@ -277,8 +267,6 @@ class SeekPreviewService {
       lastFrameMs: _lastFrameMs,
       framesPerSec: fps,
       pausedForBuffering: _pausedForBuffering,
-      usingKeyframeIndex: _usingKeyframeIndex,
-      keyframeIndexSource: _keyframeIndexSource,
       spriteStatus: _spriteStatusText,
       logs: List.unmodifiable(_recentLogs),
     );
@@ -294,37 +282,12 @@ class SeekPreviewService {
   }
 
   int _timestampMsForIndex(int idx) {
-    if (_usingKeyframeIndex &&
-        idx >= 0 &&
-        idx < _keyframeTimestampsMs.length) {
-      return _keyframeTimestampsMs[idx];
-    }
     return (idx * _intervalSec * 1000).round();
   }
 
   int indexForPositionMs(int positionMs) {
-    if (_totalFrames <= 1 || _durationMs <= 0) return 0;
-    final clampedMs = positionMs.clamp(0, _durationMs);
-    if (_usingKeyframeIndex && _keyframeTimestampsMs.isNotEmpty) {
-      final list = _keyframeTimestampsMs;
-      int lo = 0;
-      int hi = list.length - 1;
-      while (lo < hi) {
-        final mid = (lo + hi) >> 1;
-        if (list[mid] < clampedMs) {
-          lo = mid + 1;
-        } else {
-          hi = mid;
-        }
-      }
-      if (lo > 0 &&
-          (clampedMs - list[lo - 1]).abs() <= (list[lo] - clampedMs).abs()) {
-        return lo - 1;
-      }
-      return lo;
-    }
-    if (_intervalSec <= 0) return 0;
-    final sec = clampedMs / 1000.0;
+    if (_totalFrames <= 1 || _durationMs <= 0 || _intervalSec <= 0) return 0;
+    final sec = (positionMs.clamp(0, _durationMs)) / 1000.0;
     return (sec / _intervalSec).round().clamp(0, _totalFrames - 1);
   }
 
@@ -457,9 +420,6 @@ class SeekPreviewService {
 
   void _configureSchedule(int durationMs, SeekPreviewQuality quality) {
     _durationMs = durationMs;
-    _usingKeyframeIndex = false;
-    _keyframeIndexSource = '固定间隔';
-    _keyframeTimestampsMs = const [];
     final durSec = durationMs / 1000.0;
     if (durSec <= 0) {
       _totalFrames = 0;
@@ -473,164 +433,6 @@ class SeekPreviewService {
     } else {
       _intervalSec = durSec / maxFrames;
       _totalFrames = maxFrames;
-    }
-  }
-
-  /// 实验性：使用 FFprobe 解析视频自身的关键帧时间戳索引（单位 ms）。
-  /// 使用 packet 级扫描（不解码视频帧）并带硬超时取消；超时、失败或关键帧不足时立即回退固定间隔。
-  Future<List<int>?> _probeKeyframeTimestampsMs({
-    required String src,
-    required bool isLocal,
-    required int durationMs,
-    required int maxFrames,
-    required String itemName,
-    required int sid,
-  }) async {
-    final sw = Stopwatch()..start();
-    final timeoutSec = isLocal ? 12 : 8;
-    final completer = Completer<List<int>?>();
-    int? probeSessionId;
-    Timer? timer;
-
-    void finish(List<int>? value) {
-      timer?.cancel();
-      if (!completer.isCompleted) {
-        completer.complete(value);
-      }
-    }
-
-    try {
-      AppLogger.instance.log(
-        'PREVIEW',
-        'FFprobe 关键帧索引解析开始: $itemName (packet级, timeout=${timeoutSec}s, maxFrames=$maxFrames)',
-      );
-      final args = <String>[
-        '-v', 'error',
-        '-select_streams', 'v:0',
-        '-show_entries', 'packet=pts_time,flags',
-        '-of', 'csv=p=0',
-        src,
-      ];
-
-      timer = Timer(Duration(seconds: timeoutSec), () {
-        final pid = probeSessionId;
-        AppLogger.instance.log(
-          'PREVIEW',
-          'FFprobe 关键帧索引超时(${timeoutSec}s, $itemName, session=$pid)，取消并回退至固定间隔',
-        );
-        if (pid != null) {
-          unawaited(FFmpegKit.cancel(pid).catchError((_) {}));
-        }
-        finish(null);
-      });
-
-      final session = await FFprobeKit.executeWithArgumentsAsync(
-        args,
-        (completedSession) async {
-          if (completer.isCompleted) return;
-          if (sid != _sessionId || !_running) {
-            finish(null);
-            return;
-          }
-          try {
-            final rc = await completedSession.getReturnCode();
-            final out = await completedSession.getOutput() ?? '';
-            if (!ReturnCode.isSuccess(rc)) {
-              final logs = await completedSession.getAllLogsAsString() ?? '';
-              AppLogger.instance.log(
-                'PREVIEW',
-                'FFprobe 关键帧索引失败($itemName, rc=$rc, ${sw.elapsedMilliseconds}ms): ${logs.trim()}，回退至固定间隔',
-              );
-              finish(null);
-              return;
-            }
-
-            final rawMs = <int>[];
-            final maxAllowedMs = durationMs + 2000;
-            for (final rawLine in const LineSplitter().convert(out)) {
-              final line = rawLine.trim();
-              if (line.isEmpty) continue;
-              final parts = line.split(',');
-              if (parts.isEmpty) continue;
-              final flags = parts.length >= 2 ? parts[1] : '';
-              if (!flags.contains('K')) continue;
-              final ptsStr = parts[0].trim();
-              if (ptsStr.isEmpty || ptsStr == 'N/A') continue;
-              final sec = double.tryParse(ptsStr);
-              if (sec == null || !sec.isFinite || sec < 0) continue;
-              final ms = (sec * 1000).round();
-              if (ms <= maxAllowedMs) {
-                rawMs.add(ms);
-              }
-            }
-            if (rawMs.length < 2) {
-              AppLogger.instance.log(
-                'PREVIEW',
-                'FFprobe 关键帧数量不足(${rawMs.length}, $itemName, ${sw.elapsedMilliseconds}ms)，回退至固定间隔',
-              );
-              finish(null);
-              return;
-            }
-
-            rawMs.sort();
-            final dedup = <int>[];
-            for (final ms in rawMs) {
-              if (dedup.isEmpty || ms - dedup.last >= 200) {
-                dedup.add(ms);
-              }
-            }
-            if (dedup.length < 2) {
-              AppLogger.instance.log(
-                'PREVIEW',
-                'FFprobe 去重后关键帧不足(${dedup.length}, $itemName)，回退至固定间隔',
-              );
-              finish(null);
-              return;
-            }
-
-            List<int> sampled;
-            if (dedup.length <= maxFrames) {
-              sampled = dedup;
-            } else {
-              sampled = List<int>.generate(maxFrames, (i) {
-                final pos = (i * (dedup.length - 1) / (maxFrames - 1)).round();
-                return dedup[pos];
-              });
-            }
-
-            AppLogger.instance.log(
-              'PREVIEW',
-              'FFprobe 关键帧索引成功: $itemName, 原始=${dedup.length}, 采样=${sampled.length}, 耗时=${sw.elapsedMilliseconds}ms',
-            );
-            finish(sampled);
-          } catch (e) {
-            AppLogger.instance.log(
-              'PREVIEW',
-              'FFprobe 回调解析异常($itemName, ${sw.elapsedMilliseconds}ms): $e，回退至固定间隔',
-            );
-            finish(null);
-          }
-        },
-      );
-      probeSessionId = session.getSessionId();
-      _activeProbeSessionId = probeSessionId;
-      if (completer.isCompleted && probeSessionId != null) {
-        unawaited(FFmpegKit.cancel(probeSessionId).catchError((_) {}));
-        _activeProbeSessionId = null;
-      }
-      return await completer.future;
-    } catch (e) {
-      AppLogger.instance.log(
-        'PREVIEW',
-        'FFprobe 关键帧索引异常($itemName, ${sw.elapsedMilliseconds}ms): $e，回退至固定间隔',
-      );
-      finish(null);
-      return null;
-    } finally {
-      timer?.cancel();
-      if (_activeProbeSessionId == probeSessionId) {
-        _activeProbeSessionId = null;
-      }
     }
   }
 
@@ -799,8 +601,6 @@ class SeekPreviewService {
     required BrowserItem item,
     required int durationMs,
     required SeekPreviewQuality quality,
-    required bool useKeyframeIndex,
-    required String src,
     required int sid,
   }) async {
     // 若刚才退出的是同一个视频且异步落盘尚未完成，等待它写完避免读写竞态
@@ -823,18 +623,11 @@ class SeekPreviewService {
         final savedTotal = (jsonMap['totalFrames'] as num?)?.toInt() ?? 0;
         final savedInterval = (jsonMap['intervalSec'] as num?)?.toDouble() ?? 0.0;
         final savedDur = (jsonMap['durationMs'] as num?)?.toInt() ?? 0;
-        final savedKfMode = jsonMap['keyframeMode'] as bool? ?? false;
         final rawOrder = jsonMap['order'] as List<dynamic>?;
-        final rawKfList = jsonMap['keyframeTimestampsMs'] as List<dynamic>?;
-
-        final kfMatches = !useKeyframeIndex
-            ? !savedKfMode
-            : (savedKfMode && rawKfList != null && rawKfList.length == savedTotal);
 
         if (savedMod == modifiedMs &&
             savedSize == item.size &&
             savedQuality == quality.name &&
-            kfMatches &&
             savedTotal > 0 &&
             savedInterval > 0 &&
             rawOrder != null &&
@@ -843,13 +636,6 @@ class SeekPreviewService {
           _durationMs = savedDur > 0 ? savedDur : durationMs;
           _totalFrames = savedTotal;
           _intervalSec = savedInterval;
-          _usingKeyframeIndex = savedKfMode;
-          _keyframeIndexSource = savedKfMode
-              ? ((jsonMap['keyframeSource'] as String?) == 'avio_index' ? 'AVIO容器索引' : 'FFprobe')
-              : '固定间隔';
-          _keyframeTimestampsMs = savedKfMode && rawKfList != null
-              ? rawKfList.map((e) => (e as num).toInt()).toList()
-              : const [];
 
           jsonMap['lastAccessMs'] = nowMs;
           _activeManifestMeta = jsonMap;
@@ -933,7 +719,7 @@ class SeekPreviewService {
               order.where((idx) => !_memFrames.containsKey(idx)).toList();
           AppLogger.instance.log(
             'PREVIEW',
-            '命中磁盘缓存(${loadedFromSprite ? "SpriteSheet" : "旧版零散帧"}): ${item.name}, 模式=${_usingKeyframeIndex ? "FFprobe关键帧" : "固定间隔"}, 已加载 ${_memFrames.length}/$_totalFrames 帧, 剩余待生成 ${remaining.length} 帧',
+            '命中磁盘缓存(${loadedFromSprite ? "SpriteSheet" : "旧版零散帧"}): ${item.name}, 已加载 ${_memFrames.length}/$_totalFrames 帧, 剩余待生成 ${remaining.length} 帧',
           );
           _addDebugLog('命中缓存(${loadedFromSprite ? "Sprite" : "旧版"}): $_diskLoadedCount/$_totalFrames, 续抽 ${remaining.length}');
           return remaining;
@@ -948,64 +734,7 @@ class SeekPreviewService {
     }
     await videoDir.create(recursive: true);
 
-    String keyframeSourceTag = 'fixed';
-    if (useKeyframeIndex) {
-      final (_, maxFrames) = _qualityParams(quality);
-      List<int>? probed;
-
-      // 优先：启用 libsmb2 + FFmpeg 9.1 AVIO 的 SMB 视频直接读取容器索引表 (MKV Cues / MP4 stss)，零全片扫描
-      if (item.sourceType == MediaSourceType.smb &&
-          Smb2AvioService.instance.isEnabled &&
-          Platform.isAndroid) {
-        _statusText = '读取 AVIO 容器关键帧索引中';
-        _addDebugLog('优先从 libsmb2+FFmpeg 容器索引表读取关键帧...');
-        probed = await Smb2AvioService.instance.getKeyframeIndex(
-          item: item,
-          maxFrames: maxFrames,
-        );
-        if (sid != _sessionId || !_running) return const [];
-        if (probed != null && probed.length >= 2) {
-          keyframeSourceTag = 'avio_index';
-          _keyframeIndexSource = 'AVIO容器索引';
-          _addDebugLog('AVIO 容器关键帧索引就绪: ${probed.length} 帧');
-        } else {
-          _addDebugLog('AVIO 容器索引未命中，回退 FFprobe...');
-        }
-      }
-
-      // 回退：本地视频、未启用 AVIO 或容器无索引时尝试 FFprobe（带硬超时）
-      if (probed == null || probed.length < 2) {
-        _statusText = 'FFprobe 解析关键帧索引中';
-        _addDebugLog('调用 FFprobe 解析视频关键帧索引...');
-        probed = await _probeKeyframeTimestampsMs(
-          src: src,
-          isLocal: item.sourceType == MediaSourceType.local,
-          durationMs: durationMs,
-          maxFrames: maxFrames,
-          itemName: item.name,
-          sid: sid,
-        );
-        if (sid != _sessionId || !_running) return const [];
-        if (probed != null && probed.length >= 2) {
-          keyframeSourceTag = 'ffprobe';
-          _keyframeIndexSource = 'FFprobe';
-          _addDebugLog('FFprobe 关键帧索引就绪: ${probed.length} 帧');
-        }
-      }
-
-      if (probed != null && probed.length >= 2) {
-        _durationMs = durationMs;
-        _usingKeyframeIndex = true;
-        _keyframeTimestampsMs = probed;
-        _totalFrames = probed.length;
-        _intervalSec = (durationMs / 1000.0) / max(1, probed.length);
-      } else {
-        _configureSchedule(durationMs, quality);
-        _addDebugLog('关键帧索引不可用/超时，回退固定间隔: $_totalFrames 帧');
-      }
-    } else {
-      _configureSchedule(durationMs, quality);
-    }
+    _configureSchedule(durationMs, quality);
 
     final order = _buildHierarchicalOrder(_totalFrames);
     final manifest = <String, dynamic>{
@@ -1017,9 +746,6 @@ class SeekPreviewService {
       'intervalSec': _intervalSec,
       'totalFrames': _totalFrames,
       'order': order,
-      'keyframeMode': _usingKeyframeIndex,
-      'keyframeSource': keyframeSourceTag,
-      if (_usingKeyframeIndex) 'keyframeTimestampsMs': _keyframeTimestampsMs,
       'complete': false,
       'lastAccessMs': nowMs,
     };
@@ -1027,7 +753,7 @@ class SeekPreviewService {
     _spriteStatusText = 'Sprite:待生成';
     await manifestFile.writeAsString(jsonEncode(manifest));
     _addDebugLog(
-      '新建索引表(${_usingKeyframeIndex ? "关键帧" : "固定间隔"}): $_totalFrames 帧, 平均间隔 ${_intervalSec.toStringAsFixed(2)}s',
+      '新建索引表: $_totalFrames 帧, 平均间隔 ${_intervalSec.toStringAsFixed(2)}s',
     );
     return order;
   }
@@ -1096,15 +822,12 @@ class SeekPreviewService {
     SeekPreviewEngine engine = SeekPreviewEngine.ffmpeg,
     bool fixedScale = true,
     int maxCacheMb = 1024,
-    bool useKeyframeIndex = false,
   }) async {
     await stopAndClear();
     _currentLevel = level;
     _currentQuality = quality;
     _currentEngine = engine;
     _useFixedScale = fixedScale;
-    _usingKeyframeIndex = false;
-    _keyframeTimestampsMs = const [];
     if (!item.isVideo || level == SeekPreviewLevel.off || durationMs <= 2000) {
       _statusText = level == SeekPreviewLevel.off ? '已关闭' : '无需预览';
       _emitDebugStats();
@@ -1118,10 +841,10 @@ class SeekPreviewService {
         ? 'libsmb2+AVIO'
         : engine.name;
     _statusText = '加载索引与缓存中';
-    _addDebugLog('启动参数: useKeyframeIndex=$useKeyframeIndex, avio=${Smb2AvioService.instance.isEnabled}, engine=${engine.name}');
+    _addDebugLog('启动参数: avio=${Smb2AvioService.instance.isEnabled}, engine=${engine.name}');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动参数: item=${item.name}, useKeyframeIndex=$useKeyframeIndex, avioEnabled=${Smb2AvioService.instance.isEnabled}, engine=${engine.name}',
+      '启动参数: item=${item.name}, avioEnabled=${Smb2AvioService.instance.isEnabled}, engine=${engine.name}',
     );
     _emitDebugStats();
 
@@ -1148,8 +871,6 @@ class SeekPreviewService {
       item: item,
       durationMs: durationMs,
       quality: quality,
-      useKeyframeIndex: useKeyframeIndex,
-      src: src,
       sid: sid,
     );
     if (sid != _sessionId || !_running) return;
@@ -1178,7 +899,7 @@ class SeekPreviewService {
     _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路 (${engine.name})');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动拖动预览(${engine.name}/${quality.name}/${level.name}, $workers路, 索引=${_usingKeyframeIndex ? "FFprobe关键帧" : "固定间隔"}): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
+      '启动拖动预览(${engine.name}/${quality.name}/${level.name}, $workers路, 索引=固定间隔): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
     );
 
     await Future.delayed(Duration(milliseconds: startupDelayMs));
@@ -1192,9 +913,8 @@ class SeekPreviewService {
         (engine == SeekPreviewEngine.nativeRetriever ||
             engine == SeekPreviewEngine.nativeHybrid) &&
         Platform.isAndroid;
-    final isHybrid = (engine == SeekPreviewEngine.ffmpegHybrid ||
-            engine == SeekPreviewEngine.nativeHybrid) &&
-        !_usingKeyframeIndex;
+    final isHybrid = engine == SeekPreviewEngine.ffmpegHybrid ||
+        engine == SeekPreviewEngine.nativeHybrid;
 
     if (isHybrid && remainingOrder.length > 24) {
       // 阶段 1：先按分层步长抽取前 24 个全片骨架锚点
@@ -1666,8 +1386,6 @@ class SeekPreviewService {
     _activeManifestMeta = null;
     _activeItemName = null;
     _dirtyForSpriteSheet = false;
-    _usingKeyframeIndex = false;
-    _keyframeTimestampsMs = const [];
     _totalFrames = 0;
     _diskLoadedCount = 0;
     _generatedCount = 0;
@@ -1688,11 +1406,6 @@ class SeekPreviewService {
         );
       }
       await FFmpegKit.cancel().catchError((_) {});
-      final activePid = _activeProbeSessionId;
-      _activeProbeSessionId = null;
-      if (activePid != null) {
-        await FFmpegKit.cancel(activePid).catchError((_) {});
-      }
       try {
         final tmp = await getTemporaryDirectory();
         for (int w = 0; w < 6; w++) {

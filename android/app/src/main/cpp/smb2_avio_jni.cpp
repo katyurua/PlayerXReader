@@ -230,4 +230,96 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeGetKeyframeIndex(
     return arr;
 }
 
-} // extern "C"
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeListShares(
+    JNIEnv* env,
+    jobject,
+    jstring serverId
+) {
+    auto res = pxr_smb2_avio::Smb2AvioEngine::instance().list_shares(jstr_to_std(env, serverId));
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(4, objCls, nullptr);
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jclass longCls = env->FindClass("java/lang/Long");
+    jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
+
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
+    env->SetObjectArrayElement(arr, 1, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 2, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.elapsed_ms)));
+
+    jclass strCls = env->FindClass("java/lang/String");
+    jobjectArray sharesArr = env->NewObjectArray(static_cast<jsize>(res.shares.size()), strCls, nullptr);
+    for (size_t i = 0; i < res.shares.size(); ++i) {
+        env->SetObjectArrayElement(sharesArr, static_cast<jsize>(i), env->NewStringUTF(res.shares[i].c_str()));
+    }
+    env->SetObjectArrayElement(arr, 3, sharesArr);
+    return arr;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeListDirectory(
+    JNIEnv* env,
+    jobject,
+    jstring serverId,
+    jstring relativePath
+) {
+    auto res = pxr_smb2_avio::Smb2AvioEngine::instance().list_directory(
+        jstr_to_std(env, serverId),
+        jstr_to_std(env, relativePath)
+    );
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(4, objCls, nullptr);
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jclass longCls = env->FindClass("java/lang/Long");
+    jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
+
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
+    env->SetObjectArrayElement(arr, 1, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 2, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.elapsed_ms)));
+
+    jobjectArray rows = env->NewObjectArray(static_cast<jsize>(res.entries.size()), env->FindClass("[Ljava/lang/Object;"), nullptr);
+    for (size_t i = 0; i < res.entries.size(); ++i) {
+        const auto& e = res.entries[i];
+        jobjectArray row = env->NewObjectArray(4, objCls, nullptr);
+        env->SetObjectArrayElement(row, 0, env->NewStringUTF(e.name.c_str()));
+        env->SetObjectArrayElement(row, 1, env->CallStaticObjectMethod(boolCls, boolValOf, e.is_directory ? JNI_TRUE : JNI_FALSE));
+        env->SetObjectArrayElement(row, 2, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(e.size)));
+        env->SetObjectArrayElement(row, 3, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(e.modified_ms)));
+        env->SetObjectArrayElement(rows, static_cast<jsize>(i), row);
+    }
+    env->SetObjectArrayElement(arr, 3, rows);
+    return arr;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeDownloadToFile(
+    JNIEnv* env,
+    jobject,
+    jstring serverId,
+    jstring smbPath,
+    jstring destPath
+) {
+    auto res = pxr_smb2_avio::Smb2AvioEngine::instance().download_to_file(
+        jstr_to_std(env, serverId),
+        jstr_to_std(env, smbPath),
+        jstr_to_std(env, destPath)
+    );
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(5, objCls, nullptr);
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jclass longCls = env->FindClass("java/lang/Long");
+    jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
+
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
+    env->SetObjectArrayElement(arr, 1, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 2, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.bytes_downloaded)));
+    env->SetObjectArrayElement(arr, 3, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.total_bytes)));
+    env->SetObjectArrayElement(arr, 4, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.elapsed_ms)));
+    return arr;
+}
+
+} // extern "C\"

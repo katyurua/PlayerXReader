@@ -970,7 +970,7 @@
   "expProxyModeLowLatencySub": "在独立 Dart 后台 Isolate 中运行 HttpServer，并通过零拷贝传输数据块",
   "expProxyModeThroughput": "方案 B：Android 原生后台 HTTP 代理",
   "expProxyModeThroughputSub": "Kotlin 原生 ServerSocket 线程池运行（WebDAV 直通原生流，完全绕过 Dart VM）",
-  "expLibsmb2AvioTitle": "实验性：libsmb2 (NDK) + FFmpeg 自定义 AVIO 关键帧预览",
+  "expLibsmb2AvioTitle": "libsmb2 + FFmpeg 9.1 AVIO（建议开启）",
   "expLibsmb2AvioSub": "独立 SMB2 句柄 + 首尾索引固定分块 LRU + AVDISCARD_NONKEY 仅解关键帧 + Latest-Wins 中断 + WebP 磁盘二级缓存（缺少预编译库时自动回退）",
   "expLibsmb2AvioBlockTitle": "分块预读缓存大小",
   "expLibsmb2AvioBufferTitle": "AVIO 读取缓冲区大小",
@@ -1007,6 +1007,6 @@
       }
     }
   },
-  "expSeekPreviewKeyframeIndexTitle": "拖动预览图使用关键帧索引 (FFprobe)",
-  "expSeekPreviewKeyframeIndexSub": "优先通过 FFprobe 解析视频自身关键帧时间戳抽帧；遇到不支持的格式或失败时自动回退至固定间隔抽帧。"
+  "expLibsmb2FsTitle": "libsmb2 目录浏览与下载（阶段 1，建议开启）",
+  "expLibsmb2FsSub": "优先使用 NDK libsmb2 列出共享、浏览目录与下载文件，失败时自动回退 dart_smb2。"
 }

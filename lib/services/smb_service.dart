@@ -2,6 +2,7 @@ import 'package:dart_smb2/dart_smb2.dart';
 import '../models/browser_item.dart';
 import '../models/smb_server.dart';
 import '../models/smb_settings.dart';
+import 'smb2_avio_service.dart';
 
 class SmbService {
   SmbService._();
@@ -36,6 +37,9 @@ class SmbService {
   SmbServerConfig? getConfig(String serverId) => _configs[serverId];
 
   Future<List<String>> listShares(SmbServerConfig config) async {
+    _configs[config.id] = config;
+    final nativeShares = await Smb2AvioService.instance.listSharesNative(config);
+    if (nativeShares != null) return nativeShares;
     final hostWithPort =
         config.port == 445 ? config.host : '${config.host}:${config.port}';
     final shares = await Smb2Pool.listSharesOn(
@@ -54,6 +58,10 @@ class SmbService {
     SmbServerConfig config,
     String relativePath,
   ) async {
+    _configs[config.id] = config;
+    final nativeItems =
+        await Smb2AvioService.instance.listDirectoryNative(config, relativePath);
+    if (nativeItems != null) return nativeItems;
     final pool = await getPool(config);
     final entries = await pool.listDirectory(relativePath);
     final items = <BrowserItem>[];
@@ -83,7 +91,17 @@ class SmbService {
     String destPath, {
     void Function(int received, int total)? onProgress,
   }) async {
-    final pool = _pools[serverId];
+    final cfg = _configs[serverId];
+    if (cfg != null) {
+      final ok = await Smb2AvioService.instance.downloadToFileNative(
+        cfg,
+        smbPath,
+        destPath,
+        onProgress: onProgress,
+      );
+      if (ok) return;
+    }
+    final pool = _pools[serverId] ?? (cfg != null ? await getPool(cfg) : null);
     if (pool == null) throw StateError('SMB not connected');
     await pool.downloadToFile(smbPath, destPath, onProgress: onProgress);
   }

@@ -187,11 +187,6 @@ class _ExperimentalSettingsScreenState
     await next.save();
   }
 
-  Future<void> _updatePlayback(PlaybackSettings next) async {
-    setState(() => _pb = next);
-    await next.save();
-  }
-
   Future<void> _updateComic(ComicSettings next) async {
     setState(() => _comic = next);
     ComicDownscaleService.instance.syncConfig(next);
@@ -309,6 +304,17 @@ class _ExperimentalSettingsScreenState
                         value: _smb.expLibsmb2AvioEnabled,
                         onChanged: (v) => _updateSmb(
                           _smb.copyWith(expLibsmb2AvioEnabled: v),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.folder_shared_rounded,
+                            color: Colors.amber),
+                        title: Text(l.expLibsmb2FsTitle),
+                        subtitle: Text(l.expLibsmb2FsSub),
+                        value: _smb.expLibsmb2FsEnabled,
+                        onChanged: (v) => _updateSmb(
+                          _smb.copyWith(expLibsmb2FsEnabled: v),
                         ),
                       ),
                       if (_smb.expLibsmb2AvioEnabled) ...[
@@ -452,16 +458,6 @@ class _ExperimentalSettingsScreenState
                         value: _browser.expThumbScrollDebounceCancel,
                         onChanged: (v) => _updateBrowser(_browser.copyWith(
                             expThumbScrollDebounceCancel: v)),
-                      ),
-                      const Divider(height: 1),
-                      SwitchListTile(
-                        secondary: const Icon(Icons.key_rounded,
-                            color: Colors.amber),
-                        title: Text(l.expSeekPreviewKeyframeIndexTitle),
-                        subtitle: Text(l.expSeekPreviewKeyframeIndexSub),
-                        value: _pb.expSeekPreviewKeyframeIndex,
-                        onChanged: (v) => _updatePlayback(
-                            _pb.copyWith(expSeekPreviewKeyframeIndex: v)),
                       ),
                     ],
                   ),

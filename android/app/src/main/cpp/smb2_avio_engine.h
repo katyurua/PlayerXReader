@@ -33,6 +33,35 @@ struct EngineOptions {
     int decode_threads = 2;         // 缩略图解码线程数
 };
 
+struct SmbDirEntry {
+    std::string name;
+    bool is_directory = false;
+    int64_t size = 0;
+    int64_t modified_ms = 0;
+};
+
+struct SmbShareListResult {
+    bool ok = false;
+    std::string error;
+    int64_t elapsed_ms = 0;
+    std::vector<std::string> shares;
+};
+
+struct SmbDirListResult {
+    bool ok = false;
+    std::string error;
+    int64_t elapsed_ms = 0;
+    std::vector<SmbDirEntry> entries;
+};
+
+struct SmbDownloadResult {
+    bool ok = false;
+    std::string error;
+    int64_t bytes_downloaded = 0;
+    int64_t total_bytes = 0;
+    int64_t elapsed_ms = 0;
+};
+
 struct KeyframeIndexResult {
     bool ok = false;
     std::string error;
@@ -127,6 +156,15 @@ public:
         const std::string& server_id,
         const std::string& smb_path,
         int max_frames
+    );
+
+    // 阶段 1：通过 libsmb2 直接执行共享列表、目录浏览与文件下载
+    SmbShareListResult list_shares(const std::string& server_id);
+    SmbDirListResult list_directory(const std::string& server_id, const std::string& relative_path);
+    SmbDownloadResult download_to_file(
+        const std::string& server_id,
+        const std::string& smb_path,
+        const std::string& dest_path
     );
 
     // 供诊断与调试面板读取的运行时统计
