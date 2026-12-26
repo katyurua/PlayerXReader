@@ -366,7 +366,7 @@ class NativeSmbAvioHandler(
         return try {
             bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
-            val baos = ByteArrayOutputStream()
+            val baos = ByteArrayOutputStream(16 * 1024)
             val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 Bitmap.CompressFormat.WEBP_LOSSY
             } else {

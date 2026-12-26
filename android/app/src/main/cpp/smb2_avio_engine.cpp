@@ -67,26 +67,25 @@ bool BlockLruCache::is_pinned(int64_t block_index) const {
     return false;
 }
 
-bool BlockLruCache::get(int64_t block_index, std::vector<uint8_t>& out_data) {
+std::shared_ptr<const std::vector<uint8_t>> BlockLruCache::get(int64_t block_index) {
     std::lock_guard<std::mutex> lock(mu_);
     auto pit = pinned_blocks_.find(block_index);
     if (pit != pinned_blocks_.end()) {
-        out_data = pit->second;
         hits_.fetch_add(1);
-        return true;
+        return pit->second;
     }
     auto it = lru_map_.find(block_index);
     if (it == lru_map_.end()) {
         misses_.fetch_add(1);
-        return false;
+        return nullptr;
     }
     lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
-    out_data = it->second->second;
     hits_.fetch_add(1);
-    return true;
+    return it->second->second;
 }
 
-void BlockLruCache::put(int64_t block_index, std::vector<uint8_t> data) {
+void BlockLruCache::put(int64_t block_index, std::shared_ptr<const std::vector<uint8_t>> data) {
+    if (!data || data->empty()) return;
     std::lock_guard<std::mutex> lock(mu_);
     if (is_pinned(block_index)) {
         pinned_blocks_[block_index] = std::move(data);
@@ -145,6 +144,8 @@ struct Smb2AvioEngine::Session {
     AVFormatContext* fmt_ctx = nullptr;
     AVCodecContext* codec_ctx = nullptr;
     SwsContext* sws_ctx = nullptr;
+    AVPacket* reusable_pkt = nullptr;
+    AVFrame* reusable_frame = nullptr;
     int last_sws_src_w = 0;
     int last_sws_src_h = 0;
     int last_sws_src_fmt = -1;
@@ -159,6 +160,14 @@ struct Smb2AvioEngine::Session {
 
     void close_resources() {
 #if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+        if (reusable_frame) {
+            av_frame_free(&reusable_frame);
+            reusable_frame = nullptr;
+        }
+        if (reusable_pkt) {
+            av_packet_free(&reusable_pkt);
+            reusable_pkt = nullptr;
+        }
         if (sws_ctx) {
             sws_freeContext(sws_ctx);
             sws_ctx = nullptr;
@@ -229,9 +238,9 @@ static int smb2_avio_read(void* opaque, uint8_t* buf, int buf_size) {
 
         const int64_t blk_idx = session->cursor_pos / static_cast<int64_t>(blk_sz);
         const size_t blk_off = static_cast<size_t>(session->cursor_pos % static_cast<int64_t>(blk_sz));
-        std::vector<uint8_t> blk_data;
+        auto blk_data = session->block_cache->get(blk_idx);
 
-        if (!session->block_cache->get(blk_idx, blk_data)) {
+        if (!blk_data) {
             const uint64_t req_offset = static_cast<uint64_t>(blk_idx) * static_cast<uint64_t>(blk_sz);
             uint32_t req_len = static_cast<uint32_t>(blk_sz);
             if (session->file_size > 0 &&
@@ -240,7 +249,7 @@ static int smb2_avio_read(void* opaque, uint8_t* buf, int buf_size) {
             }
             if (req_len == 0) break;
 
-            blk_data.resize(req_len);
+            auto buf_vec = std::make_shared<std::vector<uint8_t>>(req_len);
             uint32_t filled = 0;
             while (filled < req_len) {
                 if (session->cancel_flag.load(std::memory_order_relaxed)) {
@@ -249,7 +258,7 @@ static int smb2_avio_read(void* opaque, uint8_t* buf, int buf_size) {
                 const int n = smb2_pread(
                     session->smb2,
                     session->smb2_handle,
-                    blk_data.data() + filled,
+                    buf_vec->data() + filled,
                     req_len - filled,
                     req_offset + filled
                 );
@@ -263,15 +272,16 @@ static int smb2_avio_read(void* opaque, uint8_t* buf, int buf_size) {
                 filled += static_cast<uint32_t>(n);
                 session->bytes_read_smb.fetch_add(n);
             }
-            blk_data.resize(filled);
-            if (blk_data.empty()) break;
+            buf_vec->resize(filled);
+            if (buf_vec->empty()) break;
+            blk_data = buf_vec;
             session->block_cache->put(blk_idx, blk_data);
         }
 
-        if (blk_off >= blk_data.size()) break;
-        const size_t avail = blk_data.size() - blk_off;
+        if (blk_off >= blk_data->size()) break;
+        const size_t avail = blk_data->size() - blk_off;
         const size_t to_copy = std::min(avail, static_cast<size_t>(buf_size - total_copied));
-        std::memcpy(buf + total_copied, blk_data.data() + blk_off, to_copy);
+        std::memcpy(buf + total_copied, blk_data->data() + blk_off, to_copy);
         total_copied += static_cast<int>(to_copy);
         session->cursor_pos += static_cast<int64_t>(to_copy);
     }
@@ -525,7 +535,7 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
         return nullptr;
     }
     s->fmt_ctx->pb = s->avio_ctx;
-    s->fmt_ctx->flags |= AVFMT_FLAG_CUSTOM_IO;
+    s->fmt_ctx->flags |= AVFMT_FLAG_CUSTOM_IO | AVFMT_FLAG_FAST_SEEK;
     // 核心技术点④：绑定 interrupt_callback 支持拖动时瞬时打断 SMB 读取
     s->fmt_ctx->interrupt_callback.callback = on_avio_interrupt;
     s->fmt_ctx->interrupt_callback.opaque = s.get();
@@ -555,6 +565,13 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
         return nullptr;
     }
 
+    // 性能优化：丢弃所有非视频流（音轨/字幕/附件），大幅减少 4K MKV 的 SMB 读取与解复用开销
+    for (unsigned int i = 0; i < s->fmt_ctx->nb_streams; ++i) {
+        if (static_cast<int>(i) != s->video_stream_index) {
+            s->fmt_ctx->streams[i]->discard = AVDISCARD_ALL;
+        }
+    }
+
     AVStream* vst = s->fmt_ctx->streams[s->video_stream_index];
     if (s->fmt_ctx->duration != AV_NOPTS_VALUE && s->fmt_ctx->duration > 0) {
         s->duration_ms = s->fmt_ctx->duration / 1000;
@@ -576,12 +593,16 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
     s->codec_ctx->skip_frame = AVDISCARD_NONKEY;
     s->codec_ctx->skip_loop_filter = AVDISCARD_ALL;
     s->codec_ctx->skip_idct = AVDISCARD_NONKEY;
+    // 性能优化：单帧 I 帧预览使用切片级多线程 (FF_THREAD_SLICE)，避免帧级流水线延迟
+    s->codec_ctx->thread_type = FF_THREAD_SLICE;
     s->codec_ctx->thread_count = opts.decode_threads;
 
     if (avcodec_open2(s->codec_ctx, decoder, nullptr) < 0) {
         LOGE("avcodec_open2 failed for %s", decoder->name);
         return nullptr;
     }
+    s->reusable_pkt = av_packet_alloc();
+    s->reusable_frame = av_frame_alloc();
 
     const int64_t open_ms = now_ms() - t0;
     LOGI("Opened SMB2 AVIO session=%s file=%s size=%lld dur=%lldms codec=%s avioBuf=%dKB blk=%dKB openMs=%lldms",
@@ -685,6 +706,13 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
     const int64_t start_hits = s->block_cache ? s->block_cache->hits() : 0;
     const int64_t start_misses = s->block_cache ? s->block_cache->misses() : 0;
 
+    // 性能优化：丢弃所有非视频流（音轨/字幕/附件），大幅减少 4K MKV 的 SMB 读取与解复用开销
+    for (unsigned int i = 0; i < s->fmt_ctx->nb_streams; ++i) {
+        if (static_cast<int>(i) != s->video_stream_index) {
+            s->fmt_ctx->streams[i]->discard = AVDISCARD_ALL;
+        }
+    }
+
     AVStream* vst = s->fmt_ctx->streams[s->video_stream_index];
     const int64_t clamped_ms = std::max<int64_t>(0, target_ms);
     const int64_t target_pts = av_rescale_q(clamped_ms, {1, 1000}, vst->time_base);
@@ -695,8 +723,10 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
     }
     avcodec_flush_buffers(s->codec_ctx);
 
-    AVPacket* pkt = av_packet_alloc();
-    AVFrame* frame = av_frame_alloc();
+    AVPacket* pkt = s->reusable_pkt ? s->reusable_pkt : av_packet_alloc();
+    AVFrame* frame = s->reusable_frame ? s->reusable_frame : av_frame_alloc();
+    av_packet_unref(pkt);
+    av_frame_unref(frame);
     bool got_frame = false;
 
     while (!s->cancel_flag.load(std::memory_order_relaxed)) {
@@ -769,8 +799,16 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
         res.error = "No keyframe decoded at target timestamp";
     }
 
-    av_frame_free(&frame);
-    av_packet_free(&pkt);
+    if (frame != s->reusable_frame) {
+        av_frame_free(&frame);
+    } else {
+        av_frame_unref(frame);
+    }
+    if (pkt != s->reusable_pkt) {
+        av_packet_free(&pkt);
+    } else {
+        av_packet_unref(pkt);
+    }
 
     res.bytes_read_smb = s->bytes_read_smb.load() - start_bytes;
     res.cache_hits = (s->block_cache ? s->block_cache->hits() : 0) - start_hits;

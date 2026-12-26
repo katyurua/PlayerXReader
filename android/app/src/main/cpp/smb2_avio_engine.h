@@ -56,8 +56,9 @@ class BlockLruCache {
 public:
     BlockLruCache(size_t block_size, size_t max_blocks, size_t pin_edge_blocks, int64_t file_size);
 
-    bool get(int64_t block_index, std::vector<uint8_t>& out_data);
-    void put(int64_t block_index, std::vector<uint8_t> data);
+    // 零拷贝返回不可变分块指针，消除每次命中时的 512KB memcpy
+    std::shared_ptr<const std::vector<uint8_t>> get(int64_t block_index);
+    void put(int64_t block_index, std::shared_ptr<const std::vector<uint8_t>> data);
     void clear();
 
     int64_t hits() const { return hits_.load(); }
@@ -75,9 +76,9 @@ private:
     int64_t total_blocks_;
 
     mutable std::mutex mu_;
-    std::unordered_map<int64_t, std::vector<uint8_t>> pinned_blocks_;
-    std::list<std::pair<int64_t, std::vector<uint8_t>>> lru_list_;
-    std::unordered_map<int64_t, std::list<std::pair<int64_t, std::vector<uint8_t>>>::iterator> lru_map_;
+    std::unordered_map<int64_t, std::shared_ptr<const std::vector<uint8_t>>> pinned_blocks_;
+    std::list<std::pair<int64_t, std::shared_ptr<const std::vector<uint8_t>>>> lru_list_;
+    std::unordered_map<int64_t, std::list<std::pair<int64_t, std::shared_ptr<const std::vector<uint8_t>>>>::iterator> lru_map_;
 
     std::atomic<int64_t> hits_{0};
     std::atomic<int64_t> misses_{0};

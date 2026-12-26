@@ -38,6 +38,10 @@ target_include_directories(smb2_ffmpeg_avio PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
+target_compile_options(smb2_ffmpeg_avio PRIVATE
+    $<$<CONFIG:Release>:-O3 -DNDEBUG -fomit-frame-pointer>
+)
+
 if(HAVE_PREBUILT_DEPS)
     message(STATUS "[smb2_ffmpeg_avio] Found prebuilt libsmb2 + FFmpeg for ${ANDROID_ABI} at ${PREBUILT_ROOT}")
     target_compile_definitions(smb2_ffmpeg_avio PRIVATE HAVE_LIBSMB2_FFMPEG=1)

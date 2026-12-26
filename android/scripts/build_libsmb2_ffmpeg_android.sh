@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 交叉编译静态 libsmb2.a + 精简版静态 FFmpeg (.a) 到 Android NDK 预编译目录：
+# 交叉编译高性能全静态 libsmb2.a + FFmpeg 9.1 (.a) 到 Android NDK 预编译目录：
 #   android/app/src/main/cpp/prebuilt/<ABI>/{include,lib}
 #
-# 全静态链接进单个 libsmb2_ffmpeg_avio.so 的优势：
-#   - 避免 Android 上 FFmpeg 版本化 SONAME (.so.61) 导致的加载失败；
-#   - 避免 jniLibs 遗漏传递依赖 .so；
-#   - 配合 -Wl,--gc-sections 自动裁剪未用符号，体积更小。
+# 性能优先策略：
+#   - 升级至最新稳定版 FFmpeg 9.1 (n9.1 "Gauss")；
+#   - 移除 --enable-small，全程启用 -O3 优化与内置全量 demuxer/decoder/parser/bsf；
+#   - 全静态链接进单个 libsmb2_ffmpeg_avio.so，配合 --gc-sections 自动裁剪未用符号，
+#     避免 Android 版本化 SONAME (.so.63) 与 jniLibs 遗漏传递依赖问题。
 
 ABI="${1:-arm64-v8a}"
 API="${ANDROID_API:-24}"
+FFMPEG_BRANCH="${FFMPEG_BRANCH:-n9.1}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/app/src/main/cpp/prebuilt/${ABI}"
 WORK_DIR="${ROOT_DIR}/.build_smb2_ffmpeg_${ABI}"
@@ -54,13 +56,13 @@ JOBS="$(command -v nproc >/dev/null 2>&1 && nproc || sysctl -n hw.ncpu 2>/dev/nu
 mkdir -p "${OUT_DIR}/include" "${OUT_DIR}/lib" "${WORK_DIR}"
 
 echo "==> NDK: ${ANDROID_NDK_HOME}"
-echo "==> ABI: ${ABI} (API ${API}, jobs=${JOBS})"
+echo "==> ABI: ${ABI} (API ${API}, jobs=${JOBS}, FFmpeg=${FFMPEG_BRANCH})"
 echo "==> Output dir: ${OUT_DIR}"
 
 # -----------------------------------------------------------------------------
-# 1. 构建静态 libsmb2.a
+# 1. 构建高性能静态 libsmb2.a (-O3)
 # -----------------------------------------------------------------------------
-echo "==> Building static libsmb2 (${ABI})..."
+echo "==> Building static libsmb2 (${ABI}, -O3)..."
 if [[ ! -d "${WORK_DIR}/libsmb2" ]]; then
   git clone --depth 1 https://github.com/sahlberg/libsmb2.git "${WORK_DIR}/libsmb2"
 fi
@@ -73,23 +75,24 @@ cmake -S "${WORK_DIR}/libsmb2" -B "${WORK_DIR}/libsmb2-build" \
   -DBUILD_SHARED_LIBS=OFF \
   -DENABLE_EXAMPLES=OFF \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-  -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -fPIC"
 cmake --build "${WORK_DIR}/libsmb2-build" -j"${JOBS}"
 cmake --install "${WORK_DIR}/libsmb2-build"
 
 # -----------------------------------------------------------------------------
-# 2. 构建精简版静态 FFmpeg (libavformat/libavcodec/libavutil/libswscale)
+# 2. 构建高性能静态 FFmpeg 9.1 (全内置解复用/解码/解析器/缩放, 无 --enable-small)
 # -----------------------------------------------------------------------------
-echo "==> Building minimal static FFmpeg (${ABI})..."
+echo "==> Building performance-tuned static FFmpeg ${FFMPEG_BRANCH} (${ABI}, -O3)..."
 if [[ ! -d "${WORK_DIR}/ffmpeg" ]]; then
-  git clone --depth 1 --branch n7.1 https://github.com/FFmpeg/FFmpeg.git "${WORK_DIR}/ffmpeg"
+  git clone --depth 1 --branch "${FFMPEG_BRANCH}" https://github.com/FFmpeg/FFmpeg.git "${WORK_DIR}/ffmpeg"
 fi
 
 case "${ABI}" in
   arm64-v8a)
     FF_ARCH="aarch64"
     TRIPLE="aarch64-linux-android"
-    EXTRA_ASM_FLAGS=""
+    EXTRA_ASM_FLAGS="--enable-asm --enable-neon"
     ;;
   armeabi-v7a)
     FF_ARCH="arm"
@@ -119,21 +122,17 @@ cd "${WORK_DIR}/ffmpeg"
   --disable-programs \
   --disable-doc \
   --disable-avdevice \
-  --disable-avfilter \
-  --disable-postproc \
-  --disable-swresample \
-  --disable-network \
   --disable-encoders \
   --disable-muxers \
+  --disable-network \
   --disable-debug \
   --enable-avformat \
   --enable-avcodec \
   --enable-avutil \
   --enable-swscale \
   --enable-pic \
-  --enable-small \
   ${EXTRA_ASM_FLAGS} \
-  --extra-cflags="-O3 -fPIC -ffunction-sections -fdata-sections" \
+  --extra-cflags="-O3 -fPIC -DNDEBUG -ffunction-sections -fdata-sections" \
   --extra-ldflags="-Wl,--gc-sections"
 
 make -j"${JOBS}"
