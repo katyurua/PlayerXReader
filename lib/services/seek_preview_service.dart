@@ -179,6 +179,7 @@ class SeekPreviewService {
 
   int _sessionId = 0;
   BrowserItem? _activeSmbItem;
+  int _activeSmbWorkerCount = 0;
   bool _running = false;
   bool _pausedForBuffering = false;
 
@@ -897,18 +898,20 @@ class SeekPreviewService {
       return;
     }
 
-    // SMB preview workers use independent native AVIO/FFmpeg sessions. This
-    // preserves real parallel extraction without Latest-Wins cross-cancellation.
-    final (configuredWorkers, delayMs, startupDelayMs) = _levelParams(level);
-    // The native AVIO backend has three reusable worker sessions. Keep the
-    // aggressive three-way pipeline while ensuring each worker has an
-    // independent demuxer/decoder instead of sharing a Latest-Wins session.
-    final workers = isSmb ? min(configuredWorkers, 3) : configuredWorkers;
+    // Keep the worker count that was measured in the original 17 FPS build.
+    // The native AVIO session serializes access to its reusable demuxer and
+    // decoder; keeping the established queue depth avoids changing the
+    // scheduler while we remove the Phase-2 I/O contention and seek overhead.
+    final (workers, delayMs, startupDelayMs) = _levelParams(level);
+    // Each SMB background preview worker uses its own independent AVIO session
+    // key (#pw<id>) so multiple workers extract in true parallel without
+    // io_mu contention or Latest-Wins cancellation storms.
+    _activeSmbWorkerCount = isSmb ? workers : 0;
     _statusText = '等待延迟启动(${startupDelayMs}ms)';
     _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动拖动预览(${isSmb ? "libsmb2+AVIO(独立会话)" : "FFmpeg"}/${quality.name}/${level.name}, $workers路, 索引=固定间隔): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
+      '启动拖动预览(${isSmb ? "libsmb2+AVIO" : "FFmpeg"}/${quality.name}/${level.name}, $workers路, 索引=固定间隔): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
     );
 
     await Future.delayed(Duration(milliseconds: startupDelayMs));
@@ -1170,7 +1173,8 @@ class SeekPreviewService {
             maxEdge: 240,
             quality: 75,
             useBucket: false,
-            sessionSlot: workerId,
+            latestWins: false,
+            sessionSuffix: '#pw$workerId',
           );
           if (avioRes != null && avioRes.bytes.length > 300) {
             bytes = avioRes.bytes;
@@ -1260,10 +1264,28 @@ class SeekPreviewService {
     final prevSid = _sessionId;
     final wasRunning = _running;
     final activeSmbItem = _activeSmbItem;
+    final activeWorkerCount = _activeSmbWorkerCount;
     _activeSmbItem = null;
+    _activeSmbWorkerCount = 0;
     if (activeSmbItem != null) {
-      // Cancel the actual JNI/AVIO read, not only its Dart result handler.
+      // Cancel the base on-demand session and cancel+release all dedicated
+      // background worker sessions (#pw0..#pwN) so SMB handles and caches are freed.
       unawaited(Smb2AvioService.instance.cancelSession(activeSmbItem));
+      for (int w = 0; w < activeWorkerCount; w++) {
+        final suffix = '#pw$w';
+        unawaited(
+          Smb2AvioService.instance.cancelSession(
+            activeSmbItem,
+            sessionSuffix: suffix,
+          ),
+        );
+        unawaited(
+          Smb2AvioService.instance.releaseSession(
+            activeSmbItem,
+            sessionSuffix: suffix,
+          ),
+        );
+      }
     }
 
     // 退出视频时，若内存中有新增/未持久化帧，先拍摄快照再立即清空内存，异步不阻塞写入 Sprite Sheet

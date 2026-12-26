@@ -134,10 +134,3 @@ Output APKs are generated in `build/app/outputs/flutter-apk/` (`app-arm64-v8a-re
 
 #### GitHub Actions
 Push changes to `main` to trigger `.github/workflows/build_apk.yml` and download the built APKs directly from the **Actions** tab.
-
-## Phase 3 seek-preview reliability fix
-
-- SMB seek-preview workers use independent native session keys (`w0`, `w1`, `w2`) and three dedicated extraction threads. A new request on one worker can supersede only that worker's previous request; it cannot cancel sibling workers.
-- FFmpeg AVIO frame extraction submits all video packets after seek instead of relying exclusively on `AV_PKT_FLAG_KEY`, which is not consistently populated by every Matroska/HEVC demux path. `AVDISCARD_NONKEY` remains enabled so the decoder still outputs key frames only.
-- Decoder output is drained until `EAGAIN`; a NULL flush packet is sent only at demux EOF. This avoids prematurely flushing delayed H.264/HEVC frames after the first packet.
-- Failure diagnostics include demux packet counts, video packet counts, key-flag counts, successfully submitted packets, and decoder packet errors.
