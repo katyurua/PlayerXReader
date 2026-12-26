@@ -23,10 +23,6 @@ extensions.configure<ApplicationExtension>("android") {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
-
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-O3")
