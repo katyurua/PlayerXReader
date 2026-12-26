@@ -11,6 +11,7 @@ import '../models/browser_item.dart';
 import '../models/comic_settings.dart';
 import '../utils/cache_key_utils.dart';
 import 'app_database.dart';
+import 'comic_cover_index_store.dart';
 import 'comic_downscale_service.dart';
 import 'remote_server_repository.dart';
 import 'smb2_avio_service.dart';
@@ -231,6 +232,7 @@ class StreamingZipReader implements ComicPageSource {
   }
 
   Future<void> _invalidateArchiveCache(Directory dir) async {
+    unawaited(ComicCoverIndexStore.instance.invalidate(item.cacheKey));
     try {
       await for (final entity in dir.list()) {
         if (entity is File &&
@@ -280,6 +282,7 @@ class StreamingZipReader implements ComicPageSource {
           isValidComic = false;
           knownNonComicKeys.add(item.cacheKey);
           entries = [];
+          unawaited(ComicCoverIndexStore.instance.save(item, isComic: false));
           return;
         }
         if (await cdFile.exists()) {
@@ -296,6 +299,11 @@ class StreamingZipReader implements ComicPageSource {
             .map((e) => ZipImageEntry.fromJson(e as Map<String, dynamic>))
             .toList();
         isValidComic = entries.isNotEmpty;
+        unawaited(ComicCoverIndexStore.instance.saveFromEntries(
+          item,
+          isValidComic: isValidComic,
+          entries: entries,
+        ));
         return;
       } catch (_) {}
     }
@@ -320,6 +328,11 @@ class StreamingZipReader implements ComicPageSource {
           sourceModifiedMs: srcModMs,
           cachedAtMs: nowMs,
         ),
+      );
+      await ComicCoverIndexStore.instance.saveFromEntries(
+        item,
+        isValidComic: validComic,
+        entries: entries,
       );
     } catch (_) {}
   }

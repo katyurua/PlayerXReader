@@ -13,6 +13,7 @@ import '../models/browser_item.dart';
 import '../utils/cache_key_utils.dart';
 import '../models/browser_settings.dart';
 import '../models/playback_settings.dart';
+import 'comic_cover_index_store.dart';
 import 'comic_cover_queue.dart';
 import 'comic_downscale_service.dart';
 import 'smb2_native_fs_service.dart';
@@ -318,7 +319,13 @@ class ThumbnailService {
     final key = item.cacheKey;
     if (forceAtMs == null) {
       final mem = _memoryCache[key];
-      if (mem != null && mem.length > 500) return Future.value(mem);
+      if (mem != null && mem.length > 500) {
+        if (!item.isComic || ComicCoverIndexStore.instance.isFingerprintValidSync(item)) {
+          return Future.value(mem);
+        }
+        // 指纹不一致或尚未校验，不直接命中内存旧封面
+        _memoryCache.remove(key);
+      }
       if (_failedKeys.contains(key)) return Future.value(null);
     }
 
@@ -636,11 +643,25 @@ class ThumbnailService {
     try {
       if (aborted()) return null;
       final diskBytes = await _readFromDisk(key);
-      if (diskBytes != null && diskBytes.length > 500) {
+      final coverIdx = await ComicCoverIndexStore.instance.getValid(item);
+      if (coverIdx != null && !coverIdx.isComic) {
+        AppLogger.instance.log('THUMB', '命中非漫画指纹缓存，跳过: ${item.name}');
+        return null;
+      }
+      if (diskBytes != null && diskBytes.length > 500 && coverIdx != null) {
         if (aborted()) return null;
         _putMemory(key, diskBytes);
-        AppLogger.instance.log('THUMB', '命中磁盘缓存: ${item.name} (${diskBytes.length} B)');
+        AppLogger.instance.log(
+          'THUMB',
+          '命中首页封面缓存(指纹校验通过，跳过ZIP索引): ${item.name} (${diskBytes.length} B)',
+        );
         return diskBytes;
+      }
+      if (diskBytes != null && diskBytes.length > 500 && coverIdx == null) {
+        AppLogger.instance.log(
+          'THUMB',
+          '首页封面指纹缺失或已变更，重新校验并刷新: ${item.name}',
+        );
       }
       if (aborted()) return null;
       AppLogger.instance.log('THUMB', '提取漫画封面: ${item.name}');
@@ -933,8 +954,59 @@ class ThumbnailService {
         targetGen != _generation ||
         _pausedForPlayback ||
         (isCancelled?.call() ?? false);
+    Future<Uint8List?> tryNativeFirstPage(ZipImageEntry first) async {
+      if (!_expComicThumbCompress ||
+          !Platform.isAndroid ||
+          item.sourceType != MediaSourceType.smb ||
+          item.smbServerId == null ||
+          item.smbServerId!.isEmpty) {
+        return null;
+      }
+      if (first.compressionMethod != 0 && first.compressionMethod != 8) {
+        return null;
+      }
+      final thumb = await Smb2NativeFsService.instance.readZipEntryThumb(
+        serverId: item.smbServerId!,
+        smbPath: item.path,
+        localHeaderOffset: first.localHeaderOffset,
+        compressedSize: first.compressedSize,
+        uncompressedSize: first.uncompressedSize,
+        compressionMethod: first.compressionMethod,
+        targetShortEdge: 320,
+        quality: 75,
+      );
+      if (aborted()) return null;
+      if (thumb != null && thumb.length > 500) {
+        return thumb;
+      }
+      return null;
+    }
+
     StreamingZipReader? reader;
     try {
+      if (aborted()) return null;
+
+      // 优先使用独立的首页 ZIP 索引：指纹匹配时无需打开 StreamingZipReader 或解析完整中央目录。
+      final cachedIdx = await ComicCoverIndexStore.instance.getValid(item);
+      if (cachedIdx != null) {
+        if (!cachedIdx.isComic) {
+          AppLogger.instance.log('THUMB', '命中首页索引非漫画标记，跳过: ${item.name}');
+          return null;
+        }
+        final cachedFirst = cachedIdx.firstEntry;
+        if (cachedFirst != null) {
+          final fastThumb = await tryNativeFirstPage(cachedFirst);
+          if (aborted()) return null;
+          if (fastThumb != null) {
+            AppLogger.instance.log(
+              'THUMB',
+              '命中独立首页索引直通提取(跳过中央目录): ${item.name}',
+            );
+            return fastThumb;
+          }
+        }
+      }
+
       if (aborted()) return null;
       reader = await StreamingZipReader.open(item);
       if (!reader.isValidComic || reader.entries.isEmpty) {
@@ -945,28 +1017,10 @@ class ThumbnailService {
 
       // 原生一体化直通：SMB ZIP 成员在 Native 层直接读取 -> 流式解压 -> 解码时缩放 -> 仅返回 320p JPEG
       // 避免解压整张原图回传 Dart，也避免把原图写入阅读器缓存。
-      if (_expComicThumbCompress &&
-          Platform.isAndroid &&
-          item.sourceType == MediaSourceType.smb &&
-          item.smbServerId != null &&
-          item.smbServerId!.isNotEmpty) {
-        final first = reader.entries.first;
-        if (first.compressionMethod == 0 || first.compressionMethod == 8) {
-          final thumb = await Smb2NativeFsService.instance.readZipEntryThumb(
-            serverId: item.smbServerId!,
-            smbPath: item.path,
-            localHeaderOffset: first.localHeaderOffset,
-            compressedSize: first.compressedSize,
-            uncompressedSize: first.uncompressedSize,
-            compressionMethod: first.compressionMethod,
-            targetShortEdge: 320,
-            quality: 75,
-          );
-          if (aborted()) return null;
-          if (thumb != null && thumb.length > 500) {
-            return thumb;
-          }
-        }
+      final nativeThumb = await tryNativeFirstPage(reader.entries.first);
+      if (aborted()) return null;
+      if (nativeThumb != null) {
+        return nativeThumb;
       }
 
       if (aborted()) return null;
