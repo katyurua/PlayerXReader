@@ -94,6 +94,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _isBuffering = true;
   double _systemVolume = 0.5;
   double _brightness = 0.5;
+  bool _brightnessModified = false;
   String? _gestureHint;
 
   // Horizontal drag seek state
@@ -395,6 +396,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         setState(() => _gestureHint = null);
       }
     });
+  }
+
+  Future<void> _restoreBrightness() async {
+    if (!_brightnessModified) return;
+    _brightnessModified = false;
+    try {
+      await ScreenBrightness().resetApplicationScreenBrightness();
+    } catch (_) {}
   }
 
   Future<void> _initBrightness() async {
@@ -1142,6 +1151,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       );
     }
 
+    await _restoreBrightness();
     await _restoreOrientation();
     if (mounted) {
       Navigator.of(context).pop(true);
@@ -1163,7 +1173,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       SmbStreamProxy.instance.cancelPlaybackStreams();
       ThumbnailService.instance.setPlaybackPaused(false);
       _saveProgress(updateThumb: false);
+      _restoreBrightness();
       _restoreOrientation();
+    } else {
+      _restoreBrightness();
     }
     for (final s in _subs) {
       s.cancel();
@@ -1419,6 +1432,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         : _gestures.rightVerticalDrag;
                     if (action == GestureAction.brightness) {
                       _brightness = (_brightness + delta).clamp(0.0, 1.0);
+                      _brightnessModified = true;
                       try {
                         await ScreenBrightness()
                             .setApplicationScreenBrightness(_brightness);
