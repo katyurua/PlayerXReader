@@ -759,11 +759,46 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
 
     AVStream* vst = s->fmt_ctx->streams[s->video_stream_index];
     const int64_t clamped_ms = std::max<int64_t>(0, target_ms);
-    const int64_t target_pts = av_rescale_q(clamped_ms, {1, 1000}, vst->time_base);
+    // AVStream timestamps are not guaranteed to start at zero (MPEG-TS and
+    // some remuxed MP4/MKV files commonly carry a non-zero start_time). Seek
+    // using the stream's actual timestamp origin, while keeping the public
+    // target expressed as milliseconds from the beginning of the media.
+    int64_t stream_start_pts = vst->start_time;
+    if (stream_start_pts == AV_NOPTS_VALUE) {
+        stream_start_pts = (s->fmt_ctx->start_time != AV_NOPTS_VALUE)
+            ? av_rescale_q(s->fmt_ctx->start_time, AV_TIME_BASE_Q, vst->time_base)
+            : 0;
+    }
+    const int64_t target_pts = stream_start_pts +
+        av_rescale_q(clamped_ms, {1, 1000}, vst->time_base);
 
-    // 核心技术点① & ③：O(1) Seek 到最近关键帧（AVSEEK_FLAG_BACKWARD）
-    if (av_seek_frame(s->fmt_ctx, s->video_stream_index, target_pts, AVSEEK_FLAG_BACKWARD) < 0) {
-        LOGW("av_seek_frame fallback targetMs=%lld", static_cast<long long>(clamped_ms));
+    // First try the fast indexed seek, then ask the demuxer for a bounded
+    // backward seek. Never continue decoding from the previous read cursor if
+    // both seeks fail: on a fresh session that cursor is usually byte/time 0,
+    // which silently produces a plausible but incorrect head thumbnail.
+    int seek_ret = av_seek_frame(
+        s->fmt_ctx,
+        s->video_stream_index,
+        target_pts,
+        AVSEEK_FLAG_BACKWARD
+    );
+    if (seek_ret < 0) {
+        LOGW("av_seek_frame failed; try avformat_seek_file targetMs=%lld",
+             static_cast<long long>(clamped_ms));
+        seek_ret = avformat_seek_file(
+            s->fmt_ctx,
+            s->video_stream_index,
+            INT64_MIN,
+            target_pts,
+            target_pts,
+            AVSEEK_FLAG_BACKWARD
+        );
+    }
+    if (seek_ret < 0) {
+        char errbuf[128]{0};
+        av_strerror(seek_ret, errbuf, sizeof(errbuf));
+        res.error = std::string("seek to requested thumbnail timestamp failed: ") + errbuf;
+        LOGW("%s targetMs=%lld", res.error.c_str(), static_cast<long long>(clamped_ms));
     }
     avcodec_flush_buffers(s->codec_ctx);
 
@@ -774,7 +809,7 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
     bool got_frame = false;
 
     int key_pkts_seen = 0;
-    while (!s->cancel_flag.load(std::memory_order_relaxed)) {
+    while (seek_ret >= 0 && !s->cancel_flag.load(std::memory_order_relaxed)) {
         const int r = av_read_frame(s->fmt_ctx, pkt);
         if (r < 0) {
             if (r == AVERROR_EXIT || s->cancel_flag.load(std::memory_order_relaxed)) {
@@ -822,6 +857,36 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
         res.error = "No keyframe decoded at target timestamp (keyPktsSeen=" + std::to_string(key_pkts_seen) + ")";
     }
 
+    int64_t selected_frame_ms = clamped_ms;
+    if (got_frame) {
+        int64_t frame_pts = frame->best_effort_timestamp;
+        if (frame_pts == AV_NOPTS_VALUE) frame_pts = frame->pts;
+        if (frame_pts != AV_NOPTS_VALUE) {
+            selected_frame_ms = av_rescale_q(
+                frame_pts - stream_start_pts,
+                vst->time_base,
+                {1, 1000}
+            );
+
+            // A successful demuxer seek can still land at the beginning for
+            // malformed/missing indexes. Reject a frame that is implausibly
+            // far before the requested position instead of caching it as the
+            // requested midpoint. The normal keyframe interval is far below
+            // this guard; unusual files fall through to another extractor.
+            const int64_t allowed_lag_ms = std::min<int64_t>(
+                30000,
+                std::max<int64_t>(3000, clamped_ms / 4)
+            );
+            if (clamped_ms > 0 && selected_frame_ms + allowed_lag_ms < clamped_ms) {
+                res.error = "seek landed too early (frameMs=" +
+                    std::to_string(selected_frame_ms) + ", targetMs=" +
+                    std::to_string(clamped_ms) + ")";
+                LOGW("%s", res.error.c_str());
+                got_frame = false;
+            }
+        }
+    }
+
     if (got_frame && frame->width > 0 && frame->height > 0) {
         const int max_dim = std::max(64, max_edge);
         const int src_max = std::max(frame->width, frame->height);
@@ -854,11 +919,7 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
             int dst_linesize[4] = {dst_w * 4, 0, 0, 0};
             sws_scale(s->sws_ctx, frame->data, frame->linesize, 0, frame->height, dst_data, dst_linesize);
 
-            int64_t pts = frame->best_effort_timestamp;
-            if (pts == AV_NOPTS_VALUE) pts = frame->pts;
-            res.keyframe_pts_ms = (pts != AV_NOPTS_VALUE)
-                ? av_rescale_q(pts, vst->time_base, {1, 1000})
-                : clamped_ms;
+            res.keyframe_pts_ms = selected_frame_ms;
             res.duration_ms = s->duration_ms;
             res.width = dst_w;
             res.height = dst_h;

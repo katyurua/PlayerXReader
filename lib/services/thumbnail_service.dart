@@ -292,7 +292,9 @@ class ThumbnailService {
       _failedKeys.remove(key);
       final mem = _memoryCache[key];
       if (mem != null && mem.length > 500) continue;
-      final f = await _cacheFile(key);
+      final f = await _cacheFile(
+        item.isVideo ? _videoDiskCacheKey(item) : key,
+      );
       if (await f.exists()) {
         final len = await f.length();
         if (len <= 500) {
@@ -677,7 +679,7 @@ class ThumbnailService {
       }
 
       if (forceAtMs == null) {
-        final diskBytes = await _readFromDisk(key);
+        final diskBytes = await _readFromDisk(_videoDiskCacheKey(item));
         if (diskBytes != null && diskBytes.length > 500) {
           _putMemory(key, diskBytes);
           AppLogger.instance.log('THUMB', '命中磁盘缓存: ${item.name} (${diskBytes.length} B)');
@@ -747,6 +749,7 @@ class ThumbnailService {
   Future<void> _executeQueuedTask(_ThumbTask task) async {
     final item = task.item;
     final key = item.cacheKey;
+    final videoDiskKey = _videoDiskCacheKey(item);
     final targetGen = task.generation;
     bool requeued = false;
 
@@ -760,48 +763,23 @@ class ThumbnailService {
       }
 
       final progress = await MediaHistoryService.instance.getProgress(key);
-      final posMs = task.forceAtMs ?? progress.positionMs;
+      // A normal library thumbnail is always taken at the middle of the file.
+      // Playback history is not a thumbnail seek target; only forceAtMs (used
+      // after leaving the player) is allowed to override the midpoint.
+      final requestedAtMs = task.forceAtMs ?? 0;
 
       Uint8List? bytes;
       String actualEngine = 'FFmpeg';
       bool usedAvio = false;
       bool usedNative = false;
 
-      // 优先独立走 libsmb2 (NDK) + FFmpeg 9.1 自定义 AVIO（不再依赖 _useNativeEngine 开关）
-      if (item.sourceType == MediaSourceType.smb &&
-          Smb2AvioService.instance.isEnabled &&
-          Platform.isAndroid &&
-          !task.isFallback) {
-        final targetMs = posMs > 0
-            ? posMs
-            : (_expThumbFastHead
-                ? 2000
-                : (progress.durationMs > 6000 ? (progress.durationMs * 0.5).round() : 3000));
-        final avioRes = await Smb2AvioService.instance.extractKeyframe(
-          item: item,
-          targetMs: targetMs,
-          maxEdge: 320,
-          quality: 80,
-        );
-        if (avioRes != null && avioRes.bytes.length > 500) {
-          bytes = avioRes.bytes;
-          usedAvio = true;
-          actualEngine = avioRes.source == 'disk_l2'
-              ? 'AVIO(L2)'
-              : (avioRes.source == 'trickplay' ? 'Trickplay' : 'libsmb2+AVIO');
-          if (avioRes.durationMs > 0 && progress.durationMs <= 0) {
-            unawaited(MediaHistoryService.instance.saveDuration(key, avioRes.durationMs));
-          }
-        } else {
-          _addDebugLog('libsmb2+AVIO未命中->回退: ${item.name}');
-        }
-      }
-
-      if (bytes == null && _useNativeEngine && Platform.isAndroid && !task.isFallback) {
+      // Respect the selected engine. When Android Native is enabled, do not
+      // let the SMB AVIO/FFmpeg fast path silently bypass MediaMetadataRetriever.
+      if (_useNativeEngine && Platform.isAndroid && !task.isFallback) {
         bytes = await _extractWithNative(
           item,
           targetGen,
-          atMs: posMs,
+          atMs: requestedAtMs,
           knownDurationMs: progress.durationMs,
         );
         if (bytes != null && bytes.length > 500) {
@@ -812,11 +790,52 @@ class ThumbnailService {
         }
       }
 
+      // AVIO extraction is a separate FFmpeg engine, not Android's native
+      // retriever. Use it only when that engine is selected and the timestamp
+      // is known. If duration is unknown, let FFmpeg probe it rather than
+      // silently requesting 3 seconds (which looks like a head thumbnail).
+      if (bytes == null &&
+          !_useNativeEngine &&
+          item.sourceType == MediaSourceType.smb &&
+          Smb2AvioService.instance.isEnabled &&
+          Platform.isAndroid &&
+          !task.isFallback) {
+        final int? avioTargetMs = requestedAtMs > 0
+            ? requestedAtMs
+            : (_expThumbFastHead
+                ? 2000
+                : (progress.durationMs > 0
+                    ? (progress.durationMs * 0.5).round()
+                    : null));
+        if (avioTargetMs != null) {
+          final avioRes = await Smb2AvioService.instance.extractKeyframe(
+            item: item,
+            targetMs: avioTargetMs,
+            maxEdge: 320,
+            quality: 80,
+          );
+          if (avioRes != null && avioRes.bytes.length > 500) {
+            bytes = avioRes.bytes;
+            usedAvio = true;
+            actualEngine = avioRes.source == 'disk_l2'
+                ? 'AVIO(L2)'
+                : (avioRes.source == 'trickplay' ? 'Trickplay' : 'libsmb2+AVIO');
+            if (avioRes.durationMs > 0 && progress.durationMs <= 0) {
+              unawaited(MediaHistoryService.instance.saveDuration(key, avioRes.durationMs));
+            }
+          } else {
+            _addDebugLog('libsmb2+AVIO未命中->回退: ${item.name}');
+          }
+        } else {
+          _addDebugLog('AVIO跳过：未知视频时长，交由FFmpeg探测中点: ${item.name}');
+        }
+      }
+
       if (bytes == null) {
         bytes = await _extractWithFfmpeg(
           item,
           targetGen,
-          atMs: posMs,
+          atMs: requestedAtMs,
           knownDurationMs: progress.durationMs,
           isFallback: task.isFallback,
         );
@@ -826,7 +845,7 @@ class ThumbnailService {
       if (bytes != null && bytes.length > 500) {
         _failedKeys.remove(key);
         _putMemory(key, bytes);
-        unawaited(_writeToDisk(key, bytes, overwrite: task.forceAtMs != null));
+        unawaited(_writeToDisk(videoDiskKey, bytes, overwrite: task.forceAtMs != null));
         final costMs = task.stopwatch.elapsedMilliseconds;
         _lastExtractMs = costMs;
         _totalExtractMs += costMs;
@@ -946,6 +965,10 @@ class ThumbnailService {
             isWebDav: item.sourceType == MediaSourceType.webdav,
           );
     try {
+      AppLogger.instance.log(
+        'THUMB',
+        'Android原生抽帧请求: ${item.name} atMs=$atMs knownDurationMs=$knownDurationMs fastHead=$_expThumbFastHead',
+      );
       final res = await _nativeChannel.invokeMapMethod<String, dynamic>(
         'extractSingleFrameUnified',
         {
@@ -960,7 +983,7 @@ class ThumbnailService {
       );
       if (res != null) {
         final durMs = (res['durationMs'] as num?)?.toInt() ?? 0;
-        if (durMs > 0 && knownDurationMs <= 0) {
+        if (durMs > 0 && durMs != knownDurationMs) {
           unawaited(MediaHistoryService.instance.saveDuration(item.cacheKey, durMs));
         }
         final bytes = res['bytes'] as Uint8List?;
@@ -981,7 +1004,8 @@ class ThumbnailService {
     int knownDurationMs = 0,
     bool isFallback = false,
   }) async {
-    final cacheKey = item.cacheKey;
+    final mediaCacheKey = item.cacheKey;
+    final videoDiskKey = _videoDiskCacheKey(item);
     if (targetGen != _generation || _pausedForPlayback) return null;
 
     final String src;
@@ -1027,7 +1051,7 @@ class ThumbnailService {
         final durSec = double.tryParse(durStr ?? '');
         if (durSec != null && durSec > 0) {
           durMs = (durSec * 1000).round();
-          unawaited(MediaHistoryService.instance.saveDuration(cacheKey, durMs));
+          unawaited(MediaHistoryService.instance.saveDuration(mediaCacheKey, durMs));
         }
       } catch (_) {}
     }
@@ -1035,15 +1059,23 @@ class ThumbnailService {
     if (targetGen != _generation || _pausedForPlayback) return null;
 
     double seekSec = 0;
-    if (atMs > 3000) {
+    if (atMs > 0) {
       seekSec = atMs / 1000.0;
     } else if (_expThumbFastHead) {
       seekSec = 2.0;
-    } else if (durMs > 6000) {
+    } else if (durMs > 0) {
       seekSec = (durMs * 0.5) / 1000.0;
     }
 
-    final outFile = await _cacheFile(cacheKey);
+    if (seekSec <= 0 && !_expThumbFastHead) {
+      AppLogger.instance.log(
+        'THUMB',
+        '无法取得视频时长，拒绝生成首帧伪缩略图: ${item.name}',
+      );
+      return null;
+    }
+
+    final outFile = await _cacheFile(videoDiskKey);
     if (await outFile.exists()) await outFile.delete();
 
     if (!isFallback) {
@@ -1114,11 +1146,12 @@ class ThumbnailService {
 
     if (targetGen != _generation || _pausedForPlayback) return null;
 
-    // Fallback 阶段 2：极限兜底（跳过 seek 与 libavfilter 滤镜链，直接从文件头解码首帧并转 yuv420p）
+    // Fallback 阶段 2：保留目标时间 seek，改用输出侧 seek 精确解码。
+    // 旧实现省略 seek 会把文件首帧当成有效缩略图，掩盖前两阶段的 seek 失败。
     final firstCompatLogs = await session.getAllLogsAsString();
     AppLogger.instance.log(
       'THUMB',
-      'FFmpeg Fallback 阶段1失败(${item.name}) rc=${rc?.getValue()}，尝试无滤镜/无Seek极限兜底: ${firstCompatLogs ?? ""}',
+      'FFmpeg Fallback 阶段1失败(${item.name}) rc=${rc?.getValue()}，尝试输出侧Seek极限兜底: ${firstCompatLogs ?? ""}',
     );
     if (await outFile.exists()) await outFile.delete();
 
@@ -1130,6 +1163,7 @@ class ThumbnailService {
       '-probesize', '4194304',
       '-analyzeduration', '5000000',
       '-i', src,
+      if (seekSec > 0) ...['-ss', seekSec.toStringAsFixed(2)],
       '-an', '-sn', '-dn',
       '-frames:v', '1',
       '-pix_fmt', 'yuv420p',
@@ -1173,6 +1207,12 @@ class ThumbnailService {
     }
     return File(p.join(thumbDir.path, '$safeName.jpg'));
   }
+
+  // Video thumbnails now use a versioned disk key. The old cache may contain
+  // frames extracted from the file head after a failed seek or a stale resume
+  // position; it must not survive the midpoint-seek correction.
+  String _videoDiskCacheKey(BrowserItem item) =>
+      'video-midpoint-v2|${item.cacheKey}';
 
   Future<Uint8List?> _readFromDisk(String key) async {
     try {

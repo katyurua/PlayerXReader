@@ -317,7 +317,9 @@ class NativeSmbAvioHandler(
                 }
 
                 // 进阶技巧：磁盘二级缓存 (fileHash + quantizedMs) 优先秒出
-                val diskFile = File(diskCacheDir, "${safeStem(fileHash)}_${quantizedMs}.webp")
+                // v2 invalidates frames produced by the old seek path, which
+                // could cache a file-head frame under a midpoint timestamp.
+                val diskFile = File(diskCacheDir, "v2_${safeStem(fileHash)}_${quantizedMs}.webp")
                 if (diskFile.exists() && diskFile.length() > 100L) {
                     try {
                         val cachedBytes = diskFile.readBytes()
