@@ -19,12 +19,16 @@ if(EXISTS "${SMB2_INCLUDE_DIR}/smb2/libsmb2.h"
    AND EXISTS "${SMB2_INCLUDE_DIR}/libavcodec/avcodec.h"
    AND EXISTS "${SMB2_INCLUDE_DIR}/libavutil/avutil.h"
    AND EXISTS "${SMB2_INCLUDE_DIR}/libswscale/swscale.h")
-    find_library(SMB2_LIB NAMES libsmb2.a smb2 PATHS "${SMB2_LIB_DIR}" NO_DEFAULT_PATH)
-    find_library(AVFORMAT_LIB NAMES libavformat.a avformat PATHS "${SMB2_LIB_DIR}" NO_DEFAULT_PATH)
-    find_library(AVCODEC_LIB NAMES libavcodec.a avcodec PATHS "${SMB2_LIB_DIR}" NO_DEFAULT_PATH)
-    find_library(AVUTIL_LIB NAMES libavutil.a avutil PATHS "${SMB2_LIB_DIR}" NO_DEFAULT_PATH)
-    find_library(SWSCALE_LIB NAMES libswscale.a swscale PATHS "${SMB2_LIB_DIR}" NO_DEFAULT_PATH)
-    if(SMB2_LIB AND AVFORMAT_LIB AND AVCODEC_LIB AND AVUTIL_LIB AND SWSCALE_LIB)
+    set(SMB2_LIB "${SMB2_LIB_DIR}/libsmb2.a")
+    set(AVFORMAT_LIB "${SMB2_LIB_DIR}/libavformat.a")
+    set(AVCODEC_LIB "${SMB2_LIB_DIR}/libavcodec.a")
+    set(AVUTIL_LIB "${SMB2_LIB_DIR}/libavutil.a")
+    set(SWSCALE_LIB "${SMB2_LIB_DIR}/libswscale.a")
+    if(EXISTS "${SMB2_LIB}"
+       AND EXISTS "${AVFORMAT_LIB}"
+       AND EXISTS "${AVCODEC_LIB}"
+       AND EXISTS "${AVUTIL_LIB}"
+       AND EXISTS "${SWSCALE_LIB}")
         set(HAVE_PREBUILT_DEPS TRUE)
     endif()
 endif()

@@ -124,6 +124,14 @@ Map<String, dynamic>? _encodeSpriteSheetInIsolate(Map<String, dynamic> req) {
   };
 }
 
+Future<Map<String, dynamic>?> _runEncodeSpriteSheet(Map<String, dynamic> req) {
+  return Isolate.run(() => _encodeSpriteSheetInIsolate(req));
+}
+
+Future<Map<int, Uint8List>> _runDecodeSpriteSheet(Map<String, dynamic> req) {
+  return Isolate.run(() => _decodeSpriteSheetInIsolate(req));
+}
+
 /// 在后台 Isolate 中将本地持久化 Sprite Sheet 切分还原为逐帧 JPEG 字节。
 Map<int, Uint8List> _decodeSpriteSheetInIsolate(Map<String, dynamic> req) {
   final sheetBytes = req['bytes'] as Uint8List;
@@ -709,13 +717,11 @@ class SeekPreviewService {
         final frameBytes = sortedKeys.map((k) => framesSnapshot[k]!).toList();
         final totalFrames = (copiedMeta['totalFrames'] as num?)?.toInt() ?? 0;
 
-        final encoded = await Isolate.run(
-          () => _encodeSpriteSheetInIsolate({
-            'indices': sortedKeys,
-            'frames': frameBytes,
-            'quality': 82,
-          }),
-        );
+        final encoded = await _runEncodeSpriteSheet({
+          'indices': sortedKeys,
+          'frames': frameBytes,
+          'quality': 82,
+        });
         if (encoded == null) {
           AppLogger.instance.log(
             'PREVIEW',
@@ -855,17 +861,15 @@ class SeekPreviewService {
                       .toList() ??
                   const <int>[];
               if (sheetBytes.length > 300 && slots.isNotEmpty) {
-                final decodedMap = await Isolate.run(
-                  () => _decodeSpriteSheetInIsolate({
-                    'bytes': sheetBytes,
-                    'cols': cols,
-                    'rows': rows,
-                    'tileW': tileW,
-                    'tileH': tileH,
-                    'slots': slots,
-                    'totalFrames': _totalFrames,
-                  }),
-                );
+                final decodedMap = await _runDecodeSpriteSheet({
+                  'bytes': sheetBytes,
+                  'cols': cols,
+                  'rows': rows,
+                  'tileW': tileW,
+                  'tileH': tileH,
+                  'slots': slots,
+                  'totalFrames': _totalFrames,
+                });
                 if (sid != _sessionId || !_running) return const [];
                 decodedMap.forEach((idx, bytes) {
                   _memFrames[idx] = bytes;
@@ -1074,7 +1078,11 @@ class SeekPreviewService {
         ? 'libsmb2+AVIO'
         : engine.name;
     _statusText = '加载索引与缓存中';
-    _addDebugLog('启动参数: useKeyframeIndex=$useKeyframeIndex, engine=${engine.name}');
+    _addDebugLog('启动参数: useKeyframeIndex=$useKeyframeIndex, avio=${Smb2AvioService.instance.isEnabled}, engine=${engine.name}');
+    AppLogger.instance.log(
+      'PREVIEW',
+      '启动参数: item=${item.name}, useKeyframeIndex=$useKeyframeIndex, avioEnabled=${Smb2AvioService.instance.isEnabled}, engine=${engine.name}',
+    );
     _emitDebugStats();
 
     final isLocal = item.sourceType == MediaSourceType.local;

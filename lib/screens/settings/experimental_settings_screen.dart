@@ -55,7 +55,7 @@ class _ExperimentalSettingsScreenState
     final results = await Future.wait([
       SmbSettings.load(),
       BrowserSettings.load(forceRefresh: true),
-      PlaybackSettings.load(),
+      PlaybackSettings.load(forceRefresh: true),
       ComicSettings.load(),
       AppDatabase.instance.getKv(_autoDepsKey),
     ]);

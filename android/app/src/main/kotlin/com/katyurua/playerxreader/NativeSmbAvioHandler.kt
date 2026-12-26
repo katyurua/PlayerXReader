@@ -36,15 +36,19 @@ class NativeSmbAvioHandler(
 
         @Volatile
         private var nativeLibLoaded = false
+        @Volatile
+        private var nativeLoadError: String? = null
 
         init {
             try {
                 System.loadLibrary("smb2_ffmpeg_avio")
                 nativeLibLoaded = true
+                nativeLoadError = null
                 Log.i(TAG, "Loaded native library libsmb2_ffmpeg_avio.so")
             } catch (t: Throwable) {
                 nativeLibLoaded = false
-                Log.w(TAG, "Failed to load libsmb2_ffmpeg_avio.so: ${t.message}")
+                nativeLoadError = "${t.javaClass.simpleName}: ${t.message}"
+                Log.w(TAG, "Failed to load libsmb2_ffmpeg_avio.so: $nativeLoadError")
             }
         }
     }
@@ -227,7 +231,12 @@ class NativeSmbAvioHandler(
                 }
 
                 if (!checkBackendAvailable()) {
-                    result.success(mapOf("ok" to false, "reason" to "native_backend_unavailable"))
+                    val detail = if (!nativeLibLoaded) {
+                        nativeLoadError ?: "native_lib_not_loaded"
+                    } else {
+                        "compiled_stub_HAVE_LIBSMB2_FFMPEG_0"
+                    }
+                    result.success(mapOf("ok" to false, "reason" to "native_backend_unavailable", "error" to detail))
                     return
                 }
 
