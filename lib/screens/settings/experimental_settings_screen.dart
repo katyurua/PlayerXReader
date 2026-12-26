@@ -194,7 +194,7 @@ class _ExperimentalSettingsScreenState
 
   Future<void> _updateComic(ComicSettings next) async {
     setState(() => _comic = next);
-    ComicDownscaleService.instance.applySettings(next);
+    ComicDownscaleService.instance.syncConfig(next);
     await next.save();
   }
 
