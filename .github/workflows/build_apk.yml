@@ -34,8 +34,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: android/app/src/main/cpp/prebuilt
-          key: smb2-ffmpeg-n7.1-static-v1-${{ hashFiles('android/scripts/build_libsmb2_ffmpeg_android.sh') }}
-      - name: Build libsmb2 + minimal FFmpeg (NDK static libs)
+          key: smb2-ffmpeg-n9.1-perf-v2-${{ hashFiles('android/scripts/build_libsmb2_ffmpeg_android.sh') }}
+      - name: Build libsmb2 + performance-tuned FFmpeg 9.1 (NDK static libs)
         if: steps.cache-smb2-ffmpeg.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
