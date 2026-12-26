@@ -33,6 +33,15 @@ struct EngineOptions {
     int decode_threads = 2;         // 缩略图解码线程数
 };
 
+struct KeyframeIndexResult {
+    bool ok = false;
+    std::string error;
+    int64_t duration_ms = 0;
+    int64_t elapsed_ms = 0;
+    int raw_count = 0;
+    std::vector<int64_t> timestamps_ms;
+};
+
 struct KeyframeResult {
     bool ok = false;
     bool cancelled = false;
@@ -110,6 +119,14 @@ public:
         int64_t target_ms,
         int max_edge,
         uint64_t generation
+    );
+
+    // 直接从已打开 AVFormatContext 容器索引表 (MKV Cues / MP4 stss 等) 读取关键帧时间戳（零全片扫描）
+    KeyframeIndexResult get_keyframe_index(
+        const std::string& session_key,
+        const std::string& server_id,
+        const std::string& smb_path,
+        int max_frames
     );
 
     // 供诊断与调试面板读取的运行时统计

@@ -79,6 +79,12 @@ class NativeSmbAvioHandler(
     private external fun nativeReleaseSession(sessionKey: String)
     private external fun nativeReleaseAllSessions()
     private external fun nativeGetStatsJson(): String
+    private external fun nativeGetKeyframeIndex(
+        sessionKey: String,
+        serverId: String,
+        smbPath: String,
+        maxFrames: Int,
+    ): Array<Any?>
     private external fun nativeExtractKeyframe(
         sessionKey: String,
         serverId: String,
@@ -352,6 +358,58 @@ class NativeSmbAvioHandler(
                         Log.w(TAG, "clearDiskCache error: ${t.message}")
                     }
                     mainHandler.post { result.success(null) }
+                }
+            }
+            "getKeyframeIndex" -> {
+                val sessionKey = call.argument<String>("sessionKey") ?: ""
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                val maxFrames = (call.argument<Number>("maxFrames")?.toInt() ?: 300).coerceIn(2, 2000)
+
+                if (!enabled || sessionKey.isEmpty() || serverId.isEmpty() || smbPath.isEmpty()) {
+                    result.success(mapOf("ok" to false, "reason" to "disabled_or_invalid_args"))
+                    return
+                }
+                if (!checkBackendAvailable()) {
+                    val detail = if (!nativeLibLoaded) {
+                        nativeLoadError ?: "native_lib_not_loaded"
+                    } else {
+                        "compiled_stub_HAVE_LIBSMB2_FFMPEG_0"
+                    }
+                    result.success(mapOf("ok" to false, "reason" to "native_backend_unavailable", "error" to detail))
+                    return
+                }
+
+                decodePool.execute {
+                    try {
+                        val arr = nativeGetKeyframeIndex(sessionKey, serverId, smbPath, maxFrames)
+                        val ok = (arr.getOrNull(0) as? Boolean) ?: false
+                        val error = (arr.getOrNull(1) as? String) ?: ""
+                        val durationMs = (arr.getOrNull(2) as? Long) ?: 0L
+                        val elapsedMs = (arr.getOrNull(3) as? Long) ?: 0L
+                        val rawCount = (arr.getOrNull(4) as? Int) ?: 0
+                        val tsLongs = arr.getOrNull(5) as? LongArray
+                        val tsList = tsLongs?.toList() ?: emptyList()
+
+                        Log.d(TAG, "getKeyframeIndex session=$sessionKey ok=$ok raw=$rawCount sampled=${tsList.size} dur=${durationMs}ms elapsed=${elapsedMs}ms err=$error")
+                        mainHandler.post {
+                            result.success(
+                                mapOf(
+                                    "ok" to ok,
+                                    "error" to error,
+                                    "durationMs" to durationMs,
+                                    "elapsedMs" to elapsedMs,
+                                    "rawCount" to rawCount,
+                                    "timestampsMs" to tsList,
+                                )
+                            )
+                        }
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "getKeyframeIndex exception: ${t.message}", t)
+                        mainHandler.post {
+                            result.success(mapOf("ok" to false, "error" to (t.message ?: "unknown")))
+                        }
+                    }
                 }
             }
             "getStats" -> {

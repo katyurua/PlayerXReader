@@ -878,6 +878,128 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
 #endif
 }
 
+KeyframeIndexResult Smb2AvioEngine::get_keyframe_index(
+    const std::string& session_key,
+    const std::string& server_id,
+    const std::string& smb_path,
+    int max_frames
+) {
+    KeyframeIndexResult res;
+    const int64_t t0 = now_ms();
+
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)session_key;
+    (void)server_id;
+    (void)smb_path;
+    (void)max_frames;
+    res.error = "libsmb2/FFmpeg prebuilt libraries not bundled";
+    res.elapsed_ms = now_ms() - t0;
+    return res;
+#else
+    SmbServerConfig cfg;
+    EngineOptions opts;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            res.error = "SMB server config not synced: " + server_id;
+            res.elapsed_ms = now_ms() - t0;
+            return res;
+        }
+        cfg = it->second;
+        opts = options_;
+    }
+
+    std::string open_err;
+    auto s = get_or_create_session(session_key, cfg, smb_path, opts, &open_err);
+    if (!s) {
+        res.error = open_err.empty() ? "Failed to open dedicated SMB2 AVIO session" : open_err;
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    std::lock_guard<std::mutex> io_lock(s->io_mu);
+    if (!s->fmt_ctx || s->video_stream_index < 0 ||
+        s->video_stream_index >= static_cast<int>(s->fmt_ctx->nb_streams)) {
+        res.error = "Invalid AVFormatContext or video stream";
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    s->cancel_flag.store(false, std::memory_order_relaxed);
+    AVStream* vst = s->fmt_ctx->streams[s->video_stream_index];
+    res.duration_ms = s->duration_ms;
+
+    int nb_entries = avformat_index_get_entries_count(vst);
+    if (nb_entries < 2) {
+        // 部分容器（如 MKV）仅在首次 Seek 时懒加载尾部 Cues 索引，触发一次轻量 Seek(0)
+        av_seek_frame(s->fmt_ctx, s->video_stream_index, 0, AVSEEK_FLAG_BACKWARD);
+        nb_entries = avformat_index_get_entries_count(vst);
+    }
+
+    res.raw_count = nb_entries;
+    std::vector<int64_t> raw_ms;
+    if (nb_entries > 0) {
+        raw_ms.reserve(static_cast<size_t>(nb_entries));
+        const int64_t max_allowed_ms = s->duration_ms > 0 ? (s->duration_ms + 2000) : INT64_MAX;
+        for (int i = 0; i < nb_entries; ++i) {
+            const AVIndexEntry* entry = avformat_index_get_entry(vst, i);
+            if (!entry) continue;
+            if ((entry->flags & AVINDEX_KEYFRAME) == 0) continue;
+            if (entry->timestamp == AV_NOPTS_VALUE) continue;
+            const int64_t ms = av_rescale_q(entry->timestamp, vst->time_base, {1, 1000});
+            if (ms >= 0 && ms <= max_allowed_ms) {
+                raw_ms.push_back(ms);
+            }
+        }
+    }
+
+    if (raw_ms.size() < 2) {
+        res.error = "Container index has fewer than 2 keyframes (rawEntries=" + std::to_string(nb_entries) +
+                    ", keyEntries=" + std::to_string(raw_ms.size()) + ")";
+        res.elapsed_ms = now_ms() - t0;
+        LOGW("get_keyframe_index empty session=%s rawEntries=%d keyEntries=%zu elapsed=%lldms",
+             session_key.c_str(), nb_entries, raw_ms.size(), static_cast<long long>(res.elapsed_ms));
+        return res;
+    }
+
+    std::sort(raw_ms.begin(), raw_ms.end());
+    std::vector<int64_t> dedup;
+    dedup.reserve(raw_ms.size());
+    for (int64_t ms : raw_ms) {
+        if (dedup.empty() || ms - dedup.back() >= 200) {
+            dedup.push_back(ms);
+        }
+    }
+
+    if (dedup.size() < 2) {
+        res.error = "Container index has fewer than 2 unique keyframes after dedup";
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    const int limit = std::max(2, max_frames);
+    if (static_cast<int>(dedup.size()) <= limit) {
+        res.timestamps_ms = std::move(dedup);
+    } else {
+        res.timestamps_ms.reserve(static_cast<size_t>(limit));
+        const double span = static_cast<double>(dedup.size() - 1);
+        const double denom = static_cast<double>(limit - 1);
+        for (int i = 0; i < limit; ++i) {
+            const size_t pos = static_cast<size_t>(std::lround(i * span / denom));
+            res.timestamps_ms.push_back(dedup[std::min(pos, dedup.size() - 1)]);
+        }
+    }
+
+    res.ok = true;
+    res.elapsed_ms = now_ms() - t0;
+    LOGI("get_keyframe_index OK session=%s rawEntries=%d uniqueKeys=%zu sampled=%zu dur=%lldms elapsed=%lldms",
+         session_key.c_str(), nb_entries, dedup.size(), res.timestamps_ms.size(),
+         static_cast<long long>(res.duration_ms), static_cast<long long>(res.elapsed_ms));
+    return res;
+#endif
+}
+
 std::string Smb2AvioEngine::get_stats_json() const {
     std::ostringstream oss;
     oss << "{";

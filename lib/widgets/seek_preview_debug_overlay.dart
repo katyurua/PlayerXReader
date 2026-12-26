@@ -96,7 +96,7 @@ class SeekPreviewDebugOverlay extends StatelessWidget {
                           context.l10n.seekDebugLine3(s.avgFrameMs.toStringAsFixed(0), s.lastFrameMs, s.framesPerSec.toStringAsFixed(2)),
                         ),
                         Text(
-                          '索引:${s.usingKeyframeIndex ? '关键帧(FFprobe)' : '固定间隔'} | 持久化:${s.spriteStatus}',
+                          '索引:${s.keyframeIndexSource} | 持久化:${s.spriteStatus}',
                         ),
                         if (s.logs.isNotEmpty) ...[
                           const Divider(color: Colors.white24, height: 8),

@@ -176,4 +176,58 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeExtractKeyframe(
     return arr;
 }
 
+/**
+ * 返回 jobjectArray 约定：
+ * [0] Boolean ok
+ * [1] String error
+ * [2] Long durationMs
+ * [3] Long elapsedMs
+ * [4] Integer rawCount
+ * [5] long[] timestampsMs (可能为 null)
+ */
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeGetKeyframeIndex(
+    JNIEnv* env,
+    jobject,
+    jstring sessionKey,
+    jstring serverId,
+    jstring smbPath,
+    jint maxFrames
+) {
+    auto res = pxr_smb2_avio::Smb2AvioEngine::instance().get_keyframe_index(
+        jstr_to_std(env, sessionKey),
+        jstr_to_std(env, serverId),
+        jstr_to_std(env, smbPath),
+        static_cast<int>(maxFrames)
+    );
+
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(6, objCls, nullptr);
+
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jclass intCls = env->FindClass("java/lang/Integer");
+    jmethodID intValOf = env->GetStaticMethodID(intCls, "valueOf", "(I)Ljava/lang/Integer;");
+    jclass longCls = env->FindClass("java/lang/Long");
+    jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
+
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
+    env->SetObjectArrayElement(arr, 1, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 2, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.duration_ms)));
+    env->SetObjectArrayElement(arr, 3, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.elapsed_ms)));
+    env->SetObjectArrayElement(arr, 4, env->CallStaticObjectMethod(intCls, intValOf, res.raw_count));
+
+    if (!res.timestamps_ms.empty()) {
+        jlongArray tsArr = env->NewLongArray(static_cast<jsize>(res.timestamps_ms.size()));
+        env->SetLongArrayRegion(
+            tsArr, 0,
+            static_cast<jsize>(res.timestamps_ms.size()),
+            reinterpret_cast<const jlong*>(res.timestamps_ms.data())
+        );
+        env->SetObjectArrayElement(arr, 5, tsArr);
+    }
+
+    return arr;
+}
+
 } // extern "C"

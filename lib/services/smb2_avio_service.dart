@@ -215,6 +215,56 @@ class Smb2AvioService {
     }
   }
 
+  /// 直接从已打开的 libsmb2 + FFmpeg 9.1 AVFormatContext 容器索引表（MKV Cues / MP4 stss）
+  /// 读取关键帧时间戳（零全片扫描）。失败或无索引时返回 null 以便回退 FFprobe / 固定间隔。
+  Future<List<int>?> getKeyframeIndex({
+    required BrowserItem item,
+    int maxFrames = 300,
+  }) async {
+    if (!isEnabled ||
+        item.sourceType != MediaSourceType.smb ||
+        item.smbServerId == null ||
+        item.smbServerId!.isEmpty) {
+      return null;
+    }
+    final srv = SmbService.instance.getConfig(item.smbServerId!);
+    if (srv == null) return null;
+    await syncServerConfig(srv);
+
+    final sessionKey = '${item.smbServerId}|${item.path}';
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'getKeyframeIndex',
+        {
+          'sessionKey': sessionKey,
+          'serverId': item.smbServerId!,
+          'smbPath': item.path,
+          'maxFrames': maxFrames,
+        },
+      );
+      if (res == null || res['ok'] != true) {
+        AppLogger.instance.log(
+          'SMB2_AVIO',
+          '容器关键帧索引未命中(${item.name}): reason=${res?['reason'] ?? '-'} err=${res?['error'] ?? '-'}',
+        );
+        return null;
+      }
+      final raw = res['timestampsMs'] as List<dynamic>?;
+      if (raw == null || raw.length < 2) return null;
+      final list = raw.map((e) => (e as num).toInt()).toList();
+      final elapsedMs = (res['elapsedMs'] as num?)?.toInt() ?? 0;
+      final rawCount = (res['rawCount'] as num?)?.toInt() ?? 0;
+      AppLogger.instance.log(
+        'SMB2_AVIO',
+        '容器关键帧索引命中(${item.name}): raw=$rawCount, sampled=${list.length}, 耗时=${elapsedMs}ms',
+      );
+      return list;
+    } catch (e) {
+      AppLogger.instance.log('SMB2_AVIO', '调用 getKeyframeIndex 异常(${item.name}): $e');
+      return null;
+    }
+  }
+
   Future<void> cancelSession(BrowserItem item) async {
     if (!Platform.isAndroid || item.smbServerId == null) return;
     try {

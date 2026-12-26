@@ -41,6 +41,7 @@ class SeekPreviewDebugStats {
   final double framesPerSec;
   final bool pausedForBuffering;
   final bool usingKeyframeIndex;
+  final String keyframeIndexSource;
   final String spriteStatus;
   final List<String> logs;
 
@@ -63,6 +64,7 @@ class SeekPreviewDebugStats {
     this.framesPerSec = 0,
     this.pausedForBuffering = false,
     this.usingKeyframeIndex = false,
+    this.keyframeIndexSource = '固定间隔',
     this.spriteStatus = '-',
     this.logs = const [],
   });
@@ -201,6 +203,7 @@ class SeekPreviewService {
   SeekPreviewEngine _currentEngine = SeekPreviewEngine.ffmpeg;
   bool _useFixedScale = true;
   bool _usingKeyframeIndex = false;
+  String _keyframeIndexSource = '固定间隔';
   List<int> _keyframeTimestampsMs = const [];
   int? _activeProbeSessionId;
   String? _fixedScaleFilter;
@@ -275,6 +278,7 @@ class SeekPreviewService {
       framesPerSec: fps,
       pausedForBuffering: _pausedForBuffering,
       usingKeyframeIndex: _usingKeyframeIndex,
+      keyframeIndexSource: _keyframeIndexSource,
       spriteStatus: _spriteStatusText,
       logs: List.unmodifiable(_recentLogs),
     );
@@ -454,6 +458,7 @@ class SeekPreviewService {
   void _configureSchedule(int durationMs, SeekPreviewQuality quality) {
     _durationMs = durationMs;
     _usingKeyframeIndex = false;
+    _keyframeIndexSource = '固定间隔';
     _keyframeTimestampsMs = const [];
     final durSec = durationMs / 1000.0;
     if (durSec <= 0) {
@@ -839,6 +844,9 @@ class SeekPreviewService {
           _totalFrames = savedTotal;
           _intervalSec = savedInterval;
           _usingKeyframeIndex = savedKfMode;
+          _keyframeIndexSource = savedKfMode
+              ? ((jsonMap['keyframeSource'] as String?) == 'avio_index' ? 'AVIO容器索引' : 'FFprobe')
+              : '固定间隔';
           _keyframeTimestampsMs = savedKfMode && rawKfList != null
               ? rawKfList.map((e) => (e as num).toInt()).toList()
               : const [];
@@ -940,29 +948,60 @@ class SeekPreviewService {
     }
     await videoDir.create(recursive: true);
 
+    String keyframeSourceTag = 'fixed';
     if (useKeyframeIndex) {
-      _statusText = 'FFprobe 解析关键帧索引中';
-      _addDebugLog('调用 FFprobe 解析视频关键帧索引...');
       final (_, maxFrames) = _qualityParams(quality);
-      final probed = await _probeKeyframeTimestampsMs(
-        src: src,
-        isLocal: item.sourceType == MediaSourceType.local,
-        durationMs: durationMs,
-        maxFrames: maxFrames,
-        itemName: item.name,
-        sid: sid,
-      );
-      if (sid != _sessionId || !_running) return const [];
+      List<int>? probed;
+
+      // 优先：启用 libsmb2 + FFmpeg 9.1 AVIO 的 SMB 视频直接读取容器索引表 (MKV Cues / MP4 stss)，零全片扫描
+      if (item.sourceType == MediaSourceType.smb &&
+          Smb2AvioService.instance.isEnabled &&
+          Platform.isAndroid) {
+        _statusText = '读取 AVIO 容器关键帧索引中';
+        _addDebugLog('优先从 libsmb2+FFmpeg 容器索引表读取关键帧...');
+        probed = await Smb2AvioService.instance.getKeyframeIndex(
+          item: item,
+          maxFrames: maxFrames,
+        );
+        if (sid != _sessionId || !_running) return const [];
+        if (probed != null && probed.length >= 2) {
+          keyframeSourceTag = 'avio_index';
+          _keyframeIndexSource = 'AVIO容器索引';
+          _addDebugLog('AVIO 容器关键帧索引就绪: ${probed.length} 帧');
+        } else {
+          _addDebugLog('AVIO 容器索引未命中，回退 FFprobe...');
+        }
+      }
+
+      // 回退：本地视频、未启用 AVIO 或容器无索引时尝试 FFprobe（带硬超时）
+      if (probed == null || probed.length < 2) {
+        _statusText = 'FFprobe 解析关键帧索引中';
+        _addDebugLog('调用 FFprobe 解析视频关键帧索引...');
+        probed = await _probeKeyframeTimestampsMs(
+          src: src,
+          isLocal: item.sourceType == MediaSourceType.local,
+          durationMs: durationMs,
+          maxFrames: maxFrames,
+          itemName: item.name,
+          sid: sid,
+        );
+        if (sid != _sessionId || !_running) return const [];
+        if (probed != null && probed.length >= 2) {
+          keyframeSourceTag = 'ffprobe';
+          _keyframeIndexSource = 'FFprobe';
+          _addDebugLog('FFprobe 关键帧索引就绪: ${probed.length} 帧');
+        }
+      }
+
       if (probed != null && probed.length >= 2) {
         _durationMs = durationMs;
         _usingKeyframeIndex = true;
         _keyframeTimestampsMs = probed;
         _totalFrames = probed.length;
         _intervalSec = (durationMs / 1000.0) / max(1, probed.length);
-        _addDebugLog('关键帧索引就绪: $_totalFrames 帧');
       } else {
         _configureSchedule(durationMs, quality);
-        _addDebugLog('FFprobe 不可用/失败，回退固定间隔: $_totalFrames 帧');
+        _addDebugLog('关键帧索引不可用/超时，回退固定间隔: $_totalFrames 帧');
       }
     } else {
       _configureSchedule(durationMs, quality);
@@ -979,6 +1018,7 @@ class SeekPreviewService {
       'totalFrames': _totalFrames,
       'order': order,
       'keyframeMode': _usingKeyframeIndex,
+      'keyframeSource': keyframeSourceTag,
       if (_usingKeyframeIndex) 'keyframeTimestampsMs': _keyframeTimestampsMs,
       'complete': false,
       'lastAccessMs': nowMs,
