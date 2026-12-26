@@ -24,7 +24,7 @@ class BrowserSettings {
     this.autoAlbumKeywordEnabled = false,
     this.albumKeywords = '',
     this.autoAlbumByFilesEnabled = false,
-    this.expComicThumbCompress = false,
+    this.expComicThumbCompress = true,
     this.expThumbSlimFfmpeg = false,
     this.expThumbScrollDebounceCancel = false,
   });
@@ -152,7 +152,7 @@ class BrowserSettings {
       autoAlbumByFilesEnabled:
           json['autoAlbumByFilesEnabled'] as bool? ?? false,
       expComicThumbCompress:
-          json['expComicThumbCompress'] as bool? ?? false,
+          json['expComicThumbCompress'] as bool? ?? true,
       expThumbSlimFfmpeg: json['expThumbSlimFfmpeg'] as bool? ?? false,
       expThumbScrollDebounceCancel:
           json['expThumbScrollDebounceCancel'] as bool? ?? false,

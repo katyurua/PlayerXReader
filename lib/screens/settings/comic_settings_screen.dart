@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n_ext.dart';
+import '../../models/browser_settings.dart';
 import '../../models/comic_settings.dart';
+import '../../services/thumbnail_service.dart';
 
 class ComicSettingsScreen extends StatefulWidget {
   const ComicSettingsScreen({super.key});
@@ -12,6 +14,7 @@ class ComicSettingsScreen extends StatefulWidget {
 
 class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
   ComicSettings _settings = const ComicSettings();
+  BrowserSettings _browserSettings = const BrowserSettings();
   bool _loading = true;
 
   @override
@@ -22,9 +25,11 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
 
   Future<void> _load() async {
     final loaded = await ComicSettings.load();
+    final browserLoaded = await BrowserSettings.load();
     if (mounted) {
       setState(() {
         _settings = loaded;
+      _browserSettings = browserLoaded;
         _loading = false;
       });
     }
@@ -216,6 +221,19 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                           if (chosen != null) {
                             await _update(_settings.copyWith(cacheSizeMb: chosen));
                           }
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.compress_rounded),
+                        title: Text(context.l10n.expComicThumbCompressTitle),
+                        subtitle: Text(context.l10n.expComicThumbCompressSub),
+                        value: _browserSettings.expComicThumbCompress,
+                        onChanged: (v) async {
+                          final next = _browserSettings.copyWith(expComicThumbCompress: v);
+                          setState(() => _browserSettings = next);
+                          ThumbnailService.instance.setComicThumbCompress(v);
+                          await next.save();
                         },
                       ),
                       const Divider(height: 1),

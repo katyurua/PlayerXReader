@@ -186,19 +186,6 @@ class _ExperimentalSettingsScreenState
                       ),
                       const Divider(height: 1),
                       SwitchListTile(
-                        secondary: const Icon(Icons.compress_rounded,
-                            color: Colors.amber),
-                        title: Text(l.expComicThumbCompressTitle),
-                        subtitle: Text(l.expComicThumbCompressSub),
-                        value: _browser.expComicThumbCompress,
-                        onChanged: (v) async {
-                          ThumbnailService.instance.setComicThumbCompress(v);
-                          await _updateBrowser(
-                              _browser.copyWith(expComicThumbCompress: v));
-                        },
-                      ),
-                      const Divider(height: 1),
-                      SwitchListTile(
                         secondary: const Icon(Icons.auto_fix_high_rounded,
                             color: Colors.amber),
                         title: Text(l.expSharpenAccelTitle),

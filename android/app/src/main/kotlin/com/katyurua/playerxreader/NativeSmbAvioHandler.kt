@@ -757,6 +757,56 @@ class NativeSmbAvioHandler(
                     }
                 }
             }
+            "readZipEntryThumb" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                val localHeaderOffset = call.argument<Number>("localHeaderOffset")?.toLong() ?: -1L
+                val compressedSize = call.argument<Number>("compressedSize")?.toLong() ?: -1L
+                val uncompressedSize = call.argument<Number>("uncompressedSize")?.toLong() ?: -1L
+                val compressionMethod = call.argument<Number>("compressionMethod")?.toInt() ?: -1
+                val targetShortEdge = (call.argument<Number>("targetShortEdge")?.toInt() ?: 320).coerceIn(64, 1024)
+                val quality = (call.argument<Number>("quality")?.toInt() ?: 75).coerceIn(30, 95)
+                if (serverId.isEmpty() || smbPath.isEmpty() || localHeaderOffset < 0 ||
+                    compressedSize < 0 || compressedSize > 64L * 1024 * 1024 ||
+                    uncompressedSize < 0 || uncompressedSize > 64L * 1024 * 1024 ||
+                    (compressionMethod != 0 && compressionMethod != 8) || !checkBackendAvailable()) {
+                    result.success(mapOf("ok" to false, "error" to "invalid_zip_entry_or_native_backend_unavailable"))
+                    return
+                }
+                decodePool.execute {
+                    val arr = try {
+                        nativeReadZipEntry(
+                            serverId, smbPath, localHeaderOffset, compressedSize,
+                            uncompressedSize, compressionMethod,
+                        )
+                    } catch (t: Throwable) {
+                        arrayOf<Any?>(false, null, t.message ?: t.javaClass.simpleName)
+                    }
+                    val ok = arr.getOrNull(0) as? Boolean ?: false
+                    val rawBytes = arr.getOrNull(1) as? ByteArray
+                    val error = arr.getOrNull(2) as? String ?: ""
+                    if (!ok || rawBytes == null || rawBytes.isEmpty()) {
+                        mainHandler.post {
+                            result.success(mapOf("ok" to false, "error" to error))
+                        }
+                        return@execute
+                    }
+                    // 原生解码时直接缩放并输出 320p JPEG，原图留在 JVM/Native 内部当场释放不回传 Dart
+                    val thumbBytes = try {
+                        ComicCoverEncoder.encodeToThumbnailJpeg(rawBytes, targetShortEdge, quality)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "readZipEntryThumb encode failed path=$smbPath: ${t.message}")
+                        null
+                    }
+                    mainHandler.post {
+                        if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                            result.success(mapOf("ok" to true, "bytes" to thumbBytes, "error" to ""))
+                        } else {
+                            result.success(mapOf("ok" to false, "error" to "thumb_encode_failed"))
+                        }
+                    }
+                }
+            }
             "registerNativeZipSource" -> {
                 val token = call.argument<String>("token") ?: ""
                 val serverId = call.argument<String>("serverId") ?: ""

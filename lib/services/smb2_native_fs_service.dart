@@ -131,6 +131,47 @@ class Smb2NativeFsService {
     }
   }
 
+  /// 原生读取 ZIP 成员 -> 原生流式解压 -> 解码时直接缩放 -> 仅返回 320p JPEG 缩略图。
+  Future<Uint8List?> readZipEntryThumb({
+    required String serverId,
+    required String smbPath,
+    required int localHeaderOffset,
+    required int compressedSize,
+    required int uncompressedSize,
+    required int compressionMethod,
+    int targetShortEdge = 320,
+    int quality = 75,
+  }) async {
+    if (!Platform.isAndroid || serverId.isEmpty || smbPath.isEmpty || localHeaderOffset < 0 ||
+        compressedSize < 0 || compressedSize > 64 * 1024 * 1024 ||
+        uncompressedSize < 0 || uncompressedSize > 64 * 1024 * 1024 ||
+        (compressionMethod != 0 && compressionMethod != 8)) {
+      return null;
+    }
+    await _syncServer(serverId);
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'readZipEntryThumb',
+        {
+          'serverId': serverId,
+          'smbPath': smbPath,
+          'localHeaderOffset': localHeaderOffset,
+          'compressedSize': compressedSize,
+          'uncompressedSize': uncompressedSize,
+          'compressionMethod': compressionMethod,
+          'targetShortEdge': targetShortEdge,
+          'quality': quality,
+        },
+      );
+      if (result == null || result['ok'] != true) return null;
+      final bytes = result['bytes'] as Uint8List?;
+      return bytes == null || bytes.isEmpty ? null : bytes;
+    } catch (error) {
+      AppLogger.instance.log('SMB2_RANGE', 'native ZIP thumb failed: $error');
+      return null;
+    }
+  }
+
   Future<bool> registerZipSource({
     required String token,
     required String serverId,

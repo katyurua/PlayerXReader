@@ -13,7 +13,9 @@ import '../models/browser_item.dart';
 import '../utils/cache_key_utils.dart';
 import '../models/browser_settings.dart';
 import '../models/playback_settings.dart';
+import 'comic_cover_queue.dart';
 import 'comic_downscale_service.dart';
+import 'smb2_native_fs_service.dart';
 import 'app_logger.dart';
 import 'audio_cover_extractor.dart';
 import 'media_history_service.dart';
@@ -91,7 +93,8 @@ class ThumbnailService {
     const ThumbnailDebugStats(),
   );
   final ValueNotifier<bool> debugOverlayEnabled = ValueNotifier<bool>(false);
-  bool _expComicThumbCompress = false;
+  bool _expComicThumbCompress = true;
+  final ComicCoverQueue _comicCoverQueue = ComicCoverQueue(maxConcurrency: 3);
   bool _expThumbSlimFfmpeg = false;
   bool _expThumbScrollDebounceCancel = false;
   Timer? _scrollDebounceTimer;
@@ -185,6 +188,7 @@ class ThumbnailService {
 
   void markVisible(String key) {
     _visibleKeys.add(key);
+    _comicCoverQueue.markVisible(key);
     final proxyPath = _keyToProxyPath[key];
     if (proxyPath != null) {
       _canceledProxyPaths.remove(proxyPath);
@@ -193,6 +197,7 @@ class ThumbnailService {
 
   void cancelItem(String key) {
     _visibleKeys.remove(key);
+    _comicCoverQueue.cancelItem(key);
     if (_expThumbScrollDebounceCancel) {
       final proxyPath = _keyToProxyPath[key];
       if (proxyPath != null && _inFlight.containsKey(key)) {
@@ -203,6 +208,7 @@ class ThumbnailService {
 
   void setPlaybackPaused(bool paused) {
     _pausedForPlayback = paused;
+    _comicCoverQueue.setPaused(paused);
     AppLogger.instance.log(
         'THUMB', paused ? '播放开始，完全停止后台 FFmpeg 缩略图任务' : '播放结束，恢复缩略图许可');
     if (paused) {
@@ -228,6 +234,7 @@ class ThumbnailService {
 
   void cancelPending() {
     _visibleKeys.clear();
+    _comicCoverQueue.cancelAll();
     _generation++;
     for (final item in _activeSmbAvioItems.values.toList(growable: false)) {
       unawaited(Smb2AvioService.instance.cancelSession(item));
@@ -317,7 +324,10 @@ class ThumbnailService {
 
     return _inFlight.putIfAbsent(key, () {
       if (item.isComic) {
-        return _runComicTask(item, targetGen);
+        return _comicCoverQueue.enqueue(
+          key: key,
+          runner: (isCancelled) => _runComicTask(item, targetGen, isCancelled: isCancelled),
+        ).whenComplete(() => _inFlight.remove(key));
       }
       if (item.isAudio) {
         return _runAudioCoverTask(item, targetGen);
@@ -612,20 +622,30 @@ class ThumbnailService {
     }
   }
 
-  Future<Uint8List?> _runComicTask(BrowserItem item, int targetGen) async {
+  Future<Uint8List?> _runComicTask(
+    BrowserItem item,
+    int targetGen, {
+    bool Function()? isCancelled,
+  }) async {
     final key = item.cacheKey;
     final sw = Stopwatch()..start();
+    bool aborted() =>
+        targetGen != _generation ||
+        _pausedForPlayback ||
+        (isCancelled?.call() ?? false);
     try {
-      if (targetGen != _generation || _pausedForPlayback) return null;
+      if (aborted()) return null;
       final diskBytes = await _readFromDisk(key);
       if (diskBytes != null && diskBytes.length > 500) {
+        if (aborted()) return null;
         _putMemory(key, diskBytes);
         AppLogger.instance.log('THUMB', '命中磁盘缓存: ${item.name} (${diskBytes.length} B)');
         return diskBytes;
       }
-      if (targetGen != _generation || _pausedForPlayback) return null;
+      if (aborted()) return null;
       AppLogger.instance.log('THUMB', '提取漫画封面: ${item.name}');
-      final bytes = await _extractComicCover(item, targetGen);
+      final bytes = await _extractComicCover(item, targetGen, isCancelled: isCancelled);
+      if (aborted()) return null;
       if (bytes != null && bytes.length > 500) {
         _failedKeys.remove(key);
         _putMemory(key, bytes);
@@ -636,11 +656,11 @@ class ThumbnailService {
         );
         return bytes;
       }
-      _failedKeys.add(key);
+      if (!aborted()) _failedKeys.add(key);
       return null;
     } catch (e) {
       AppLogger.instance.log('THUMB', '漫画封面提取异常(${item.name}): $e');
-      _failedKeys.add(key);
+      if (!aborted()) _failedKeys.add(key);
       return null;
     } finally {
       _inFlight.remove(key);
@@ -904,16 +924,54 @@ class ThumbnailService {
     }
   }
 
-  Future<Uint8List?> _extractComicCover(BrowserItem item, int targetGen) async {
+  Future<Uint8List?> _extractComicCover(
+    BrowserItem item,
+    int targetGen, {
+    bool Function()? isCancelled,
+  }) async {
+    bool aborted() =>
+        targetGen != _generation ||
+        _pausedForPlayback ||
+        (isCancelled?.call() ?? false);
     StreamingZipReader? reader;
     try {
+      if (aborted()) return null;
       reader = await StreamingZipReader.open(item);
       if (!reader.isValidComic || reader.entries.isEmpty) {
         AppLogger.instance.log('THUMB', '跳过非漫画 ZIP: ${item.name}');
         return null;
       }
-      if (targetGen != _generation) return null;
+      if (aborted()) return null;
+
+      // 原生一体化直通：SMB ZIP 成员在 Native 层直接读取 -> 流式解压 -> 解码时缩放 -> 仅返回 320p JPEG
+      // 避免解压整张原图回传 Dart，也避免把原图写入阅读器缓存。
+      if (_expComicThumbCompress &&
+          Platform.isAndroid &&
+          item.sourceType == MediaSourceType.smb &&
+          item.smbServerId != null &&
+          item.smbServerId!.isNotEmpty) {
+        final first = reader.entries.first;
+        if (first.compressionMethod == 0 || first.compressionMethod == 8) {
+          final thumb = await Smb2NativeFsService.instance.readZipEntryThumb(
+            serverId: item.smbServerId!,
+            smbPath: item.path,
+            localHeaderOffset: first.localHeaderOffset,
+            compressedSize: first.compressedSize,
+            uncompressedSize: first.uncompressedSize,
+            compressionMethod: first.compressionMethod,
+            targetShortEdge: 320,
+            quality: 75,
+          );
+          if (aborted()) return null;
+          if (thumb != null && thumb.length > 500) {
+            return thumb;
+          }
+        }
+      }
+
+      if (aborted()) return null;
       final raw = await reader.getPage(0, prefetchNeighbors: false);
+      if (aborted()) return null;
       if (raw != null && _expComicThumbCompress && Platform.isAndroid) {
         return await ComicDownscaleService.instance.compressThumbnailNative(
               raw,
