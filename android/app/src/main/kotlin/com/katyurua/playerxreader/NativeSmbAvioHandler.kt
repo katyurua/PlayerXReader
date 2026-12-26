@@ -132,6 +132,29 @@ class NativeSmbAvioHandler(
         maxEdge: Int,
         generation: Long,
     ): Array<Any?>
+    private external fun nativeExtractKeyframeDirect(
+        sessionKey: String,
+        serverId: String,
+        smbPath: String,
+        targetMs: Long,
+        maxEdge: Int,
+        generation: Long,
+        directRgbaBuffer: ByteBuffer,
+    ): Array<Any?>
+    private external fun nativeReadRangeIntoDirect(
+        serverId: String,
+        smbPath: String,
+        offset: Long,
+        length: Int,
+        directBuffer: ByteBuffer,
+    ): Array<Any?>
+    private external fun nativeStreamRangeToFd(
+        serverId: String,
+        smbPath: String,
+        offset: Long,
+        length: Long,
+        fd: Int,
+    ): Array<Any?>
 
     private val channel = MethodChannel(messenger, CHANNEL)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -139,6 +162,9 @@ class NativeSmbAvioHandler(
     private val diskPool = Executors.newSingleThreadExecutor()
     private val sessionGenerations = ConcurrentHashMap<String, AtomicLong>()
     private val nativeZipSources = ConcurrentHashMap<String, NativeZipPageSource>()
+    // Per-worker-thread reusable DirectByteBuffer and Bitmap for zero-JNI-byte[] keyframe decode.
+    private val threadRgbaBuffer = ThreadLocal<ByteBuffer>()
+    private val threadKeyframeBitmap = ThreadLocal<Bitmap>()
 
     @Volatile
     private var bucketMs = 1000
@@ -201,6 +227,59 @@ class NativeSmbAvioHandler(
         } catch (t: Throwable) {
             NativeSmbRangeReadResult(false, error = t.message ?: t.javaClass.simpleName)
         }
+    }
+
+    internal fun readSmbRangeIntoDirect(
+        serverId: String,
+        smbPath: String,
+        offset: Long,
+        length: Int,
+        directBuffer: ByteBuffer,
+    ): Triple<Boolean, Int, String> {
+        if (!checkBackendAvailable()) {
+            return Triple(false, 0, nativeLoadError ?: "native_backend_unavailable")
+        }
+        return try {
+            val arr = nativeReadRangeIntoDirect(serverId, smbPath, offset, length, directBuffer)
+            val ok = arr.getOrNull(0) as? Boolean ?: false
+            val written = (arr.getOrNull(1) as? Number)?.toInt() ?: 0
+            val err = arr.getOrNull(2) as? String ?: ""
+            Triple(ok, written, err)
+        } catch (t: Throwable) {
+            Triple(false, 0, t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    internal fun streamSmbRangeToFd(
+        serverId: String,
+        smbPath: String,
+        offset: Long,
+        length: Long,
+        fd: Int,
+    ): Triple<Boolean, Long, String> {
+        if (!checkBackendAvailable()) {
+            return Triple(false, 0L, nativeLoadError ?: "native_backend_unavailable")
+        }
+        return try {
+            val arr = nativeStreamRangeToFd(serverId, smbPath, offset, length, fd)
+            val ok = arr.getOrNull(0) as? Boolean ?: false
+            val sent = (arr.getOrNull(1) as? Number)?.toLong() ?: 0L
+            val err = arr.getOrNull(2) as? String ?: ""
+            Triple(ok, sent, err)
+        } catch (t: Throwable) {
+            Triple(false, 0L, t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    private fun acquireThreadRgbaBuffer(maxEdge: Int): ByteBuffer {
+        val needed = maxEdge.coerceAtLeast(64) * maxEdge.coerceAtLeast(64) * 4
+        var buf = threadRgbaBuffer.get()
+        if (buf == null || buf.capacity() < needed) {
+            buf = ByteBuffer.allocateDirect(needed)
+            threadRgbaBuffer.set(buf)
+        }
+        buf.clear()
+        return buf
     }
 
     internal fun readNativeZipPage(token: String, index: Int): NativeSmbRangeReadResult? {
@@ -408,7 +487,10 @@ class NativeSmbAvioHandler(
                         return@execute
                     }
                     try {
-                        val arr = nativeExtractKeyframe(sessionKey, serverId, smbPath, quantizedMs, maxEdge, myGen)
+                        val directRgba = acquireThreadRgbaBuffer(maxEdge)
+                        val arr = nativeExtractKeyframeDirect(
+                            sessionKey, serverId, smbPath, quantizedMs, maxEdge, myGen, directRgba
+                        )
                         val ok = (arr.getOrNull(0) as? Boolean) ?: false
                         val cancelled = (arr.getOrNull(1) as? Boolean) ?: false
                         val error = (arr.getOrNull(2) as? String) ?: ""
@@ -420,9 +502,9 @@ class NativeSmbAvioHandler(
                         val cacheHits = (arr.getOrNull(8) as? Long) ?: 0L
                         val cacheMisses = (arr.getOrNull(9) as? Long) ?: 0L
                         val elapsedMs = (arr.getOrNull(10) as? Long) ?: 0L
-                        val rgba = arr.getOrNull(11) as? ByteArray
+                        val fallbackRgba = arr.getOrNull(11) as? ByteArray
 
-                        if (!ok || rgba == null || width <= 0 || height <= 0) {
+                        if (!ok || width <= 0 || height <= 0) {
                             Log.d(TAG, "extractKeyframe miss session=$sessionKey target=${quantizedMs}ms ok=$ok cancel=$cancelled err=$error elapsed=${elapsedMs}ms")
                             mainHandler.post {
                                 result.success(
@@ -437,7 +519,11 @@ class NativeSmbAvioHandler(
                             return@execute
                         }
 
-                        val encodedBytes = encodeRgbaToWebp(rgba, width, height, quality)
+                        val encodedBytes = if (fallbackRgba == null) {
+                            encodeDirectRgbaToWebp(directRgba, width, height, quality)
+                        } else {
+                            encodeRgbaToWebp(fallbackRgba, width, height, quality)
+                        }
                         if (encodedBytes != null && encodedBytes.isNotEmpty()) {
                             // 进阶技巧：异步写入磁盘二级缓存（同时按量化时间与真实关键帧时间索引）
                             diskPool.execute {
@@ -713,6 +799,46 @@ class NativeSmbAvioHandler(
                 result.success(null)
             }
             else -> result.notImplemented()
+        }
+    }
+
+    private fun acquireReusableBitmap(width: Int, height: Int): Bitmap {
+        val cached = threadKeyframeBitmap.get()
+        if (cached != null && !cached.isRecycled && cached.width == width && cached.height == height) {
+            return cached
+        }
+        cached?.recycle()
+        val created = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        threadKeyframeBitmap.set(created)
+        return created
+    }
+
+    private fun encodeDirectRgbaToWebp(rgba: ByteBuffer, width: Int, height: Int, quality: Int): ByteArray? {
+        val expectedBytes = width * height * 4
+        if (width <= 0 || height <= 0 || rgba.capacity() < expectedBytes) {
+            Log.w(TAG, "encodeDirectRgbaToWebp invalid buffer: ${width}x${height} cap=${rgba.capacity()} expected=$expectedBytes")
+            return null
+        }
+        return try {
+            rgba.clear()
+            rgba.limit(expectedBytes)
+            val bmp = acquireReusableBitmap(width, height)
+            bmp.copyPixelsFromBuffer(rgba)
+            val baos = ByteArrayOutputStream(16 * 1024)
+            val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+            if (!bmp.compress(fmt, quality, baos) || baos.size() == 0) {
+                Log.w(TAG, "encodeDirectRgbaToWebp compress failed or empty: ${width}x${height}")
+                return null
+            }
+            baos.toByteArray()
+        } catch (t: Throwable) {
+            Log.w(TAG, "encodeDirectRgbaToWebp error: ${t.message}")
+            null
         }
     }
 

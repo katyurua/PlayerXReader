@@ -1114,6 +1114,21 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
     int max_edge,
     uint64_t generation
 ) {
+    return extract_keyframe_into(
+        session_key, server_id, smb_path, target_ms, max_edge, generation, nullptr, 0
+    );
+}
+
+KeyframeResult Smb2AvioEngine::extract_keyframe_into(
+    const std::string& session_key,
+    const std::string& server_id,
+    const std::string& smb_path,
+    int64_t target_ms,
+    int max_edge,
+    uint64_t generation,
+    uint8_t* external_rgba_dst,
+    size_t external_rgba_cap
+) {
     KeyframeResult res;
     const int64_t t0 = now_ms();
 
@@ -1448,14 +1463,22 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
             res.error = "Decoded frame has empty plane data";
         } else if (s->sws_ctx) {
             const size_t total_px = static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h);
-            res.rgba_pixels.resize(total_px * 4);
-            uint8_t* dst_data[4] = {res.rgba_pixels.data(), nullptr, nullptr, nullptr};
+            const size_t need_bytes = total_px * 4;
+            const bool use_external = (external_rgba_dst != nullptr && external_rgba_cap >= need_bytes);
+            uint8_t* rgba_ptr = nullptr;
+            if (use_external) {
+                rgba_ptr = external_rgba_dst;
+            } else {
+                res.rgba_pixels.resize(need_bytes);
+                rgba_ptr = res.rgba_pixels.data();
+            }
+            uint8_t* dst_data[4] = {rgba_ptr, nullptr, nullptr, nullptr};
             int dst_linesize[4] = {dst_w * 4, 0, 0, 0};
             const int scaled_h = sws_scale(
                 s->sws_ctx, frame->data, frame->linesize, 0, frame->height, dst_data, dst_linesize
             );
             if (scaled_h <= 0) {
-                res.rgba_pixels.clear();
+                if (!use_external) res.rgba_pixels.clear();
                 res.error = "sws_scale failed (ret=" + std::to_string(scaled_h) + ")";
             } else {
                 // O(1) 64-sample sanity check (<0.01ms): reject fully transparent
@@ -1466,7 +1489,7 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
                 int min_luma = 255;
                 int max_luma = 0;
                 for (size_t i = 0; i < total_px; i += step) {
-                    const uint8_t* px = res.rgba_pixels.data() + i * 4;
+                    const uint8_t* px = rgba_ptr + i * 4;
                     const int luma = (px[0] * 77 + px[1] * 150 + px[2] * 29) >> 8;
                     if (px[3] > max_a) max_a = px[3];
                     if (luma < min_luma) min_luma = luma;
@@ -1478,7 +1501,7 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
                          static_cast<long long>(clamped_ms),
                          static_cast<long long>(selected_frame_ms),
                          frame->format, frame->width, frame->height);
-                    res.rgba_pixels.clear();
+                    if (!use_external) res.rgba_pixels.clear();
                     res.error = "Decoded frame buffer is fully transparent";
                 } else if (min_luma >= 248 && (max_luma - min_luma) <= 4 && blank_skipped < max_blank_skips) {
                     LOGW("Rejected blank white frame session=%s reqMs=%lld keyMs=%lld luma=[%d,%d] %dx%d",
@@ -1486,7 +1509,7 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
                          static_cast<long long>(clamped_ms),
                          static_cast<long long>(selected_frame_ms),
                          min_luma, max_luma, frame->width, frame->height);
-                    res.rgba_pixels.clear();
+                    if (!use_external) res.rgba_pixels.clear();
                     res.error = "Decoded frame is blank white";
                 } else {
                     res.keyframe_pts_ms = selected_frame_ms;
@@ -1669,6 +1692,56 @@ SmbRangeReadResult Smb2AvioEngine::read_range(
         cfg = it->second;
     }
     return Smb2RangeReaderManager::instance().read_file(cfg, smb_path, offset, length);
+#endif
+}
+
+bool Smb2AvioEngine::read_range_into(
+    const std::string& server_id, const std::string& smb_path,
+    int64_t offset, int length, uint8_t* dst, size_t dst_cap,
+    size_t* out_written, std::string* out_err) {
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)server_id; (void)smb_path; (void)offset; (void)length;
+    (void)dst; (void)dst_cap; (void)out_written;
+    if (out_err) *out_err = "libsmb2 prebuilt library not bundled";
+    return false;
+#else
+    SmbServerConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            if (out_err) *out_err = "SMB server config not synced: " + server_id;
+            return false;
+        }
+        cfg = it->second;
+    }
+    return Smb2RangeReaderManager::instance().read_file_into(
+        cfg, smb_path, offset, length, dst, dst_cap, out_written, out_err);
+#endif
+}
+
+bool Smb2AvioEngine::stream_range_to_fd(
+    const std::string& server_id, const std::string& smb_path,
+    int64_t offset, int64_t length, int fd,
+    int64_t* out_sent, std::string* out_err) {
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)server_id; (void)smb_path; (void)offset; (void)length;
+    (void)fd; (void)out_sent;
+    if (out_err) *out_err = "libsmb2 prebuilt library not bundled";
+    return false;
+#else
+    SmbServerConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            if (out_err) *out_err = "SMB server config not synced: " + server_id;
+            return false;
+        }
+        cfg = it->second;
+    }
+    return Smb2RangeReaderManager::instance().stream_file_to_fd(
+        cfg, smb_path, offset, length, fd, out_sent, out_err);
 #endif
 }
 

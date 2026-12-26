@@ -26,6 +26,27 @@ public:
         int64_t offset,
         int length
     );
+    // Zero-copy read directly from ring blocks into caller-supplied buffer (e.g. DirectByteBuffer).
+    bool read_file_into(
+        const SmbServerConfig& cfg,
+        const std::string& smb_path,
+        int64_t offset,
+        int length,
+        uint8_t* dst,
+        size_t dst_cap,
+        size_t* out_written,
+        std::string* out_err
+    );
+    // Zero-copy stream directly from ring blocks to a socket/file descriptor.
+    bool stream_file_to_fd(
+        const SmbServerConfig& cfg,
+        const std::string& smb_path,
+        int64_t offset,
+        int64_t length,
+        int fd,
+        int64_t* out_sent,
+        std::string* out_err
+    );
     SmbRangeReadResult read_zip_entry(
         const SmbServerConfig& cfg,
         const std::string& smb_path,

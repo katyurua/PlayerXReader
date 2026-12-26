@@ -161,6 +161,18 @@ public:
         int max_edge,
         uint64_t generation
     );
+    // Zero-copy variant: when external_rgba_dst is non-null and large enough,
+    // sws_scale writes RGBA pixels directly into caller's DirectByteBuffer.
+    KeyframeResult extract_keyframe_into(
+        const std::string& session_key,
+        const std::string& server_id,
+        const std::string& smb_path,
+        int64_t target_ms,
+        int max_edge,
+        uint64_t generation,
+        uint8_t* external_rgba_dst,
+        size_t external_rgba_cap
+    );
 
 
 
@@ -168,6 +180,25 @@ public:
     SmbRangeOpenResult open_range_file(const std::string& server_id, const std::string& smb_path);
     SmbRangeReadResult read_range(
         const std::string& server_id, const std::string& smb_path, int64_t offset, int length
+    );
+    bool read_range_into(
+        const std::string& server_id,
+        const std::string& smb_path,
+        int64_t offset,
+        int length,
+        uint8_t* dst,
+        size_t dst_cap,
+        size_t* out_written,
+        std::string* out_err
+    );
+    bool stream_range_to_fd(
+        const std::string& server_id,
+        const std::string& smb_path,
+        int64_t offset,
+        int64_t length,
+        int fd,
+        int64_t* out_sent,
+        std::string* out_err
     );
     SmbRangeReadResult read_zip_entry(
         const std::string& server_id, const std::string& smb_path,

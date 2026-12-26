@@ -204,6 +204,147 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeExtractKeyframe(
  * [4] Integer rawCount
  * [5] long[] timestampsMs (可能为 null)
  */
+/**
+ * Zero-copy keyframe extraction writing RGBA pixels directly into a DirectByteBuffer.
+ * Metadata array layout matches [0..10] of nativeExtractKeyframe (no byte[] element).
+ */
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeExtractKeyframeDirect(
+    JNIEnv* env,
+    jobject,
+    jstring sessionKey,
+    jstring serverId,
+    jstring smbPath,
+    jlong targetMs,
+    jint maxEdge,
+    jlong generation,
+    jobject directRgbaBuffer
+) {
+    uint8_t* dst_ptr = nullptr;
+    size_t dst_cap = 0;
+    if (directRgbaBuffer != nullptr) {
+        void* raw = env->GetDirectBufferAddress(directRgbaBuffer);
+        jlong cap = env->GetDirectBufferCapacity(directRgbaBuffer);
+        if (raw != nullptr && cap > 0) {
+            dst_ptr = static_cast<uint8_t*>(raw);
+            dst_cap = static_cast<size_t>(cap);
+        }
+    }
+
+    auto res = pxr_smb2_avio::Smb2AvioEngine::instance().extract_keyframe_into(
+        jstr_to_std(env, sessionKey),
+        jstr_to_std(env, serverId),
+        jstr_to_std(env, smbPath),
+        static_cast<int64_t>(targetMs),
+        static_cast<int>(maxEdge),
+        static_cast<uint64_t>(generation),
+        dst_ptr,
+        dst_cap
+    );
+
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(12, objCls, nullptr);
+
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jclass intCls = env->FindClass("java/lang/Integer");
+    jmethodID intValOf = env->GetStaticMethodID(intCls, "valueOf", "(I)Ljava/lang/Integer;");
+    jclass longCls = env->FindClass("java/lang/Long");
+    jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
+
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
+    env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(boolCls, boolValOf, res.cancelled ? JNI_TRUE : JNI_FALSE));
+    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 3, env->CallStaticObjectMethod(intCls, intValOf, res.width));
+    env->SetObjectArrayElement(arr, 4, env->CallStaticObjectMethod(intCls, intValOf, res.height));
+    env->SetObjectArrayElement(arr, 5, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.keyframe_pts_ms)));
+    env->SetObjectArrayElement(arr, 6, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.duration_ms)));
+    env->SetObjectArrayElement(arr, 7, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.bytes_read_smb)));
+    env->SetObjectArrayElement(arr, 8, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.cache_hits)));
+    env->SetObjectArrayElement(arr, 9, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.cache_misses)));
+    env->SetObjectArrayElement(arr, 10, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.elapsed_ms)));
+
+    // Fallback: only allocate byte[] if caller did not supply a sufficient DirectByteBuffer.
+    if (!res.rgba_pixels.empty()) {
+        jbyteArray px = env->NewByteArray(static_cast<jsize>(res.rgba_pixels.size()));
+        if (px) {
+            env->SetByteArrayRegion(
+                px, 0,
+                static_cast<jsize>(res.rgba_pixels.size()),
+                reinterpret_cast<const jbyte*>(res.rgba_pixels.data())
+            );
+            env->SetObjectArrayElement(arr, 11, px);
+        }
+    }
+    return arr;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeReadRangeIntoDirect(
+    JNIEnv* env, jobject, jstring serverId, jstring smbPath,
+    jlong offset, jint length, jobject directBuffer
+) {
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(3, objCls, nullptr);
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jclass intCls = env->FindClass("java/lang/Integer");
+    jmethodID intValOf = env->GetStaticMethodID(intCls, "valueOf", "(I)Ljava/lang/Integer;");
+
+    void* raw = directBuffer ? env->GetDirectBufferAddress(directBuffer) : nullptr;
+    jlong cap = directBuffer ? env->GetDirectBufferCapacity(directBuffer) : 0;
+    if (!raw || cap <= 0) {
+        env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, JNI_FALSE));
+        env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(intCls, intValOf, 0));
+        env->SetObjectArrayElement(arr, 2, env->NewStringUTF("invalid directBuffer"));
+        return arr;
+    }
+    size_t written = 0;
+    std::string err;
+    const bool ok = pxr_smb2_avio::Smb2AvioEngine::instance().read_range_into(
+        jstr_to_std(env, serverId),
+        jstr_to_std(env, smbPath),
+        static_cast<int64_t>(offset),
+        static_cast<int>(length),
+        static_cast<uint8_t*>(raw),
+        static_cast<size_t>(cap),
+        &written,
+        &err
+    );
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, ok ? JNI_TRUE : JNI_FALSE));
+    env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(intCls, intValOf, static_cast<jint>(written)));
+    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(err.c_str()));
+    return arr;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeStreamRangeToFd(
+    JNIEnv* env, jobject, jstring serverId, jstring smbPath,
+    jlong offset, jlong length, jint fd
+) {
+    int64_t sent = 0;
+    std::string err;
+    const bool ok = pxr_smb2_avio::Smb2AvioEngine::instance().stream_range_to_fd(
+        jstr_to_std(env, serverId),
+        jstr_to_std(env, smbPath),
+        static_cast<int64_t>(offset),
+        static_cast<int64_t>(length),
+        static_cast<int>(fd),
+        &sent,
+        &err
+    );
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(3, objCls, nullptr);
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jclass longCls = env->FindClass("java/lang/Long");
+    jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, ok ? JNI_TRUE : JNI_FALSE));
+    env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(sent)));
+    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(err.c_str()));
+    return arr;
+}
+
 JNIEXPORT jobjectArray JNICALL
 Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeListShares(
     JNIEnv* env,

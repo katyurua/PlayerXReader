@@ -50,6 +50,8 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
+const String _kHwdecZeroCopyOrder = 'mediacodec,mediacodec-copy,auto-safe';
+
 class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
@@ -132,7 +134,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _player,
       configuration: const VideoControllerConfiguration(
         enableHardwareAcceleration: true,
-        hwdec: 'mediacodec-copy,mediacodec,auto-safe',
+        hwdec: _kHwdecZeroCopyOrder,
       ),
     );
 
@@ -347,7 +349,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       final native = _player.platform as NativePlayer;
       // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
       await native.setProperty('hr-seek', 'no');
-      await native.setProperty('hwdec', useHw ? 'mediacodec-copy,mediacodec,auto-safe' : 'no');
+      await native.setProperty('hwdec', useHw ? _kHwdecZeroCopyOrder : 'no');
       if (ps.bufferSizeMb == 0) {
         await native.setProperty('cache', 'no');
         await native.setProperty('demuxer-max-bytes', '0');
@@ -895,7 +897,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Future<void> _toggleHardwareDecode() async {
     _resetHideTimer();
     final next = !_useHardwareDecode;
-    final targetHwdec = next ? 'mediacodec-copy,mediacodec,auto-safe' : 'no';
+    final targetHwdec = next ? _kHwdecZeroCopyOrder : 'no';
     setState(() => _useHardwareDecode = next);
     await AppDatabase.instance.setKv('player_hwdec_v1', next.toString());
 

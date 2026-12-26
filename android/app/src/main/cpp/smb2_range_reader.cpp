@@ -1,4 +1,5 @@
 #include "smb2_range_reader.h"
+#include "zero_copy_io.h"
 
 #include <algorithm>
 #include <atomic>
@@ -151,6 +152,104 @@ public:
         }
         res.ok = true;
         return res;
+    }
+
+    bool read_into(int64_t offset, int length, uint8_t* dst, size_t dst_cap,
+                   size_t* out_written, std::string* out_err) {
+        if (out_written) *out_written = 0;
+        if (!dst || offset < 0 || length < 0 || length > 4 * 1024 * 1024 ||
+            static_cast<size_t>(length) > dst_cap) {
+            if (out_err) *out_err = "invalid range or destination buffer too small";
+            return false;
+        }
+        if (offset >= file_size_ || length == 0) return true;
+        const int64_t available = file_size_ - offset;
+        const size_t wanted = static_cast<size_t>(std::min<int64_t>(available, length));
+        size_t written = 0;
+        while (written < wanted) {
+            const int64_t absolute = offset + static_cast<int64_t>(written);
+            const int64_t block_index = absolute / static_cast<int64_t>(kRangeBlockSize);
+            const size_t block_offset = static_cast<size_t>(absolute % static_cast<int64_t>(kRangeBlockSize));
+            std::string block_error;
+            auto block = load_block(block_index, &block_error);
+            if (!block || block->empty()) {
+                if (out_err) *out_err = block_error.empty() ? "SMB range read returned EOF before expected length" : block_error;
+                return false;
+            }
+            if (block_offset >= block->size()) {
+                if (out_err) *out_err = "SMB range block shorter than requested offset";
+                return false;
+            }
+            const size_t take = std::min(wanted - written, block->size() - block_offset);
+            std::memcpy(dst + written, block->data() + block_offset, take);
+            written += take;
+            schedule_prefetch(block_index);
+        }
+        if (out_written) *out_written = written;
+        return true;
+    }
+
+    bool stream_to_fd(int64_t offset, int64_t length, int fd,
+                      int64_t* out_sent, std::string* out_err) {
+        if (out_sent) *out_sent = 0;
+        if (fd < 0 || offset < 0 || length < 0) {
+            if (out_err) *out_err = "invalid fd/offset/length for stream_to_fd";
+            return false;
+        }
+        if (offset >= file_size_ || length == 0) return true;
+        const int64_t wanted = std::min<int64_t>(file_size_ - offset, length);
+        int64_t sent_total = 0;
+        while (sent_total < wanted) {
+            const int64_t absolute = offset + sent_total;
+            const int64_t block_index = absolute / static_cast<int64_t>(kRangeBlockSize);
+            const size_t block_offset = static_cast<size_t>(absolute % static_cast<int64_t>(kRangeBlockSize));
+            std::string block_error;
+            auto block = load_block(block_index, &block_error);
+            if (!block || block->empty()) {
+                if (out_err) *out_err = block_error.empty() ? "SMB stream read returned EOF before expected length" : block_error;
+                return false;
+            }
+            if (block_offset >= block->size()) {
+                if (out_err) *out_err = "SMB stream block shorter than requested offset";
+                return false;
+            }
+            const size_t remain = static_cast<size_t>(wanted - sent_total);
+            const size_t take = std::min(remain, block->size() - block_offset);
+            if (!pxr_zero_copy::send_all_fd(fd, block->data() + block_offset, take, out_err)) {
+                return false;
+            }
+            sent_total += static_cast<int64_t>(take);
+            if (out_sent) *out_sent = sent_total;
+            schedule_prefetch(block_index);
+        }
+        return true;
+    }
+
+    // Feed ZIP payload directly from ring blocks into callback without assembling a full copy.
+    template <typename Fn>
+    bool for_each_block_slice(int64_t offset, int64_t length, Fn&& fn, std::string* out_err) {
+        if (offset < 0 || length < 0 || offset > file_size_ || length > file_size_ - offset) {
+            if (out_err) *out_err = "ZIP slice offset/length out of bounds";
+            return false;
+        }
+        int64_t consumed = 0;
+        while (consumed < length) {
+            const int64_t absolute = offset + consumed;
+            const int64_t block_index = absolute / static_cast<int64_t>(kRangeBlockSize);
+            const size_t block_offset = static_cast<size_t>(absolute % static_cast<int64_t>(kRangeBlockSize));
+            std::string block_error;
+            auto block = load_block(block_index, &block_error);
+            if (!block || block->empty() || block_offset >= block->size()) {
+                if (out_err) *out_err = block_error.empty() ? "ZIP payload read incomplete" : block_error;
+                return false;
+            }
+            const size_t remain = static_cast<size_t>(length - consumed);
+            const size_t take = std::min(remain, block->size() - block_offset);
+            if (!fn(block->data() + block_offset, take, out_err)) return false;
+            consumed += static_cast<int64_t>(take);
+            schedule_prefetch(block_index);
+        }
+        return true;
     }
 
 private:
@@ -584,6 +683,110 @@ SmbRangeReadResult Smb2RangeReaderManager::read_file(
 #endif
 }
 
+bool Smb2RangeReaderManager::read_file_into(
+    const SmbServerConfig& cfg, const std::string& smb_path,
+    int64_t offset, int length, uint8_t* dst, size_t dst_cap,
+    size_t* out_written, std::string* out_err) {
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)cfg; (void)smb_path; (void)offset; (void)length;
+    (void)dst; (void)dst_cap; (void)out_written;
+    if (out_err) *out_err = "libsmb2 prebuilt library not bundled";
+    return false;
+#else
+    if (cfg.id.empty() || cfg.share.empty() || cfg.host.empty() || smb_path.empty()) {
+        if (out_err) *out_err = "missing SMB server/share/path configuration";
+        return false;
+    }
+    const std::string key = make_reader_key(cfg.id, cfg.share, smb_path);
+    std::shared_ptr<RangeFileReader> reader;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        auto it = impl_->readers.find(key);
+        if (it != impl_->readers.end()) {
+            it->second.last_access = std::chrono::steady_clock::now();
+            reader = it->second.reader;
+        }
+    }
+    if (!reader) {
+        auto created = std::make_shared<RangeFileReader>(cfg, smb_path);
+        if (!created->open(out_err)) return false;
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        auto [it, inserted] = impl_->readers.emplace(
+            key, Impl::Entry{created, std::chrono::steady_clock::now()});
+        reader = inserted ? std::move(created) : it->second.reader;
+        if (!inserted) it->second.last_access = std::chrono::steady_clock::now();
+        while (impl_->readers.size() > 4) {
+            auto oldest = impl_->readers.end();
+            for (auto it2 = impl_->readers.begin(); it2 != impl_->readers.end(); ++it2) {
+                if (it2->first == key) continue;
+                if (oldest == impl_->readers.end() || it2->second.last_access < oldest->second.last_access) oldest = it2;
+            }
+            if (oldest == impl_->readers.end()) break;
+            impl_->readers.erase(oldest);
+        }
+    }
+    const bool ok = reader->read_into(offset, length, dst, dst_cap, out_written, out_err);
+    if (!ok) {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        auto it = impl_->readers.find(key);
+        if (it != impl_->readers.end() && it->second.reader == reader) impl_->readers.erase(it);
+    }
+    return ok;
+#endif
+}
+
+bool Smb2RangeReaderManager::stream_file_to_fd(
+    const SmbServerConfig& cfg, const std::string& smb_path,
+    int64_t offset, int64_t length, int fd,
+    int64_t* out_sent, std::string* out_err) {
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)cfg; (void)smb_path; (void)offset; (void)length;
+    (void)fd; (void)out_sent;
+    if (out_err) *out_err = "libsmb2 prebuilt library not bundled";
+    return false;
+#else
+    if (cfg.id.empty() || cfg.share.empty() || cfg.host.empty() || smb_path.empty()) {
+        if (out_err) *out_err = "missing SMB server/share/path configuration";
+        return false;
+    }
+    const std::string key = make_reader_key(cfg.id, cfg.share, smb_path);
+    std::shared_ptr<RangeFileReader> reader;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        auto it = impl_->readers.find(key);
+        if (it != impl_->readers.end()) {
+            it->second.last_access = std::chrono::steady_clock::now();
+            reader = it->second.reader;
+        }
+    }
+    if (!reader) {
+        auto created = std::make_shared<RangeFileReader>(cfg, smb_path);
+        if (!created->open(out_err)) return false;
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        auto [it, inserted] = impl_->readers.emplace(
+            key, Impl::Entry{created, std::chrono::steady_clock::now()});
+        reader = inserted ? std::move(created) : it->second.reader;
+        if (!inserted) it->second.last_access = std::chrono::steady_clock::now();
+        while (impl_->readers.size() > 4) {
+            auto oldest = impl_->readers.end();
+            for (auto it2 = impl_->readers.begin(); it2 != impl_->readers.end(); ++it2) {
+                if (it2->first == key) continue;
+                if (oldest == impl_->readers.end() || it2->second.last_access < oldest->second.last_access) oldest = it2;
+            }
+            if (oldest == impl_->readers.end()) break;
+            impl_->readers.erase(oldest);
+        }
+    }
+    const bool ok = reader->stream_to_fd(offset, length, fd, out_sent, out_err);
+    if (!ok) {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        auto it = impl_->readers.find(key);
+        if (it != impl_->readers.end() && it->second.reader == reader) impl_->readers.erase(it);
+    }
+    return ok;
+#endif
+}
+
 SmbRangeReadResult Smb2RangeReaderManager::read_zip_entry(
     const SmbServerConfig& cfg, const std::string& smb_path,
     int64_t local_header_offset, int64_t compressed_size,
@@ -645,23 +848,21 @@ SmbRangeReadResult Smb2RangeReaderManager::read_zip_entry(
         return res;
     }
 
-    // ZIP pages often exceed the normal HTTP Range chunk size. Assemble the
-    // compressed member in 1 MiB pieces so the shared 4 MiB read API stays
-    // bounded and still benefits from the aligned ring cache/prefetch worker.
-    std::vector<uint8_t> compressed_bytes;
-    compressed_bytes.reserve(static_cast<size_t>(compressed_size));
-    int64_t consumed = 0;
-    constexpr int kZipReadChunkBytes = 1024 * 1024;
-    while (consumed < compressed_size) {
-        const int chunk = static_cast<int>(std::min<int64_t>(
-            kZipReadChunkBytes, compressed_size - consumed));
-        auto part = read_file(cfg, smb_path, data_offset + consumed, chunk);
-        if (!part.ok || part.bytes.size() != static_cast<size_t>(chunk)) {
-            res.error = part.error.empty() ? "ZIP compressed payload is incomplete" : part.error;
-            return res;
+    // Locate the active RangeFileReader so we can consume ring blocks directly
+    // without allocating/assembling an intermediate compressed_bytes copy.
+    const std::string key = make_reader_key(cfg.id, cfg.share, smb_path);
+    std::shared_ptr<RangeFileReader> reader;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        auto it = impl_->readers.find(key);
+        if (it != impl_->readers.end()) {
+            it->second.last_access = std::chrono::steady_clock::now();
+            reader = it->second.reader;
         }
-        compressed_bytes.insert(compressed_bytes.end(), part.bytes.begin(), part.bytes.end());
-        consumed += static_cast<int64_t>(part.bytes.size());
+    }
+    if (!reader) {
+        res.error = "ZIP range reader disappeared unexpectedly";
+        return res;
     }
 
     if (compression_method == 0) {
@@ -669,8 +870,23 @@ SmbRangeReadResult Smb2RangeReaderManager::read_zip_entry(
             res.error = "stored ZIP entry has mismatched compressed/uncompressed sizes";
             return res;
         }
+        res.bytes.resize(static_cast<size_t>(uncompressed_size));
+        size_t out_pos = 0;
+        const bool ok = reader->for_each_block_slice(
+            data_offset, compressed_size,
+            [&](const uint8_t* ptr, size_t len, std::string*) {
+                std::memcpy(res.bytes.data() + out_pos, ptr, len);
+                out_pos += len;
+                return true;
+            },
+            &res.error
+        );
+        if (!ok || out_pos != static_cast<size_t>(uncompressed_size)) {
+            res.bytes.clear();
+            if (res.error.empty()) res.error = "stored ZIP payload incomplete";
+            return res;
+        }
         res.ok = true;
-        res.bytes = std::move(compressed_bytes);
         return res;
     }
 
@@ -678,10 +894,9 @@ SmbRangeReadResult Smb2RangeReaderManager::read_zip_entry(
         res.ok = true;
         return res;
     }
+
     res.bytes.resize(static_cast<size_t>(uncompressed_size));
     z_stream zs{};
-    zs.next_in = compressed_bytes.data();
-    zs.avail_in = static_cast<uInt>(compressed_bytes.size());
     zs.next_out = res.bytes.data();
     zs.avail_out = static_cast<uInt>(res.bytes.size());
     const int init_ret = inflateInit2(&zs, -MAX_WBITS);
@@ -690,12 +905,43 @@ SmbRangeReadResult Smb2RangeReaderManager::read_zip_entry(
         res.error = "inflateInit2 failed for ZIP deflate entry";
         return res;
     }
-    const int inflate_ret = inflate(&zs, Z_FINISH);
+
+    bool stream_end = false;
+    const bool ok = reader->for_each_block_slice(
+        data_offset, compressed_size,
+        [&](const uint8_t* ptr, size_t len, std::string* err) {
+            zs.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(ptr));
+            zs.avail_in = static_cast<uInt>(len);
+            while (zs.avail_in > 0 && !stream_end) {
+                const int ret = inflate(&zs, Z_NO_FLUSH);
+                if (ret == Z_STREAM_END) {
+                    stream_end = true;
+                    break;
+                }
+                if (ret != Z_OK) {
+                    if (err) *err = "ZIP streaming inflate failed (zlib ret=" + std::to_string(ret) + ")";
+                    return false;
+                }
+                if (zs.avail_out == 0 && zs.avail_in > 0) {
+                    if (err) *err = "ZIP streaming inflate exceeded declared uncompressed size";
+                    return false;
+                }
+            }
+            return true;
+        },
+        &res.error
+    );
+
+    if (ok && !stream_end) {
+        const int fin = inflate(&zs, Z_FINISH);
+        if (fin == Z_STREAM_END) stream_end = true;
+    }
     const uLong total_out = zs.total_out;
     inflateEnd(&zs);
-    if (inflate_ret != Z_STREAM_END || total_out != static_cast<uLong>(uncompressed_size)) {
+
+    if (!ok || !stream_end || total_out != static_cast<uLong>(uncompressed_size)) {
         res.bytes.clear();
-        res.error = "ZIP deflate failed or uncompressed size mismatch";
+        if (res.error.empty()) res.error = "ZIP deflate failed or uncompressed size mismatch";
         return res;
     }
     res.ok = true;

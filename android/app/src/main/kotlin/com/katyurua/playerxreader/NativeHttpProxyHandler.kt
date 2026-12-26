@@ -2,6 +2,8 @@ package com.katyurua.playerxreader
 
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import java.nio.ByteBuffer
 import android.util.Base64
 import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
@@ -55,6 +57,9 @@ class NativeHttpProxyHandler(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val workerPool = Executors.newCachedThreadPool()
     private val webDavConfigs = ConcurrentHashMap<String, WebDavInfo>()
+    private val threadDirectSliceBuf = ThreadLocal.withInitial {
+        ByteBuffer.allocateDirect(512 * 1024)
+    }
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -316,6 +321,29 @@ class NativeHttpProxyHandler(
                 var offset = start
                 val chunkSize = 512 * 1024L
                 var completed = true
+                if (proto == "smb" && nativeSmbActive) {
+                    val pfd = try {
+                        ParcelFileDescriptor.fromSocket(socket)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (pfd != null) {
+                        // Keep pfd alive (do NOT close it, as closing would close the underlying socket)
+                        // while C++ streams ring blocks directly to the kernel socket fd.
+                        val (ok, sent, err) = nativeSmbAvioHandler.streamSmbRangeToFd(
+                            serverId, smbPath, start, contentLength, pfd.fd
+                        )
+                        if (ok && sent == contentLength) {
+                            if (!keepAlive) break
+                            continue
+                        }
+                        if (sent > 0L) {
+                            Log.e("PXR_NATIVE_PROXY", "SMB zero-copy fd stream partial fail offset=$start sent=$sent/$contentLength err=$err")
+                            break
+                        }
+                        Log.w("PXR_NATIVE_PROXY", "SMB zero-copy fd stream fallback to DirectByteBuffer offset=$start err=$err")
+                    }
+                }
                 while (offset <= end) {
                     val len = min(chunkSize, end - offset + 1).toInt()
                     var bytes: ByteArray? = null
@@ -328,11 +356,19 @@ class NativeHttpProxyHandler(
                             completed = false
                             break
                         }
-                        val nativeRead = nativeSmbAvioHandler.readSmbRange(serverId, smbPath, offset, len)
-                        if (nativeRead.ok && nativeRead.bytes.size == len) {
-                            bytes = nativeRead.bytes
+                        val directBuf = threadDirectSliceBuf.get()!!
+                        directBuf.clear()
+                        val (ok, written, err) = nativeSmbAvioHandler.readSmbRangeIntoDirect(
+                            serverId, smbPath, offset, len, directBuf
+                        )
+                        if (ok && written == len) {
+                            val slice = ByteArray(written)
+                            directBuf.position(0)
+                            directBuf.limit(written)
+                            directBuf.get(slice)
+                            bytes = slice
                         } else {
-                            Log.e("PXR_NATIVE_PROXY", "SMB JNI Range read failed offset=$offset length=$len err=${nativeRead.error}")
+                            Log.e("PXR_NATIVE_PROXY", "SMB JNI Range read failed offset=$offset length=$len err=$err")
                             completed = false
                             break
                         }
