@@ -15,7 +15,6 @@ class MainActivity : FlutterActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
-    private var seekPreviewHandler: SeekPreviewRetrieverHandler? = null
     private var comicDownscaleHandler: ComicDownscaleHandler? = null
     private var nativeSmbAvioHandler: NativeSmbAvioHandler? = null
     private var nativeHttpProxyHandler: NativeHttpProxyHandler? = null
@@ -26,7 +25,6 @@ class MainActivity : FlutterActivity() {
             applicationContext,
             flutterEngine.dartExecutor.binaryMessenger,
         )
-        seekPreviewHandler = SeekPreviewRetrieverHandler(flutterEngine.dartExecutor.binaryMessenger)
         comicDownscaleHandler = ComicDownscaleHandler(flutterEngine.dartExecutor.binaryMessenger)
         nativeHttpProxyHandler = NativeHttpProxyHandler(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -126,8 +124,6 @@ class MainActivity : FlutterActivity() {
         PlaybackForegroundService.onDebugLog = null
         nativeSmbAvioHandler?.dispose()
         nativeSmbAvioHandler = null
-        seekPreviewHandler?.dispose()
-        seekPreviewHandler = null
         methodChannel?.setMethodCallHandler(null)
         methodChannel = null
         super.onDestroy()

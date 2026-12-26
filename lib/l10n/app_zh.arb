@@ -815,7 +815,7 @@
   "viewAllLicensesBtn": "查看全部依赖完整开源许可",
   "aboutVersion": "版本：{version}",
   "aboutSummary": "轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 / WebDAV 媒体及漫画播放器。",
-  "aboutKernel": "内核：libmpv (media_kit) + libsmb2 (dart_smb2)",
+  "aboutKernel": "SMB 传输：Android NDK libsmb2；SMB 视频抽帧：FFmpeg 自定义 AVIO。",
   "licensePrefix": "协议：{lic}",
   "@licensePrefix": {
     "placeholders": {
@@ -846,18 +846,8 @@
   "libMediaKitDesc": "视频与音频播放核心内核（FFmpeg + mpv）",
   "libSmb2Desc": "SMB 2.0 / 3.0 / 3.1.1 网络共享协议与 AES-GCM 加密传输",
   "libFfmpegKitDesc": "视频单关键帧极速缩略图抽取与流探测（libavformat + libavcodec + libswscale）",
-  "libNativeThumbDesc": "本地视频原生缩略图快速提取",
   "libArchiveImageDesc": "CBZ / ZIP 流式漫画解析与图像锐化卷积滤镜",
   "libSecureStorageDesc": "Android Keystore 硬件级 SMB 凭据密文存储",
-  "seekPreviewEngineTitle": "拖动预览抽帧引擎",
-  "seekEngineFfmpeg": "FFmpeg 兼容模式（默认）",
-  "seekEngineFfmpegDesc": "目前稳定流程：固定缩放尺寸 + 64MB 代理缓存，兼容所有编码与封装",
-  "seekEngineNative": "Android 原生硬解模式（极速）",
-  "seekEngineNativeDesc": "使用系统 MediaMetadataRetriever 硬解最近关键帧并内存直出，速度更快发热更低；不兼容格式自动回退 FFmpeg",
-  "seekEngineFfmpegHybrid": "FFmpeg 兼容 + 两阶段混合模式",
-  "seekEngineFfmpegHybridDesc": "阶段1抽前24个全片锚点，阶段2用FFmpeg连续流式批抽剩余帧，吞吐极高（局域网流量略增）",
-  "seekEngineNativeHybrid": "Android 原生硬解 + 两阶段混合模式",
-  "seekEngineNativeHybridDesc": "阶段1抽前24个全片锚点，阶段2按时间轴顺序推进原生硬解，高缓存命中；不兼容自动回退FFmpeg",
   "seekFixedScaleTitle": "固定缩放参数（仅 FFmpeg 模式）",
   "seekFixedScaleSub": "首帧探测宽高后锁定固定 scale 参数，省去每帧滤镜求值（原生硬解无需此项）",
   "proxyCacheMbTitle": "代理内存块缓存上限",
@@ -869,8 +859,6 @@
       }
     }
   },
-  "thumbNativeTitle": "实验性：Android 原生硬解缩略图 (MediaMetadataRetriever)",
-  "thumbNativeSub": "单次打开同时获取视频时长与 50% 位置 320p 缩略图，内存直返字节；冷门编码失败自动回退 FFmpeg",
   "thumbDebugTitle": "缩略图调试悬浮层",
   "thumbDebugSub": "在文件浏览器界面叠加半透明灰底白字实时缩略图提取日志与性能统计",
   "thumbDebugLine1": "队列:{q} 并发:{active} | 内存:{mem} 磁盘:{disk}",
@@ -890,10 +878,10 @@
       }
     }
   },
-  "thumbDebugLine2": "新生成 Native:{nat} FFmpeg:{ff} 失败:{fail}",
+  "thumbDebugLine2": "新生成 AVIO:{avio} FFmpeg:{ff} 失败:{fail}",
   "@thumbDebugLine2": {
     "placeholders": {
-      "nat": {
+      "avio": {
         "type": "int"
       },
       "ff": {
@@ -963,27 +951,12 @@
   "expZipInflateModeAndroidSub": "交由 Android 底层 bionic C zlib 线程池解压",
   "expComicThumbCompressTitle": "实验性：漫画封面原生缩略图压缩",
   "expComicThumbCompressSub": "提取漫画首页封面后调用原生 libjpeg-turbo 压缩至 320p 再缓存，大幅降低磁盘占用与滑动卡顿",
-  "expProxyOptTitle": "实验性：本地 HTTP 代理线程隔离",
-  "expProxyOptSub": "将本地 HTTP Range 代理监听与 Socket 读写移出 Flutter UI 主线程，消除高并发加载时的 UI 掉帧",
-  "expProxyModeTitle": "代理隔离方案",
-  "expProxyModeLowLatency": "方案 A：独立后台 Isolate HTTP 代理",
-  "expProxyModeLowLatencySub": "在独立 Dart 后台 Isolate 中运行 HttpServer，并通过零拷贝传输数据块",
-  "expProxyModeThroughput": "方案 B：Android 原生后台 HTTP 代理",
-  "expProxyModeThroughputSub": "Kotlin 原生 ServerSocket 线程池运行（WebDAV 直通原生流，完全绕过 Dart VM）",
-  "expLibsmb2AvioTitle": "libsmb2 + FFmpeg 9.1 AVIO（建议开启）",
-  "expLibsmb2AvioSub": "独立 SMB2 句柄 + 首尾索引固定分块 LRU + AVDISCARD_NONKEY 仅解关键帧 + Latest-Wins 中断 + WebP 磁盘二级缓存（缺少预编译库时自动回退）",
-  "expLibsmb2AvioBlockTitle": "分块预读缓存大小",
-  "expLibsmb2AvioBufferTitle": "AVIO 读取缓冲区大小",
-  "expLibsmb2AvioBucketTitle": "时间戳量化步长 (Bucket)",
-  "expLibsmb2AvioClearCacheTitle": "清理关键帧磁盘二级缓存",
-  "expLibsmb2AvioClearCacheSub": "清理 fileHash + keyframePts 缓存的 WebP 预览图",
-  "expLibsmb2AvioCacheCleared": "已清理 libsmb2 + AVIO 关键帧磁盘缓存",
   "expThumbFastHeadTitle": "实验性：视频缩略图极速首部抽帧",
   "expThumbFastHeadSub": "跳过前置 FFprobe 时长探测与 50% 中段 Seek，直接从前 2 秒顺序抽取关键帧（提速 2~3 倍、减半流量）",
   "expThumbSlimFfmpegTitle": "实验性：FFmpeg 缩略图参数瘦身",
   "expThumbSlimFfmpegSub": "启用 -discard nokey 解复用层丢帧与 64KB probesize，移除多余像素格式转换",
-  "expThumbLocalHighConcTitle": "实验性：本地视频原生硬解高并发",
-  "expThumbLocalHighConcSub": "开启原生硬解引擎时，本地存储视频缩略图并发自动放宽至 4 路（远程仍保持受控并发）",
+  "expThumbLocalHighConcTitle": "实验性：本地视频缩略图高并发",
+  "expThumbLocalHighConcSub": "本地视频缩略图任务最多使用 4 路并发；SMB 抽帧使用 AVIO 独立调度。",
   "expThumbScrollDebounceTitle": "实验性：列表滑动防抖与滑出中断流",
   "expThumbScrollDebounceSub": "快速滑动时 150ms 防抖延迟入队，并在卡片滑出可见区后立即中断代理端剩余读取",
   "seekLevelTest4": "4 路并发 [测试]",
@@ -1007,8 +980,13 @@
       }
     }
   },
-  "expLibsmb2FsTitle": "libsmb2 目录浏览与下载（阶段 1，建议开启）",
-  "expLibsmb2FsSub": "优先使用 NDK libsmb2 列出共享、浏览目录与下载文件，失败时自动回退 dart_smb2。",
-  "expLibsmb2StreamTitle": "实验性：libsmb2 原生 Range 流（阶段 2）",
-  "expLibsmb2StreamSub": "Android 原生 HTTP 代理直接调用 C++ libsmb2 pread，使用多连接池与 512 KB 环形预读缓存；支持视频 Range 和未启用缩放处理的 SMB ZIP 漫画页。仅在原生代理模式下生效，失败自动回退 Dart。"
+  "smbAvioTitle": "SMB 原生高速读取（libsmb2 + FFmpeg AVIO）",
+  "smbAvioSub": "SMB 目录、下载、视频播放、列表缩略图与拖动预览统一使用 Android NDK libsmb2；视频抽帧使用复用的 FFmpeg AVIO 会话。播放时优先满足实际 Range 请求，抽帧期间暂停后台投机性预读。",
+  "smbAvioBlockTitle": "SMB 随机读取分块大小",
+  "smbAvioBufferTitle": "FFmpeg AVIO 缓冲区大小",
+  "smbAvioBucketTitle": "关键帧缓存时间量化步长",
+  "smbAvioDiskCacheTitle": "关键帧磁盘缓存上限",
+  "smbAvioClearCacheTitle": "清理 AVIO 关键帧缓存",
+  "smbAvioClearCacheSub": "删除已保存的 SMB 视频关键帧预览图",
+  "smbAvioCacheCleared": "已清理 AVIO 关键帧缓存"
 }

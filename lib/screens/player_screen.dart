@@ -552,7 +552,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               durationMs: durMs,
               level: _playbackSettings.seekPreviewLevel,
               quality: _playbackSettings.seekPreviewQuality,
-              engine: _playbackSettings.seekPreviewEngine,
               fixedScale: _playbackSettings.seekPreviewFixedScale,
               maxCacheMb: _playbackSettings.seekPreviewCacheMb,
             ),
@@ -1075,7 +1074,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
 
   void _requestOnDemandSeekPreview(int targetMs) {
-    if (!Smb2AvioService.instance.isEnabled ||
+    if (!Smb2AvioService.instance.isSupportedPlatform ||
         _currentItem.sourceType != MediaSourceType.smb ||
         !_currentItem.isVideo) {
       return;

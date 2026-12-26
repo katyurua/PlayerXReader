@@ -218,14 +218,20 @@ class NativeHttpProxyHandler(
                 var totalSize = query["size"]?.toLongOrNull() ?: 0L
                 val isThumb = query["thumb"] == "1"
                 var nativeSmbActive = false
-                if (proto == "smb" && query["nativeSmb"] == "1" && serverId.isNotEmpty() && smbPath.isNotEmpty()) {
+                if (proto == "smb") {
+                    if (query["nativeSmb"] != "1" || serverId.isEmpty() || smbPath.isEmpty()) {
+                        writeSimpleResponse(out, 502, "text/plain", "Native libsmb2 Range reader is not configured".toByteArray(), false)
+                        break
+                    }
                     val opened = nativeSmbAvioHandler.openSmbRangeFile(serverId, smbPath)
                     if (opened.ok && opened.fileSize > 0L) {
                         nativeSmbActive = true
                         totalSize = opened.fileSize
                         Log.i("PXR_NATIVE_PROXY", "SMB Range JNI enabled server=$serverId size=$totalSize path=$smbPath")
                     } else {
-                        Log.w("PXR_NATIVE_PROXY", "SMB Range JNI unavailable; fallback to Dart server=$serverId path=$smbPath err=${opened.error}")
+                        Log.e("PXR_NATIVE_PROXY", "SMB Range JNI open failed server=$serverId path=$smbPath err=${opened.error}")
+                        writeSimpleResponse(out, 502, "text/plain", "Native libsmb2 Range open failed".toByteArray(), false)
+                        break
                     }
                 }
 
@@ -313,19 +319,26 @@ class NativeHttpProxyHandler(
                 while (offset <= end) {
                     val len = min(chunkSize, end - offset + 1).toInt()
                     var bytes: ByteArray? = null
-                    if (nativeSmbActive) {
+                    if (proto == "smb") {
+                        // Stage 3: SMB data never falls back through Dart. A failed
+                        // native read terminates this response instead of silently
+                        // re-entering a second transport/cache stack.
+                        if (!nativeSmbActive) {
+                            Log.e("PXR_NATIVE_PROXY", "SMB JNI reader became inactive at offset=$offset")
+                            completed = false
+                            break
+                        }
                         val nativeRead = nativeSmbAvioHandler.readSmbRange(serverId, smbPath, offset, len)
                         if (nativeRead.ok && nativeRead.bytes.size == len) {
                             bytes = nativeRead.bytes
                         } else {
-                            // The HTTP headers have already been sent. Fall back
-                            // per chunk so an intermittent SMB/native read error
-                            // does not terminate an otherwise recoverable stream.
-                            Log.w("PXR_NATIVE_PROXY", "SMB JNI Range fallback offset=$offset length=$len err=${nativeRead.error}")
-                            nativeSmbActive = false
+                            Log.e("PXR_NATIVE_PROXY", "SMB JNI Range read failed offset=$offset length=$len err=${nativeRead.error}")
+                            completed = false
+                            break
                         }
-                    }
-                    if (bytes == null) {
+                    } else {
+                        // WebDAV may still use the Dart bridge when native HTTP
+                        // forwarding is unavailable; SMB is exclusively JNI/libsmb2.
                         val res = invokeDartFetch(
                             mapOf(
                                 "type" to "/stream_slice",

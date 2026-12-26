@@ -12,11 +12,11 @@
 
 #### 1. 网络存储与文件浏览器
 - **多协议支持**：
-  - **SMB 3.0 (`dart_smb2`)**：支持 SMB 2.0 / 3.0 / 3.1.1、AES-GCM 传输加密（Seal）、多 Worker 连接池，共享名留空时自动列出共享目录。
+  - **SMB 2.0 / 3.0 / 3.1.1（Android NDK `libsmb2`）**：通过 JNI 原生完成共享列表、目录浏览、下载、随机 Range 读取与视频流传输；不再依赖 Dart SMB 客户端。
   - **WebDAV (`WebDavService`)**：支持 HTTP / HTTPS（可选允许自签名证书）、Basic 认证、基础路径与完整 URL 自动解析。
   - **本地存储**：支持浏览 Android 设备本地音视频、图片文件夹与漫画压缩包。
 - **缩略图引擎与调试**：
-  - 支持 **FFmpeg** 与 **Android 原生硬解 (`MediaMetadataRetriever`)** 两种缩略图生成模式；开启原生硬解后，单文件提取失败会自动无缝回退至 FFmpeg 兜底。
+  - SMB 视频列表缩略图统一使用 **`libsmb2` + FFmpeg 自定义 AVIO** 抽帧；本地与 WebDAV 使用 FFmpegKit。
   - 支持自定义缩略图并发数、长路径哈希磁盘缓存与队列尾部重试，并在浏览器设置中提供可开关的**缩略图调试悬浮层**。
 - **视图、排序与历史管理**：
   - 支持列表、双列网格、三列书架视图切换，以及按**名称 / 大小 / 修改日期**的目录独立记忆排序（支持升序/降序与文件夹始终置顶）。
@@ -28,7 +28,7 @@
   - 支持 Android `MediaCodec` 硬解与软解一键无缝切换并自动记忆。
   - 提供 `0.5x ~ 8.0x` 11 档倍速与高倍速分级跳帧优化（`nonref` / `bidir` / `nonkey`），切换回 `1x` 时自动恢复全帧解码并校验速率同步。
 - **拖动预览与手势控制**：
-  - **4 种拖动预览抽帧引擎**：FFmpeg 兼容模式、Android 原生硬解 (`MediaMetadataRetriever`)、FFmpeg 两阶段混合抽帧、原生硬解两阶段混合抽帧；支持 3 档采样质量、固定缩放开关、240p 长边自适应宽高比的无边框柔和阴影预览浮层、可配 LRU 磁盘缓存（默认 `1024 MB`，最高 `2048 MB`）及**拖动预览调试悬浮层**。
+  - SMB 视频拖动预览统一使用复用的 **FFmpeg AVIO 会话**，与列表缩略图共用原生 `libsmb2` 读取层；本地与 WebDAV 使用 FFmpegKit。支持 3 档采样质量、固定缩放、240p 长边自适应预览浮层、LRU 磁盘缓存及**拖动预览调试悬浮层**。
   - **手势操作**：支持自定义左右滑动（单次滑动跳转上限为视频总时长的 2%，线性速度增益兼顾精细微调与快速跳转，实时复用图像预览）、上下滑动调节亮度与系统音量、长按倍速及下滑锁定倍速。
 - **音轨、字幕与后台播放**：
   - 双栏独立音轨/字幕选择面板，支持单视频轨道记忆、外部字幕加载以及全局首选音轨/字幕语言自动匹配。
@@ -40,8 +40,15 @@
 - **自动降采样 (Auto-Downscale)**：支持自定义短边阈值（默认 `1080p`）、4 种重采样算法（Nearest / Bilinear / Bicubic / Lanczos-3）、输出格式（JPEG / PNG / Auto）与画质、并发数及 `2:1` 双向优先后台调度队列（翻页自动重置优先级），附带**降采样调试悬浮层**。
 - **进度与设置**：支持漫画阅读位置记忆开关（默认关闭）与完整阅读器设置项。
 
-#### 4. 本地缓存代理、多语言与持久化
-- **Loopback 流式代理 (`SmbStreamProxy`)**：支持可调内存缓冲块大小（默认 `64 MB`），统一加速视频、拖动预览、缩略图与漫画条漫加载。
+#### 4. SMB 原生层解耦
+- `SmbConfigRegistry`：Dart 侧唯一服务器配置注册表。
+- `Smb2NativeConfigService`：负责配置指纹、连接参数同步与生命周期，不参与文件读取或抽帧。
+- `Smb2NativeFsService`：负责共享/目录枚举、文件下载、随机 Range 与 ZIP 成员读取。
+- `Smb2AvioService`：只负责 SMB 视频关键帧抽取、会话取消与 AVIO 磁盘缓存。
+- `SmbService`：面向业务层的 SMB 门面；文件系统传输与视频抽帧不再互相调用。
+
+#### 5. 本地缓存代理、多语言与持久化
+- **Loopback 流式代理 (`SmbStreamProxy`)**：SMB 视频与漫画 Range 读取由 Kotlin HTTP 代理直接调用 C++ `libsmb2`；固定分块环形缓存与预读服务于前台播放，AVIO 抽帧期间暂停投机性预读以降低 NAS 带宽竞争。
 - **多语言支持 (`gen-l10n`)**：内置简体中文与 English 界面语言切换（`LocaleService`），覆盖全部设置子页面、弹窗与调试面板。
 - **三层本地持久化**：`flutter_secure_storage`（加密存储服务器凭据）、`sqflite`（播放进度、音轨字幕、漫画页数与进度、访问历史与配置键值）及独立文件缓存/运行日志导出。
 
@@ -62,17 +69,17 @@ flutter build apk --release --split-per-abi --android-skip-build-dependency-vali
 
 ## English
 
-A lightweight Android multimedia & comic reader built with **Flutter** and **libmpv (`media_kit`)**, supporting **SMB 2.0 / 3.0 / 3.1.1**, **WebDAV (HTTP/HTTPS)**, and local storage. It features a built-in HTTP Range streaming proxy, dual-engine video/comic thumbnails, a 4-mode seek preview extractor, a streaming CBZ/ZIP/folder comic reader, and full **Simplified Chinese / English** localization.
+A lightweight Android multimedia & comic reader built with **Flutter** and **libmpv (`media_kit`)**, supporting **SMB 2.0 / 3.0 / 3.1.1** through Android NDK `libsmb2`, **WebDAV (HTTP/HTTPS)**, and local storage. It features a native HTTP Range proxy, FFmpeg AVIO SMB thumbnails and seek previews, a streaming CBZ/ZIP/folder comic reader, and full **Simplified Chinese / English** localization.
 
 ### Key Features
 
 #### 1. Network Storage & File Browser
 - **Multi-Protocol Support**:
-  - **SMB 3.0 (`dart_smb2`)**: Supports SMB 2.0 / 3.0 / 3.1.1, AES-GCM transport encryption (Seal), multi-worker connection pooling, and automatic share listing when the share name is left blank.
+  - **SMB 2.0 / 3.0 / 3.1.1 (Android NDK `libsmb2`)**: Native JNI handles share listing, directory browsing, downloads, random Range reads and video streaming; no Dart SMB client dependency remains.
   - **WebDAV (`WebDavService`)**: Supports HTTP / HTTPS (with optional self-signed certificate trust), Basic authentication, and automatic base-path / full-URL resolution.
   - **Local Storage**: Browse local Android media files, image folders, and comic archives.
 - **Thumbnail Engine & Diagnostics**:
-  - Supports both **FFmpeg** and **Android Native Hardware (`MediaMetadataRetriever`)** thumbnail generation; when native mode is enabled, any failed file seamlessly falls back to FFmpeg.
+  - SMB library thumbnails use **`libsmb2` + FFmpeg custom AVIO**; local and WebDAV thumbnails use FFmpegKit.
   - Configurable concurrency, hash-based disk cache with tail retry queue, and an optional **Thumbnail Debug Overlay** in Browser Settings.
 - **Views, Sorting & History**:
   - Switch between list, 2-column grid, and 3-column bookshelf views with per-directory sorting by **Name / Size / Modified Date** (ascending/descending + keep folders on top).
@@ -84,7 +91,7 @@ A lightweight Android multimedia & comic reader built with **Flutter** and **lib
   - One-tap switching between Android `MediaCodec` hardware decoding and software decoding with persistent state.
   - 11 playback speed presets (`0.5x ~ 8.0x`) with tiered frame-skipping optimizations (`nonref` / `bidir` / `nonkey`) and verified speed/skipframe restoration when returning to `1x`.
 - **Seek Preview & Gesture Controls**:
-  - **4 Seek Preview Extraction Engines**: FFmpeg compatible mode, Android native (`MediaMetadataRetriever`), FFmpeg 2-stage hybrid, and Native 2-stage hybrid. Includes 3 sampling quality presets, fixed-scale toggle, borderless soft-shadow adaptive-aspect 240p preview overlay, configurable LRU disk cache (default `1024 MB`, max `2048 MB`), and a **Seek Preview Debug Overlay**.
+  - SMB seek previews use reusable **FFmpeg AVIO sessions** backed by native `libsmb2`; local and WebDAV previews use FFmpegKit. Includes 3 sampling quality presets, fixed-scale toggle, a borderless adaptive 240p preview overlay, LRU disk cache, and a **Seek Preview Debug Overlay**.
   - **Gestures**: Horizontal swipe seeking capped at **2% of total duration per swipe** with a smooth linear velocity-gain curve and live preview overlay reuse; vertical swipes for brightness and system volume; long-press speed boost with slide-down lock.
 - **Audio, Subtitles & Background Playback**:
   - Dual-column audio/subtitle track selector with per-video track memory, external subtitle loading, and global preferred language matching.
@@ -96,15 +103,22 @@ A lightweight Android multimedia & comic reader built with **Flutter** and **lib
 - **Auto-Downscale**: Configurable short-edge threshold (default `1080p`), 4 resampling filters (Nearest / Bilinear / Bicubic / Lanczos-3), JPEG/PNG/Auto output with adjustable quality, configurable concurrency, and a `2:1` bidirectional priority background scheduler (resets on page turn) with a **Downscale Debug Overlay**.
 - **Progress Persistence**: Optional comic reading position memory (off by default) and comprehensive reader preferences.
 
-#### 4. Proxy, Localization & Persistence
-- **Loopback Streaming Proxy (`SmbStreamProxy`)**: Configurable in-memory cache block size (default `64 MB`) accelerating video playback, seek previews, thumbnails, and webtoon streaming.
+#### 4. Decoupled Native SMB Layers
+- `SmbConfigRegistry`: the single Dart-side registry for active SMB server configurations.
+- `Smb2NativeConfigService`: synchronizes connection settings and lifecycle; it does not perform file reads or frame extraction.
+- `Smb2NativeFsService`: owns share/directory enumeration, downloads, random Range reads, and ZIP member reads.
+- `Smb2AvioService`: owns SMB video frame extraction, AVIO session cancellation, and the AVIO disk cache only.
+- `SmbService`: the business-layer SMB façade; filesystem transport and frame extraction no longer call into each other.
+
+#### 5. Proxy, Localization & Persistence
+- **Loopback Streaming Proxy (`SmbStreamProxy`)**: Kotlin's native HTTP proxy reads SMB Range data directly through C++ `libsmb2`; bounded ring cache/read-ahead serves playback, while speculative prefetch yields to AVIO frame extraction.
 - **Bilingual UI (`gen-l10n`)**: Built-in Simplified Chinese and English language switching (`LocaleService`) across all screens, settings, dialogs, and overlays.
 - **3-Tier Local Storage**: `flutter_secure_storage` (encrypted credentials), `sqflite` (playback progress, track preferences, comic progress & page counts, history, and settings), and managed disk caches / log export.
 
 ### Tech Stack
 - **Player**: `media_kit` + `media_kit_video` + `media_kit_libs_video` (`libmpv`)
-- **Protocols & Proxy**: `dart_smb2` + `WebDavService` + `SmbStreamProxy`
-- **Thumbnails & Frame Extraction**: `ffmpeg_kit_flutter_new` + `fc_native_video_thumbnail` + Android `MediaMetadataRetriever`
+- **Protocols & Proxy**: Android NDK `libsmb2` + `WebDavService` + `SmbStreamProxy`
+- **Thumbnails & Frame Extraction**: FFmpeg custom AVIO (`libsmb2`) for SMB + `ffmpeg_kit_flutter_new` for local/WebDAV
 - **Reader & Imaging**: `webview_flutter` + `archive` + `image`
 - **Storage & Localization**: `sqflite` + `flutter_secure_storage` + `flutter_localizations` / `intl`
 

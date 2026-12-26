@@ -10,9 +10,8 @@ class LicensesScreen extends StatelessWidget {
     final l = context.l10n;
     final coreLibs = [
       ('media_kit / libmpv', l.libMediaKitDesc, 'MIT / LGPL-2.1+'),
-      ('dart_smb2 / libsmb2', l.libSmb2Desc, 'BSD-3-Clause / LGPL-2.1'),
+      ('libsmb2 (Android NDK)', l.libSmb2Desc, 'BSD-3-Clause / LGPL-2.1'),
       ('ffmpeg_kit_flutter_new (FFmpeg)', l.libFfmpegKitDesc, 'LGPL-3.0 / GPL-3.0'),
-      ('fc_native_video_thumbnail', l.libNativeThumbDesc, 'BSD-3-Clause'),
       ('archive & image', l.libArchiveImageDesc, 'MIT / Apache-2.0'),
       ('flutter_secure_storage', l.libSecureStorageDesc, 'BSD-3-Clause'),
     ];

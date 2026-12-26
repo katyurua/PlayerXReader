@@ -6,6 +6,8 @@ import '../models/browser_item.dart';
 import '../models/smb_server.dart';
 import 'secure_storage_service.dart';
 import 'smb_service.dart';
+import 'smb2_avio_service.dart';
+import 'smb2_native_fs_service.dart';
 import 'webdav_service.dart';
 
 /// 统一管理远程网络存储（SMB / WebDAV）配置解析、连接准备与文件读取的仓库层。
@@ -66,6 +68,8 @@ class RemoteServerRepository {
   void prepareForUse(SmbServerConfig server) {
     if (server.isWebDav) {
       WebDavService.instance.registerConfig(server);
+    } else {
+      SmbService.instance.registerConfig(server);
     }
   }
 
@@ -118,9 +122,16 @@ class RemoteServerRepository {
         length: length,
       );
     }
-    final pool = SmbService.instance.getCachedPool(item.smbServerId!);
-    if (pool == null) throw StateError('SMB not connected');
-    return pool.readFileRange(item.path, offset: offset, length: length);
+    final bytes = await Smb2NativeFsService.instance.readRange(
+      serverId: item.smbServerId!,
+      smbPath: item.path,
+      offset: offset,
+      length: length,
+    );
+    if (bytes == null || bytes.isEmpty) {
+      throw StateError('Native libsmb2 range read failed: ${item.path}');
+    }
+    return bytes;
   }
 
 

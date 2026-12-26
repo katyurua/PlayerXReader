@@ -9,7 +9,6 @@ import 'dart:typed_data';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -25,7 +24,6 @@ class SeekPreviewDebugStats {
   final String status;
   final SeekPreviewQuality quality;
   final SeekPreviewLevel level;
-  final SeekPreviewEngine engine;
   final String activeEngineLabel;
   final int avioExtractedFrames;
   final int totalFrames;
@@ -46,7 +44,6 @@ class SeekPreviewDebugStats {
     this.status = '空闲',
     this.quality = SeekPreviewQuality.performance,
     this.level = SeekPreviewLevel.aggressive,
-    this.engine = SeekPreviewEngine.ffmpeg,
     this.activeEngineLabel = '-',
     this.avioExtractedFrames = 0,
     this.totalFrames = 0,
@@ -165,19 +162,13 @@ Map<int, Uint8List> _decodeSpriteSheetInIsolate(Map<String, dynamic> req) {
 }
 
 /// 进度条拖动预览服务（长边 240p 内存缓存 + Sprite Sheet 异步原子持久化）。
-/// 支持四种抽帧引擎：
-/// - `ffmpeg`（默认）：目前稳定工作的 FFmpeg 抽帧流程，可选首帧后锁定固定缩放尺寸。
-/// - `nativeRetriever`：Android 原生 `MediaMetadataRetriever` 硬解最近关键帧并内存直出 JPEG，不兼容时自动回退 FFmpeg。
-/// - `ffmpegHybrid`：FFmpeg 兼容 + 两阶段混合模式（阶段1抽24个全片锚点，阶段2流式批抽）。
-/// - `nativeHybrid`：Android 原生硬解 + 两阶段混合模式（阶段1抽24个全片锚点，阶段2时间轴顺序推进硬解）。
-/// 可选实验功能：通过 FFprobe 读取视频自身关键帧索引抽帧，失败或不支持时自动回退固定间隔。
+/// SMB 视频统一使用 NDK libsmb2 + FFmpeg 自定义 AVIO 抽帧；
+/// 本地与 WebDAV 视频使用 FFmpegKit。批量生成阶段仅用于非 SMB 来源。
 class SeekPreviewService {
   SeekPreviewService._();
 
   static final SeekPreviewService instance = SeekPreviewService._();
 
-  static const MethodChannel _nativeChannel =
-      MethodChannel('com.katyurua.playerxreader/seek_preview');
   static const String _cacheFolderName = 'seek_preview_cache';
   static const String _manifestFileName = 'manifest.json';
   static const String _spriteFileName = 'sprite.jpg';
@@ -187,6 +178,7 @@ class SeekPreviewService {
   );
 
   int _sessionId = 0;
+  BrowserItem? _activeSmbItem;
   bool _running = false;
   bool _pausedForBuffering = false;
 
@@ -195,7 +187,6 @@ class SeekPreviewService {
   int _durationMs = 0;
   SeekPreviewQuality _currentQuality = SeekPreviewQuality.performance;
   SeekPreviewLevel _currentLevel = SeekPreviewLevel.aggressive;
-  SeekPreviewEngine _currentEngine = SeekPreviewEngine.ffmpeg;
   bool _useFixedScale = true;
   String? _fixedScaleFilter;
 
@@ -253,7 +244,6 @@ class SeekPreviewService {
       status: _statusText,
       quality: _currentQuality,
       level: _currentLevel,
-      engine: _currentEngine,
       activeEngineLabel: _activeEngineLabel,
       avioExtractedFrames: _avioExtractedCount,
       totalFrames: _totalFrames,
@@ -311,8 +301,8 @@ class SeekPreviewService {
     return bestIdx >= 0 ? _memFrames[bestIdx] : null;
   }
 
-  /// 实验性：按需通过 libsmb2 (NDK) + FFmpeg 自定义 AVIO 高速提取目标时间点关键帧。
-  /// 命中后自动写入内存帧缓存，失败或未启用时返回 null 以便无缝回退。
+  /// 按需通过正式 SMB AVIO 链路高速提取目标时间点关键帧。
+  /// 命中后自动写入内存帧缓存，失败时返回 null 以便无缝回退。
   Future<Uint8List?> extractKeyframeOnDemand({
     required BrowserItem item,
     required int positionMs,
@@ -320,7 +310,7 @@ class SeekPreviewService {
   }) async {
     final memHit = getFrameForPositionMs(positionMs);
     if (memHit != null) return memHit;
-    if (!Smb2AvioService.instance.isEnabled ||
+    if (!Smb2AvioService.instance.isSupportedPlatform ||
         item.sourceType != MediaSourceType.smb) {
       return null;
     }
@@ -341,7 +331,7 @@ class SeekPreviewService {
     _lastFrameMs = res.elapsedMs;
     _activeEngineLabel = res.source == 'disk_l2'
         ? 'AVIO(L2)'
-        : (res.source == 'trickplay' ? 'Trickplay' : 'libsmb2+AVIO');
+        : ('libsmb2+AVIO');
     _addDebugLog('实时 $_activeEngineLabel ${res.elapsedMs}ms (${res.bytes.length}B)');
     return res.bytes;
   }
@@ -624,8 +614,17 @@ class SeekPreviewService {
         final savedInterval = (jsonMap['intervalSec'] as num?)?.toDouble() ?? 0.0;
         final savedDur = (jsonMap['durationMs'] as num?)?.toInt() ?? 0;
         final rawOrder = jsonMap['order'] as List<dynamic>?;
+        final currentEngine = item.sourceType == MediaSourceType.smb
+            ? 'libsmb2-ffmpeg-avio-v1'
+            : 'ffmpegkit-v1';
+        // Older SMB preview manifests may contain frames made by the retired
+        // Android retriever. Invalidate only those SMB caches; preserve the
+        // unchanged local/WebDAV FFmpegKit caches.
+        final savedEngine = jsonMap['engine'] as String? ??
+            (item.sourceType == MediaSourceType.smb ? 'legacy-smb' : 'ffmpegkit-v1');
 
         if (savedMod == modifiedMs &&
+            savedEngine == currentEngine &&
             savedSize == item.size &&
             savedQuality == quality.name &&
             savedTotal > 0 &&
@@ -739,6 +738,9 @@ class SeekPreviewService {
     final order = _buildHierarchicalOrder(_totalFrames);
     final manifest = <String, dynamic>{
       'cacheKey': item.cacheKey,
+      'engine': item.sourceType == MediaSourceType.smb
+          ? 'libsmb2-ffmpeg-avio-v1'
+          : 'ffmpegkit-v1',
       'modifiedMs': modifiedMs,
       'size': item.size,
       'quality': quality.name,
@@ -819,14 +821,12 @@ class SeekPreviewService {
     required int durationMs,
     required SeekPreviewLevel level,
     SeekPreviewQuality quality = SeekPreviewQuality.performance,
-    SeekPreviewEngine engine = SeekPreviewEngine.ffmpeg,
     bool fixedScale = true,
     int maxCacheMb = 1024,
   }) async {
     await stopAndClear();
     _currentLevel = level;
     _currentQuality = quality;
-    _currentEngine = engine;
     _useFixedScale = fixedScale;
     if (!item.isVideo || level == SeekPreviewLevel.off || durationMs <= 2000) {
       _statusText = level == SeekPreviewLevel.off ? '已关闭' : '无需预览';
@@ -834,30 +834,33 @@ class SeekPreviewService {
       return;
     }
 
+    _activeSmbItem = item.sourceType == MediaSourceType.smb ? item : null;
     final sid = ++_sessionId;
     _running = true;
     _avioExtractedCount = 0;
-    _activeEngineLabel = Smb2AvioService.instance.isEnabled && item.sourceType == MediaSourceType.smb
-        ? 'libsmb2+AVIO'
-        : engine.name;
+    final isSmb = item.sourceType == MediaSourceType.smb;
+    _activeEngineLabel = isSmb ? 'libsmb2+FFmpeg AVIO' : 'FFmpeg';
     _statusText = '加载索引与缓存中';
-    _addDebugLog('启动参数: avio=${Smb2AvioService.instance.isEnabled}, engine=${engine.name}');
+    _addDebugLog('启动抽帧: ${isSmb ? "libsmb2+AVIO" : "FFmpeg"}');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动参数: item=${item.name}, avioEnabled=${Smb2AvioService.instance.isEnabled}, engine=${engine.name}',
+      '启动参数: item=${item.name}, extraction=${isSmb ? "libsmb2+AVIO" : "FFmpeg"}',
     );
     _emitDebugStats();
 
-    final isLocal = item.sourceType == MediaSourceType.local;
-    final String src = isLocal
-        ? item.path
-        : SmbStreamProxy.instance.buildUrl(
-            serverId: item.smbServerId!,
-            smbPath: item.path,
-            size: item.size,
-            isPreview: true,
-            isWebDav: item.sourceType == MediaSourceType.webdav,
-          );
+    // SMB frames bypass the HTTP proxy entirely and read through the AVIO
+    // file context; local/WebDAV sources retain the FFmpeg input URL.
+    final String src = isSmb
+        ? ''
+        : (item.sourceType == MediaSourceType.local
+            ? item.path
+            : SmbStreamProxy.instance.buildUrl(
+                serverId: item.smbServerId!,
+                smbPath: item.path,
+                size: item.size,
+                isPreview: true,
+                isWebDav: true,
+              ));
 
     final rootDir = await _rootCacheDir();
     final dirName = CacheKeyUtils.safeFileStem(item.cacheKey);
@@ -894,12 +897,16 @@ class SeekPreviewService {
       return;
     }
 
+    // Keep the worker count that was measured in the original 17 FPS build.
+    // The native AVIO session serializes access to its reusable demuxer and
+    // decoder; keeping the established queue depth avoids changing the
+    // scheduler while we remove the Phase-2 I/O contention and seek overhead.
     final (workers, delayMs, startupDelayMs) = _levelParams(level);
     _statusText = '等待延迟启动(${startupDelayMs}ms)';
-    _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路 (${engine.name})');
+    _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路');
     AppLogger.instance.log(
       'PREVIEW',
-      '启动拖动预览(${engine.name}/${quality.name}/${level.name}, $workers路, 索引=固定间隔): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
+      '启动拖动预览(${isSmb ? "libsmb2+AVIO" : "FFmpeg"}/${quality.name}/${level.name}, $workers路, 索引=固定间隔): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
     );
 
     await Future.delayed(Duration(milliseconds: startupDelayMs));
@@ -909,21 +916,17 @@ class SeekPreviewService {
     _statusText = _pausedForBuffering ? '缓冲让路暂停中' : '后台抽帧中';
 
     final tmp = await getTemporaryDirectory();
-    final useNative =
-        (engine == SeekPreviewEngine.nativeRetriever ||
-            engine == SeekPreviewEngine.nativeHybrid) &&
-        Platform.isAndroid;
-    final isHybrid = engine == SeekPreviewEngine.ffmpegHybrid ||
-        engine == SeekPreviewEngine.nativeHybrid;
+    // Preserve FFmpeg streaming-batch optimization for local/WebDAV files.
+    // SMB extraction stays on AVIO so it never falls back through HTTP/Dart.
+    final isHybrid = !isSmb && remainingOrder.length > 24;
 
-    if (isHybrid && remainingOrder.length > 24) {
-      // 阶段 1：先按分层步长抽取前 24 个全片骨架锚点
+    if (isHybrid) {
       final stage1 = remainingOrder.take(24).toList();
       final stage2Raw = remainingOrder.skip(24).toList();
       _pendingQueue
         ..clear()
         ..addAll(stage1);
-      _statusText = '阶段1: 骨架锚点(${stage1.length})';
+      _statusText = '阶段1: 锚点抽帧(${stage1.length})';
       _emitDebugStats();
 
       await Future.wait(
@@ -933,8 +936,6 @@ class SeekPreviewService {
             sid: sid,
             workerId: wId,
             src: src,
-            isLocal: isLocal,
-            useNative: useNative,
             tmpDirPath: tmp.path,
             delayMs: delayMs,
             itemName: item.name,
@@ -944,50 +945,26 @@ class SeekPreviewService {
       );
       if (sid != _sessionId || !_running) return;
 
-      // 阶段 2：按模式执行顺序批抽 / 时间轴顺序推进
-      final stage2Remaining =
-          stage2Raw.where((idx) => !_memFrames.containsKey(idx)).toList()
-            ..sort();
+      final stage2Remaining = stage2Raw
+          .where((idx) => !_memFrames.containsKey(idx))
+          .toList()
+        ..sort();
       if (stage2Remaining.isNotEmpty) {
-        if (engine == SeekPreviewEngine.ffmpegHybrid) {
-          _statusText = '阶段2: FFmpeg流式批抽';
-          _addDebugLog('进入阶段2 FFmpeg流式批抽 (${stage2Remaining.length}帧)');
-          await _runFfmpegStreamStage2(
-            sid: sid,
-            src: src,
-            tmpDirPath: tmp.path,
-            targetIndices: stage2Remaining,
-          );
-          final missed = stage2Remaining
-              .where((idx) => !_memFrames.containsKey(idx))
-              .toList();
-          if (missed.isNotEmpty && sid == _sessionId && _running) {
-            _pendingQueue
-              ..clear()
-              ..addAll(missed);
-            await Future.wait(
-              List.generate(
-                workers,
-                (wId) => _runWorker(
-                  sid: sid,
-                  workerId: wId,
-                  src: src,
-                  isLocal: isLocal,
-                  useNative: false,
-                  tmpDirPath: tmp.path,
-                  delayMs: delayMs,
-                  itemName: item.name,
-                  item: item,
-                ),
-              ),
-            );
-          }
-        } else {
-          _statusText = '阶段2: 原生顺序硬解';
-          _addDebugLog('进入阶段2 原生顺序硬解 (${stage2Remaining.length}帧)');
+        _statusText = '阶段2: FFmpeg 连续批抽';
+        _addDebugLog('进入 FFmpeg 流式批抽 (${stage2Remaining.length} 帧)');
+        await _runFfmpegStreamStage2(
+          sid: sid,
+          src: src,
+          tmpDirPath: tmp.path,
+          targetIndices: stage2Remaining,
+        );
+        final missed = stage2Remaining
+            .where((idx) => !_memFrames.containsKey(idx))
+            .toList();
+        if (missed.isNotEmpty && sid == _sessionId && _running) {
           _pendingQueue
             ..clear()
-            ..addAll(stage2Remaining);
+            ..addAll(missed);
           await Future.wait(
             List.generate(
               workers,
@@ -995,8 +972,6 @@ class SeekPreviewService {
                 sid: sid,
                 workerId: wId,
                 src: src,
-                isLocal: isLocal,
-                useNative: useNative,
                 tmpDirPath: tmp.path,
                 delayMs: delayMs,
                 itemName: item.name,
@@ -1018,8 +993,6 @@ class SeekPreviewService {
             sid: sid,
             workerId: wId,
             src: src,
-            isLocal: isLocal,
-            useNative: useNative,
             tmpDirPath: tmp.path,
             delayMs: delayMs,
             itemName: item.name,
@@ -1047,13 +1020,6 @@ class SeekPreviewService {
         );
       }
       unawaited(_enforceDiskQuota(maxCacheMb, activeDirName: dirName));
-      if (useNative) {
-        unawaited(
-          _nativeChannel
-              .invokeMethod('releasePrefix', {'prefix': 's${sid}_'})
-              .catchError((_) {}),
-        );
-      }
       AppLogger.instance.log(
         'PREVIEW',
         '预览抽帧结束: ${item.name}, 已缓存 ${_memFrames.length}/$_totalFrames 帧',
@@ -1171,8 +1137,6 @@ class SeekPreviewService {
     required int sid,
     required int workerId,
     required String src,
-    required bool isLocal,
-    required bool useNative,
     required String tmpDirPath,
     required int delayMs,
     required String itemName,
@@ -1180,29 +1144,6 @@ class SeekPreviewService {
   }) async {
     final outPath = p.join(tmpDirPath, '_pxr_seek_preview_w$workerId.jpg');
     final outFile = File(outPath);
-    final nativeKey = 's${sid}_w$workerId';
-    bool nativeActive = false;
-    int nativeFailStreak = 0;
-
-    if (useNative) {
-      try {
-        final ok = await _nativeChannel.invokeMethod<bool>('initWorker', {
-          'key': nativeKey,
-          'source': src,
-          'isLocal': isLocal,
-        });
-        nativeActive = ok == true;
-        if (!nativeActive && sid == _sessionId) {
-          _addDebugLog('W$workerId 原生初始化失败，自动回退 FFmpeg');
-        }
-      } catch (e) {
-        nativeActive = false;
-        if (sid == _sessionId) {
-          _addDebugLog('W$workerId 原生异常回退 FFmpeg');
-        }
-      }
-    }
-
     try {
       while (sid == _sessionId && _running && _pendingQueue.isNotEmpty) {
         while (_pausedForBuffering && sid == _sessionId && _running) {
@@ -1217,12 +1158,10 @@ class SeekPreviewService {
         final sw = Stopwatch()..start();
         Uint8List? bytes;
 
-        // 优先走 libsmb2 (NDK) + FFmpeg 9.1 自定义 AVIO（会话复用、零拷贝分块 LRU、仅解关键帧）
-        if (item != null &&
-            !isLocal &&
-            item.sourceType == MediaSourceType.smb &&
-            Smb2AvioService.instance.isEnabled &&
-            Platform.isAndroid) {
+        final isSmb = item?.sourceType == MediaSourceType.smb;
+        if (isSmb && item != null) {
+          // SMB thumbnails and seek previews share the same native AVIO path.
+          // Never route SMB extraction through HTTP proxy or Dart byte copies.
           final avioRes = await Smb2AvioService.instance.extractKeyframe(
             item: item,
             targetMs: tsMs,
@@ -1234,42 +1173,10 @@ class SeekPreviewService {
             bytes = avioRes.bytes;
             _avioExtractedCount++;
             _activeEngineLabel = avioRes.source == 'disk_l2'
-                ? 'AVIO(L2)'
-                : (avioRes.source == 'trickplay' ? 'Trickplay' : 'libsmb2+AVIO');
+                ? 'AVIO disk cache'
+                : 'libsmb2+FFmpeg AVIO';
           }
-        }
-
-        if (bytes == null && nativeActive) {
-          try {
-            final res = await _nativeChannel.invokeMethod<Uint8List>(
-              'extractFrame',
-              {
-                'key': nativeKey,
-                'timeUs': tsMs * 1000,
-                'maxEdge': 240,
-                'quality': 75,
-              },
-            );
-            if (sid != _sessionId || !_running) break;
-            if (res != null && res.length > 300) {
-              bytes = res;
-              nativeFailStreak = 0;
-            } else {
-              nativeFailStreak++;
-              if (nativeFailStreak >= 3) {
-                nativeActive = false;
-                _addDebugLog('W$workerId 原生连续失败，切换回 FFmpeg');
-              }
-            }
-          } catch (_) {
-            nativeFailStreak++;
-            if (nativeFailStreak >= 3) {
-              nativeActive = false;
-            }
-          }
-        }
-
-        if (bytes == null && !nativeActive && sid == _sessionId && _running) {
+        } else if (sid == _sessionId && _running) {
           if (await outFile.exists()) {
             await outFile.delete().catchError((_) => outFile);
           }
@@ -1322,7 +1229,7 @@ class SeekPreviewService {
           _lastFrameMs = sw.elapsedMilliseconds;
           _totalExtractMs += _lastFrameMs;
           final kb = (bytes.length / 1024).toStringAsFixed(1);
-          final tag = nativeActive ? 'N' : 'F';
+          final tag = item?.sourceType == MediaSourceType.smb ? 'A' : 'F';
           _addDebugLog(
             '$tag$workerId #$idx (${sec.toStringAsFixed(1)}s) ${_lastFrameMs}ms ${kb}KB',
           );
@@ -1343,19 +1250,18 @@ class SeekPreviewService {
       if (await outFile.exists()) {
         await outFile.delete().catchError((_) => outFile);
       }
-      if (useNative) {
-        unawaited(
-          _nativeChannel
-              .invokeMethod('releasePrefix', {'prefix': nativeKey})
-              .catchError((_) {}),
-        );
-      }
     }
   }
 
   Future<void> stopAndClear() async {
     final prevSid = _sessionId;
     final wasRunning = _running;
+    final activeSmbItem = _activeSmbItem;
+    _activeSmbItem = null;
+    if (activeSmbItem != null) {
+      // Cancel the actual JNI/AVIO read, not only its Dart result handler.
+      unawaited(Smb2AvioService.instance.cancelSession(activeSmbItem));
+    }
 
     // 退出视频时，若内存中有新增/未持久化帧，先拍摄快照再立即清空内存，异步不阻塞写入 Sprite Sheet
     if (_dirtyForSpriteSheet &&
@@ -1398,13 +1304,6 @@ class SeekPreviewService {
     _emitDebugStats();
 
     if (wasRunning) {
-      if (Platform.isAndroid) {
-        unawaited(
-          _nativeChannel
-              .invokeMethod('releasePrefix', {'prefix': 's${prevSid}_'})
-              .catchError((_) {}),
-        );
-      }
       await FFmpegKit.cancel().catchError((_) {});
       try {
         final tmp = await getTemporaryDirectory();

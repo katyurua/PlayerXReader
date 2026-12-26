@@ -39,6 +39,12 @@ public:
     void clear();
     size_t active_readers() const;
 
+    // Give preview extraction priority over speculative playback prefetch.
+    // On-demand Range reads remain enabled while this counter is non-zero.
+    void begin_keyframe_priority();
+    void end_keyframe_priority();
+    bool keyframe_priority_active() const;
+
 private:
     Smb2RangeReaderManager();
     ~Smb2RangeReaderManager();

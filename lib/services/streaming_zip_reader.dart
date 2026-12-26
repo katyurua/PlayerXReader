@@ -14,7 +14,7 @@ import 'app_database.dart';
 import 'comic_downscale_service.dart';
 import 'remote_server_repository.dart';
 import 'smb2_avio_service.dart';
-import 'smb_service.dart';
+import 'smb2_native_fs_service.dart';
 
 class ZipImageEntry {
   final String name;
@@ -200,15 +200,15 @@ class StreamingZipReader implements ComicPageSource {
       return await _raf!.read(toRead);
     }
     if (item.sourceType == MediaSourceType.smb &&
-        item.smbServerId != null &&
-        Smb2AvioService.instance.isRangeStreamEnabled) {
-      final nativeBytes = await Smb2AvioService.instance.readRangeNative(
+        item.smbServerId != null) {
+      final nativeBytes = await Smb2NativeFsService.instance.readRange(
         serverId: item.smbServerId!,
         smbPath: item.path,
         offset: offset,
         length: toRead,
       );
       if (nativeBytes != null && nativeBytes.isNotEmpty) return nativeBytes;
+      throw StateError('Native libsmb2 ZIP range read failed: ${item.path} @ $offset');
     }
     return RemoteServerRepository.instance.readRemoteRange(
       item,
@@ -225,12 +225,6 @@ class StreamingZipReader implements ComicPageSource {
       if (item.sourceType == MediaSourceType.local) {
         final st = await File(item.path).stat();
         return st.modified.millisecondsSinceEpoch;
-      } else {
-        final pool = SmbService.instance.getCachedPool(item.smbServerId!);
-        if (pool != null) {
-          final st = await pool.stat(item.path);
-          return st.modified.millisecondsSinceEpoch;
-        }
       }
     } catch (_) {}
     return 0;
@@ -635,8 +629,8 @@ class StreamingZipReader implements ComicPageSource {
         Uint8List? nativeDecoded;
         if (item.sourceType == MediaSourceType.smb &&
             item.smbServerId != null &&
-            Smb2AvioService.instance.isRangeStreamEnabled) {
-          nativeDecoded = await Smb2AvioService.instance.readZipEntryNative(
+            Smb2AvioService.instance.isSupportedPlatform) {
+          nativeDecoded = await Smb2NativeFsService.instance.readZipEntry(
             serverId: item.smbServerId!,
             smbPath: item.path,
             localHeaderOffset: entry.localHeaderOffset,

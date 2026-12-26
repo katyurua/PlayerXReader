@@ -7,7 +7,6 @@ import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/browser_item.dart';
@@ -26,8 +25,7 @@ import 'streaming_zip_reader.dart';
 
 class ThumbnailDebugStats {
   final String status;
-  final bool nativeEngine;
-  final bool avioEnabled;
+  final bool avioSupported;
   final String lastEngineLabel;
   final int maxWorkers;
   final int activeWorkers;
@@ -35,7 +33,6 @@ class ThumbnailDebugStats {
   final int memoryHits;
   final int diskHits;
   final int avioExtracted;
-  final int nativeExtracted;
   final int ffmpegExtracted;
   final int failedCount;
   final double avgExtractMs;
@@ -44,8 +41,7 @@ class ThumbnailDebugStats {
 
   const ThumbnailDebugStats({
     this.status = '空闲',
-    this.nativeEngine = false,
-    this.avioEnabled = false,
+    this.avioSupported = false,
     this.lastEngineLabel = '-',
     this.maxWorkers = 1,
     this.activeWorkers = 0,
@@ -53,7 +49,6 @@ class ThumbnailDebugStats {
     this.memoryHits = 0,
     this.diskHits = 0,
     this.avioExtracted = 0,
-    this.nativeExtracted = 0,
     this.ffmpegExtracted = 0,
     this.failedCount = 0,
     this.avgExtractMs = 0,
@@ -92,14 +87,10 @@ class _ThumbTask {
 class ThumbnailService {
   ThumbnailService._();
   static final ThumbnailService instance = ThumbnailService._();
-  static const MethodChannel _nativeChannel =
-      MethodChannel('com.katyurua.playerxreader/seek_preview');
-
   final ValueNotifier<ThumbnailDebugStats> debugStats = ValueNotifier(
     const ThumbnailDebugStats(),
   );
   final ValueNotifier<bool> debugOverlayEnabled = ValueNotifier<bool>(false);
-  bool _useNativeEngine = false;
   bool _expComicThumbCompress = false;
   bool _expThumbFastHead = false;
   bool _expThumbSlimFfmpeg = false;
@@ -108,10 +99,10 @@ class ThumbnailService {
   Timer? _scrollDebounceTimer;
   final Map<String, String> _keyToProxyPath = {};
   final Set<String> _canceledProxyPaths = {};
+  final Map<String, BrowserItem> _activeSmbAvioItems = {};
   int _memHits = 0;
   int _diskHits = 0;
   int _avioExtracted = 0;
-  int _nativeExtracted = 0;
   int _ffmpegExtracted = 0;
   String _lastEngineLabel = '-';
   int _failedCount = 0;
@@ -148,15 +139,14 @@ class ThumbnailService {
   }
 
   void _emitDebugStats() {
-    final totalDone = _avioExtracted + _nativeExtracted + _ffmpegExtracted;
+    final totalDone = _avioExtracted + _ffmpegExtracted;
     final avg = totalDone > 0 ? _totalExtractMs / totalDone : 0.0;
     final st = _pausedForPlayback
         ? '播放暂停'
         : (_activeWorkers > 0 || _taskQueue.isNotEmpty ? '提取中' : '空闲');
     debugStats.value = ThumbnailDebugStats(
       status: st,
-      nativeEngine: _useNativeEngine,
-      avioEnabled: Smb2AvioService.instance.isEnabled,
+      avioSupported: Smb2AvioService.instance.isSupportedPlatform,
       lastEngineLabel: _lastEngineLabel,
       maxWorkers: _maxWorkers,
       activeWorkers: _activeWorkers,
@@ -164,7 +154,6 @@ class ThumbnailService {
       memoryHits: _memHits,
       diskHits: _diskHits,
       avioExtracted: _avioExtracted,
-      nativeExtracted: _nativeExtracted,
       ffmpegExtracted: _ffmpegExtracted,
       failedCount: _failedCount,
       avgExtractMs: avg,
@@ -173,10 +162,6 @@ class ThumbnailService {
     );
   }
 
-  void setNativeEngine(bool enabled) {
-    _useNativeEngine = enabled;
-    _emitDebugStats();
-  }
 
   void setComicThumbCompress(bool enabled) {
     _expComicThumbCompress = enabled;
@@ -235,7 +220,6 @@ class ThumbnailService {
 
   void syncSettings(PlaybackSettings ps, BrowserSettings bs) {
     _maxWorkers = ps.thumbnailConcurrency.clamp(1, 4);
-    _useNativeEngine = ps.thumbNativeEngine;
     debugOverlayEnabled.value = ps.thumbDebugOverlay;
     syncExpOptions(bs);
     _emitDebugStats();
@@ -249,6 +233,10 @@ class ThumbnailService {
   void cancelPending() {
     _visibleKeys.clear();
     _generation++;
+    for (final item in _activeSmbAvioItems.values.toList(growable: false)) {
+      unawaited(Smb2AvioService.instance.cancelSession(item));
+    }
+    _activeSmbAvioItems.clear();
     while (_taskQueue.isNotEmpty) {
       final task = _taskQueue.removeFirst();
       if (!task.completer.isCompleted) {
@@ -726,8 +714,7 @@ class ThumbnailService {
     final ps = PlaybackSettings.cached;
     if (ps != null) {
       _maxWorkers = ps.thumbnailConcurrency.clamp(1, 4);
-      _useNativeEngine = ps.thumbNativeEngine;
-      debugOverlayEnabled.value = ps.thumbDebugOverlay;
+        debugOverlayEnabled.value = ps.thumbDebugOverlay;
     }
     final bs = BrowserSettings.cached;
     if (bs != null) {
@@ -736,7 +723,7 @@ class ThumbnailService {
     _emitDebugStats();
     while (_taskQueue.isNotEmpty) {
       final nextIsLocal = _taskQueue.first.item.sourceType == MediaSourceType.local;
-      final limit = (_expThumbLocalHighConc && _useNativeEngine && nextIsLocal)
+      final limit = (_expThumbLocalHighConc && nextIsLocal)
           ? (_maxWorkers > 4 ? _maxWorkers : 4)
           : _maxWorkers;
       if (_activeWorkers >= limit) break;
@@ -771,67 +758,64 @@ class ThumbnailService {
       Uint8List? bytes;
       String actualEngine = 'FFmpeg';
       bool usedAvio = false;
-      bool usedNative = false;
+      final isSmbAndroid =
+          item.sourceType == MediaSourceType.smb && Platform.isAndroid;
 
-      // Respect the selected engine. When Android Native is enabled, do not
-      // let the SMB AVIO/FFmpeg fast path silently bypass MediaMetadataRetriever.
-      if (_useNativeEngine && Platform.isAndroid && !task.isFallback) {
-        bytes = await _extractWithNative(
-          item,
-          targetGen,
-          atMs: requestedAtMs,
-          knownDurationMs: progress.durationMs,
-        );
-        if (bytes != null && bytes.length > 500) {
-          usedNative = true;
-          actualEngine = 'Native';
-        } else {
-          _addDebugLog('Native失败->FFmpeg兜底: ${item.name}');
+      if (isSmbAndroid) {
+        // SMB thumbnails use the same C++ libsmb2 + FFmpeg AVIO engine as
+        // seek previews. SMB thumbnail extraction has no alternate engine path.
+        int durationMs = progress.durationMs;
+        // SMB library thumbnails keep the midpoint contract even when the
+        // optional fast-head mode is enabled for local/WebDAV files.
+        if (durationMs <= 0) {
+          final probeKey = '${item.smbServerId}|${item.path}|${targetGen}';
+          _activeSmbAvioItems[probeKey] = item;
+          try {
+            durationMs = await _probeSmbDurationMs(item, targetGen);
+          } finally {
+            _activeSmbAvioItems.remove(probeKey);
+          }
+          if (durationMs > 0) {
+            unawaited(MediaHistoryService.instance.saveDuration(key, durationMs));
+          }
         }
-      }
 
-      // AVIO extraction is a separate FFmpeg engine, not Android's native
-      // retriever. Use it only when that engine is selected and the timestamp
-      // is known. If duration is unknown, let FFmpeg probe it rather than
-      // silently requesting 3 seconds (which looks like a head thumbnail).
-      if (bytes == null &&
-          !_useNativeEngine &&
-          item.sourceType == MediaSourceType.smb &&
-          Smb2AvioService.instance.isEnabled &&
-          Platform.isAndroid &&
-          !task.isFallback) {
         final int? avioTargetMs = requestedAtMs > 0
             ? requestedAtMs
-            : (_expThumbFastHead
-                ? 2000
-                : (progress.durationMs > 0
-                    ? (progress.durationMs * 0.5).round()
-                    : null));
-        if (avioTargetMs != null) {
-          final avioRes = await Smb2AvioService.instance.extractKeyframe(
-            item: item,
-            targetMs: avioTargetMs,
-            maxEdge: 320,
-            quality: 80,
-          );
+            : (durationMs > 0 ? (durationMs * 0.5).round() : null);
+
+        if (avioTargetMs != null && targetGen == _generation && !_pausedForPlayback) {
+          final avioKey = '${item.smbServerId}|${item.path}|$targetGen';
+          _activeSmbAvioItems[avioKey] = item;
+          Smb2AvioKeyframeResult? avioRes;
+          try {
+            avioRes = await Smb2AvioService.instance.extractKeyframe(
+              item: item,
+              targetMs: avioTargetMs,
+              maxEdge: 320,
+              quality: 80,
+            );
+          } finally {
+            _activeSmbAvioItems.remove(avioKey);
+          }
           if (avioRes != null && avioRes.bytes.length > 500) {
             bytes = avioRes.bytes;
             usedAvio = true;
             actualEngine = avioRes.source == 'disk_l2'
                 ? 'AVIO(L2)'
-                : (avioRes.source == 'trickplay' ? 'Trickplay' : 'libsmb2+AVIO');
+                : 'libsmb2+AVIO';
             if (avioRes.durationMs > 0 && progress.durationMs <= 0) {
               unawaited(MediaHistoryService.instance.saveDuration(key, avioRes.durationMs));
             }
           } else {
-            _addDebugLog('libsmb2+AVIO未命中->回退: ${item.name}');
+            _addDebugLog('libsmb2+AVIO抽帧失败: ${item.name}');
           }
         } else {
-          _addDebugLog('AVIO跳过：未知视频时长，交由FFmpeg探测中点: ${item.name}');
+          _addDebugLog('AVIO无法确定目标时间，拒绝错误首帧: ${item.name}');
         }
-      }
-
-      if (bytes == null) {
+      } else {
+        // Local and WebDAV sources retain FFmpegKit compatibility. SMB never
+        // enters this path on Android, keeping its extraction engine uniform.
         bytes = await _extractWithFfmpeg(
           item,
           targetGen,
@@ -852,8 +836,6 @@ class ThumbnailService {
         _lastEngineLabel = actualEngine;
         if (usedAvio) {
           _avioExtracted++;
-        } else if (usedNative) {
-          _nativeExtracted++;
         } else {
           _ffmpegExtracted++;
         }
@@ -865,7 +847,8 @@ class ThumbnailService {
           '$actualEngine 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${costMs}ms)',
         );
         if (!task.completer.isCompleted) task.completer.complete(bytes);
-      } else if (!task.isFallback &&
+      } else if (!isSmbAndroid &&
+          !task.isFallback &&
           targetGen == _generation &&
           !_pausedForPlayback &&
           !task.completer.isCompleted) {
@@ -888,7 +871,8 @@ class ThumbnailService {
         if (!task.completer.isCompleted) task.completer.complete(null);
       }
     } catch (e) {
-      if (!task.isFallback &&
+      if (item.sourceType != MediaSourceType.smb &&
+          !task.isFallback &&
           targetGen == _generation &&
           !_pausedForPlayback &&
           !task.completer.isCompleted) {
@@ -945,57 +929,13 @@ class ThumbnailService {
     }
   }
 
-  Future<Uint8List?> _extractWithNative(
-    BrowserItem item,
-    int targetGen, {
-    int atMs = 0,
-    int knownDurationMs = 0,
-  }) async {
-    if (targetGen != _generation || _pausedForPlayback || !Platform.isAndroid) {
-      return null;
-    }
-    final isLocal = item.sourceType == MediaSourceType.local;
-    final String src = isLocal
-        ? item.path
-        : SmbStreamProxy.instance.buildUrl(
-            serverId: item.smbServerId!,
-            smbPath: item.path,
-            size: item.size,
-            isThumbnail: true,
-            isWebDav: item.sourceType == MediaSourceType.webdav,
-          );
-    try {
-      AppLogger.instance.log(
-        'THUMB',
-        'Android原生抽帧请求: ${item.name} atMs=$atMs knownDurationMs=$knownDurationMs fastHead=$_expThumbFastHead',
-      );
-      final res = await _nativeChannel.invokeMapMethod<String, dynamic>(
-        'extractSingleFrameUnified',
-        {
-          'source': src,
-          'isLocal': isLocal,
-          'atMs': atMs,
-          'knownDurationMs': knownDurationMs,
-          'fastHead': _expThumbFastHead,
-          'maxEdge': 320,
-          'quality': 80,
-        },
-      );
-      if (res != null) {
-        final durMs = (res['durationMs'] as num?)?.toInt() ?? 0;
-        if (durMs > 0 && durMs != knownDurationMs) {
-          unawaited(MediaHistoryService.instance.saveDuration(item.cacheKey, durMs));
-        }
-        final bytes = res['bytes'] as Uint8List?;
-        if (bytes != null && bytes.length > 500) {
-          return bytes;
-        }
-      }
-    } catch (e) {
-      AppLogger.instance.log('THUMB', '原生缩略图提取异常(${item.name}): $e');
-    }
-    return null;
+  Future<int> _probeSmbDurationMs(BrowserItem item, int targetGen) async {
+    if (targetGen != _generation || item.smbServerId == null) return 0;
+    final durationMs = await Smb2AvioService.instance.probeDurationMs(item);
+    if (targetGen != _generation) return 0;
+    return durationMs;
   }
+
 
   Future<Uint8List?> _extractWithFfmpeg(
     BrowserItem item,
@@ -1208,11 +1148,12 @@ class ThumbnailService {
     return File(p.join(thumbDir.path, '$safeName.jpg'));
   }
 
-  // Video thumbnails now use a versioned disk key. The old cache may contain
-  // frames extracted from the file head after a failed seek or a stale resume
-  // position; it must not survive the midpoint-seek correction.
-  String _videoDiskCacheKey(BrowserItem item) =>
-      'video-midpoint-v2|${item.cacheKey}';
+  // SMB v3 invalidates images generated by the retired Android retriever so
+  // every SMB video thumbnail is regenerated through FFmpeg AVIO. Local and
+  // WebDAV retain their midpoint-v2 cache because their extractor is unchanged.
+  String _videoDiskCacheKey(BrowserItem item) => item.sourceType == MediaSourceType.smb
+      ? 'video-smb-avio-v3|${item.cacheKey}'
+      : 'video-midpoint-v2|${item.cacheKey}';
 
   Future<Uint8List?> _readFromDisk(String key) async {
     try {

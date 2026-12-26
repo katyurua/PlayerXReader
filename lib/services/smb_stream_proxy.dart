@@ -1,17 +1,15 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
-import 'package:dart_smb2/dart_smb2.dart';
 import '../models/smb_server.dart';
-import '../models/playback_settings.dart';
-import '../models/smb_settings.dart';
 import 'app_logger.dart';
 import 'isolate_http_proxy.dart';
 import 'smb2_avio_service.dart';
+import 'smb2_native_fs_service.dart';
+import 'smb2_native_config_service.dart';
 import 'smb_service.dart';
 import 'streaming_zip_reader.dart';
 import 'webdav_service.dart';
@@ -30,26 +28,9 @@ class SmbStreamProxy {
   final IsolateHttpProxy _isolateProxy = IsolateHttpProxy();
   int _nativeProxyPort = 0;
 
-  int _blockSize = 128 * 1024;
-  int _readAheadBlocks = 2;
-  int _maxCacheBytes = 64 * 1024 * 1024;
-  bool _expProxyOptEnabled = false;
-  ExpProxyMode _expProxyMode = ExpProxyMode.isolateProxy;
-
-  int get activePort {
-    if (_expProxyOptEnabled) {
-      if (_expProxyMode == ExpProxyMode.isolateProxy && _isolateProxy.port > 0) {
-        return _isolateProxy.port;
-      }
-      if (_expProxyMode == ExpProxyMode.nativeProxy && _nativeProxyPort > 0) {
-        return _nativeProxyPort;
-      }
-    }
-    return port;
-  }
-  final _blockCache = LinkedHashMap<String, Uint8List>();
-  int _cachedBytes = 0;
-  final _inFlightBlocks = <String, Future<Uint8List>>{};
+  int get activePort => _nativeProxyPort > 0
+      ? _nativeProxyPort
+      : (_isolateProxy.port > 0 ? _isolateProxy.port : port);
   int _playbackGeneration = 0;
   final Map<String, ({String serverId, String smbPath})> _nativeRangeFiles = {};
 
@@ -58,7 +39,7 @@ class SmbStreamProxy {
     final files = _nativeRangeFiles.values.toList(growable: false);
     _nativeRangeFiles.clear();
     for (final file in files) {
-      unawaited(Smb2AvioService.instance.releaseRangeFileNative(
+      unawaited(Smb2NativeFsService.instance.releaseRangeFile(
         serverId: file.serverId,
         smbPath: file.smbPath,
       ));
@@ -81,62 +62,31 @@ class SmbStreamProxy {
   }
 
   Future<void> reloadSettings() async {
-    final s = await SmbSettings.load();
-    final ps = await PlaybackSettings.load();
-    final newSize = s.blockSizeKb * 1024;
-    if (newSize != _blockSize) {
-      _blockSize = newSize;
-      _blockCache.clear();
-      _cachedBytes = 0;
-    }
-    _readAheadBlocks = s.readAheadBlocks;
-    _maxCacheBytes = ps.proxyCacheMb * 1024 * 1024;
-    _expProxyOptEnabled = s.expProxyOptEnabled;
-    _expProxyMode = s.expProxyMode;
-    while (_cachedBytes > _maxCacheBytes && _blockCache.isNotEmpty) {
-      final removed = _blockCache.remove(_blockCache.keys.first);
-      if (removed != null) _cachedBytes -= removed.length;
-    }
     await _syncIsolationProxy();
+    await Smb2NativeConfigService.instance.reloadSettings();
     await Smb2AvioService.instance.reloadSettings();
   }
 
   Future<void> _syncIsolationProxy() async {
-    if (!_expProxyOptEnabled) {
-      _isolateProxy.stop();
-      if (_nativeProxyPort > 0 && Platform.isAndroid) {
-        _nativeProxyPort = 0;
-        try {
-          await _nativeProxyChannel.invokeMethod('stopProxy');
-        } catch (_) {}
-      }
-      return;
-    }
-
-    if (_expProxyMode == ExpProxyMode.isolateProxy) {
-      if (_nativeProxyPort > 0 && Platform.isAndroid) {
-        _nativeProxyPort = 0;
-        try {
-          await _nativeProxyChannel.invokeMethod('stopProxy');
-        } catch (_) {}
-      }
-      await _isolateProxy.ensureStarted(onFetch: _handleExternalFetch);
-    } else if (_expProxyMode == ExpProxyMode.nativeProxy && Platform.isAndroid) {
+    if (Platform.isAndroid) {
       _isolateProxy.stop();
       try {
         final p = await _nativeProxyChannel.invokeMethod<int>('startProxy');
         _nativeProxyPort = p ?? 0;
-      } catch (_) {
+      } catch (e) {
         _nativeProxyPort = 0;
+        AppLogger.instance.log('PROXY', 'native HTTP proxy unavailable; use isolate bridge: $e');
       }
+    }
+    if (_nativeProxyPort <= 0) {
+      await _isolateProxy.ensureStarted(onFetch: _handleExternalFetch);
     }
   }
 
-  int get estimatedCacheBytes => _cachedBytes;
+  int get estimatedCacheBytes => 0;
 
   void clearVideoCache() {
-    _blockCache.clear();
-    _cachedBytes = 0;
+    // SMB block cache and prefetch are owned by the native RangeReaderManager.
   }
 
   final Map<String, ComicPageSource> _comicSources = {};
@@ -147,7 +97,7 @@ class SmbStreamProxy {
 
   void unregisterComicSource(String token) {
     _comicSources.remove(token);
-    unawaited(Smb2AvioService.instance.unregisterNativeZipSource(token));
+    unawaited(Smb2NativeFsService.instance.unregisterZipSource(token));
   }
 
   String buildComicViewUrl({
@@ -172,16 +122,11 @@ class SmbStreamProxy {
     final thumbParam = isThumbnail ? '&thumb=1' : '';
     final previewParam = isPreview ? '&preview=1' : '';
     final protoParam = isWebDav ? '&proto=webdav' : '';
-    final nativeSmb = !isWebDav &&
-        Platform.isAndroid &&
-        Smb2AvioService.instance.isRangeStreamEnabled &&
-        _expProxyOptEnabled &&
-        _expProxyMode == ExpProxyMode.nativeProxy &&
-        _nativeProxyPort > 0;
+    final nativeSmb = !isWebDav && Platform.isAndroid && _nativeProxyPort > 0;
     final nativeSmbParam = nativeSmb ? '&nativeSmb=1' : '';
     if (nativeSmb) {
       final cfg = SmbService.instance.getConfig(serverId);
-      if (cfg != null) unawaited(Smb2AvioService.instance.syncServerConfig(cfg));
+      if (cfg != null) unawaited(Smb2NativeConfigService.instance.syncServerConfig(cfg));
       if (!isThumbnail && !isPreview) {
         _nativeRangeFiles['$serverId\u0000$smbPath'] = (
           serverId: serverId,
@@ -189,7 +134,7 @@ class SmbStreamProxy {
         );
       }
     }
-    if (isWebDav && _expProxyOptEnabled && _expProxyMode == ExpProxyMode.nativeProxy && Platform.isAndroid) {
+    if (isWebDav && _nativeProxyPort > 0 && Platform.isAndroid) {
       final cfg = WebDavService.instance.getConfig(serverId);
       if (cfg != null) {
         unawaited(_nativeProxyChannel.invokeMethod('syncWebDavConfigs', {
@@ -208,110 +153,9 @@ class SmbStreamProxy {
     return 'http://127.0.0.1:$activePort/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$previewParam$protoParam$nativeSmbParam';
   }
 
-  Future<Uint8List> _readBlock(
-    Smb2Pool? pool,
-    String serverId,
-    String smbPath,
-    int blockIndex,
-    int totalSize, {
-    bool readAhead = true,
-    int? playGen,
-    SmbServerConfig? webDavConfig,
-  }) async {
-    if (playGen != null && playGen != _playbackGeneration) return Uint8List(0);
-    final key = '${webDavConfig != null ? "dav" : "smb"}|$serverId|$smbPath|$_blockSize|$blockIndex';
-    final cached = _blockCache.remove(key);
-    if (cached != null) {
-      _blockCache[key] = cached;
-      if (readAhead && (playGen == null || playGen == _playbackGeneration)) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize,
-            playGen: playGen, webDavConfig: webDavConfig);
-      }
-      return cached;
-    }
-
-    final existing = _inFlightBlocks[key];
-    if (existing != null) return existing;
-
-    final future = () async {
-      final offset = blockIndex * _blockSize;
-      if (offset >= totalSize) return Uint8List(0);
-      final toRead = min(_blockSize, totalSize - offset);
-      Uint8List bytes;
-      if (webDavConfig != null) {
-        bytes = await WebDavService.instance.readRange(
-          webDavConfig,
-          smbPath,
-          offset: offset,
-          length: toRead,
-        );
-      } else {
-        bytes = await pool!.readFileRange(
-          smbPath,
-          offset: offset,
-          length: toRead,
-        );
-      }
-      final maxBlocks = max(16, _maxCacheBytes ~/ _blockSize);
-      while ((_blockCache.length >= maxBlocks || _cachedBytes > _maxCacheBytes) &&
-          _blockCache.isNotEmpty) {
-        final removed = _blockCache.remove(_blockCache.keys.first);
-        if (removed != null) _cachedBytes -= removed.length;
-      }
-      final prev = _blockCache.remove(key);
-      if (prev != null) _cachedBytes -= prev.length;
-      _blockCache[key] = bytes;
-      _cachedBytes += bytes.length;
-      return bytes;
-    }();
-
-    _inFlightBlocks[key] = future;
-    try {
-      final data = await future;
-      if (readAhead && data.isNotEmpty && (playGen == null || playGen == _playbackGeneration)) {
-        _triggerReadAhead(pool, serverId, smbPath, blockIndex, totalSize,
-            playGen: playGen, webDavConfig: webDavConfig);
-      }
-      return data;
-    } finally {
-      _inFlightBlocks.remove(key);
-    }
-  }
-
-  void _triggerReadAhead(
-    Smb2Pool? pool,
-    String serverId,
-    String smbPath,
-    int currentBlock,
-    int totalSize, {
-    int? playGen,
-    SmbServerConfig? webDavConfig,
-  }) {
-    for (int i = 1; i <= _readAheadBlocks; i++) {
-      if (playGen != null && playGen != _playbackGeneration) break;
-      final nextBlock = currentBlock + i;
-      if (nextBlock * _blockSize >= totalSize) break;
-      final key = '${webDavConfig != null ? "dav" : "smb"}|$serverId|$smbPath|$_blockSize|$nextBlock';
-      if (_blockCache.containsKey(key) || _inFlightBlocks.containsKey(key)) {
-        continue;
-      }
-      unawaited(
-        _readBlock(
-          pool,
-          serverId,
-          smbPath,
-          nextBlock,
-          totalSize,
-          readAhead: false,
-          playGen: playGen,
-          webDavConfig: webDavConfig,
-        ).catchError((_) => Uint8List(0)),
-      );
-    }
-  }
-
+  /// SMB uses the native C++ RangeReader cache directly. WebDAV continues to
+  /// use its own HTTP client. No duplicate Dart SMB block cache is maintained.
   Future<Uint8List> _readSlice(
-    Smb2Pool? pool,
     String serverId,
     String smbPath,
     int offset,
@@ -319,28 +163,37 @@ class SmbStreamProxy {
     int totalSize, {
     SmbServerConfig? webDavConfig,
   }) async {
-    if (offset >= totalSize || length <= 0) return Uint8List(0);
-    final end = min(totalSize, offset + length);
-    final out = BytesBuilder(copy: false);
-    int cur = offset;
-    while (cur < end) {
-      final bIdx = cur ~/ _blockSize;
-      final bOff = cur % _blockSize;
-      final block = await _readBlock(
-        pool,
-        serverId,
+    if (offset < 0 || length <= 0 || offset >= totalSize) return Uint8List(0);
+    final boundedLength = min(length, totalSize - offset);
+    if (webDavConfig != null) {
+      return WebDavService.instance.readRange(
+        webDavConfig,
         smbPath,
-        bIdx,
-        totalSize,
-        readAhead: false,
-        webDavConfig: webDavConfig,
+        offset: offset,
+        length: boundedLength,
       );
-      if (block.isEmpty || bOff >= block.length) break;
-      final take = min(end - cur, block.length - bOff);
-      out.add(Uint8List.sublistView(block, bOff, bOff + take));
-      cur += take;
     }
-    return out.takeBytes();
+
+    const maxNativeRequest = 4 * 1024 * 1024;
+    final builder = BytesBuilder(copy: false);
+    var cursor = offset;
+    final end = offset + boundedLength;
+    while (cursor < end) {
+      final requestLength = min(maxNativeRequest, end - cursor);
+      final bytes = await Smb2NativeFsService.instance.readRange(
+        serverId: serverId,
+        smbPath: smbPath,
+        offset: cursor,
+        length: requestLength,
+      );
+      if (bytes == null || bytes.isEmpty) {
+        throw StateError('Native libsmb2 Range read failed: $smbPath @ $cursor');
+      }
+      builder.add(bytes);
+      cursor += bytes.length;
+      if (bytes.length < requestLength) break;
+    }
+    return builder.takeBytes();
   }
 
   Future<void> prewarmContainerIndex({
@@ -352,19 +205,16 @@ class SmbStreamProxy {
     if (totalSize <= 0 || ThumbnailService.instance.isPausedForPlayback) return;
     final SmbServerConfig? webDavConfig =
         isWebDav ? WebDavService.instance.getConfig(serverId) : null;
-    final Smb2Pool? pool =
-        isWebDav ? null : SmbService.instance.getCachedPool(serverId);
-    if (pool == null && webDavConfig == null) return;
+    if (isWebDav ? webDavConfig == null : SmbService.instance.getConfig(serverId) == null) return;
 
     try {
       final lower = smbPath.toLowerCase();
-      final head = await _readBlock(
-        pool,
+      final head = await _readSlice(
         serverId,
         smbPath,
         0,
+        min(128 * 1024, totalSize),
         totalSize,
-        readAhead: false,
         webDavConfig: webDavConfig,
       );
       if (head.length < 16) return;
@@ -373,7 +223,6 @@ class SmbStreamProxy {
           lower.endsWith('.m4v') ||
           lower.endsWith('.mov')) {
         await _prewarmMp4(
-          pool,
           serverId,
           smbPath,
           head,
@@ -382,7 +231,6 @@ class SmbStreamProxy {
         );
       } else if (lower.endsWith('.mkv') || lower.endsWith('.webm')) {
         await _prewarmMkv(
-          pool,
           serverId,
           smbPath,
           head,
@@ -394,7 +242,6 @@ class SmbStreamProxy {
   }
 
   Future<void> _prewarmMp4(
-    Smb2Pool? pool,
     String serverId,
     String smbPath,
     Uint8List head,
@@ -407,7 +254,7 @@ class SmbStreamProxy {
       steps++;
       final header = offset + 16 <= head.length
           ? Uint8List.sublistView(head, offset, offset + 16)
-          : await _readSlice(pool, serverId, smbPath, offset, 16, totalSize, webDavConfig: webDavConfig);
+          : await _readSlice(serverId, smbPath, offset, 16, totalSize, webDavConfig: webDavConfig);
       if (header.length < 8) break;
 
       final bd = ByteData.sublistView(header);
@@ -423,7 +270,7 @@ class SmbStreamProxy {
 
       if (type == 'moov') {
         final warmLen = min(boxSize, 512 * 1024);
-        await _readSlice(pool, serverId, smbPath, offset, warmLen, totalSize, webDavConfig: webDavConfig);
+        await _readSlice(serverId, smbPath, offset, warmLen, totalSize, webDavConfig: webDavConfig);
         break;
       }
       offset += boxSize;
@@ -431,7 +278,6 @@ class SmbStreamProxy {
   }
 
   Future<void> _prewarmMkv(
-    Smb2Pool? pool,
     String serverId,
     String smbPath,
     Uint8List head,
@@ -481,7 +327,6 @@ class SmbStreamProxy {
           final absCues = segmentDataStart + cuesOffset;
           if (absCues >= 0 && absCues < totalSize) {
             await _readSlice(
-              pool,
               serverId,
               smbPath,
               absCues,
@@ -610,15 +455,20 @@ class SmbStreamProxy {
 
       final SmbServerConfig? webDavConfig =
           isWebDav ? WebDavService.instance.getConfig(serverId) : null;
-      final Smb2Pool? pool =
-          isWebDav ? null : SmbService.instance.getCachedPool(serverId);
-      if (pool == null && webDavConfig == null) {
+      final smbConfig = isWebDav ? null : SmbService.instance.getConfig(serverId);
+      if ((isWebDav && webDavConfig == null) || (!isWebDav && smbConfig == null)) {
         req.response.statusCode = HttpStatus.serviceUnavailable;
         await req.response.close();
         return;
       }
 
-      final totalSize = sizeParam ?? (pool != null ? (await pool.stat(smbPath)).size : 0);
+      int totalSize = sizeParam ?? 0;
+      if (totalSize <= 0 && !isWebDav) {
+        totalSize = await Smb2NativeFsService.instance.openRangeFile(
+              serverId: serverId,
+              smbPath: smbPath,
+            ) ?? 0;
+      }
       final mime = _guessMimeType(smbPath);
       final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
 
@@ -697,7 +547,6 @@ class SmbStreamProxy {
           if (!isPreview && (ThumbnailService.instance.isPausedForPlayback || ThumbnailService.instance.isThumbPathCanceled(serverId, smbPath))) break;
           final toRead = min(128 * 1024, end - offset + 1);
           final chunk = await _readSlice(
-            pool,
             serverId,
             smbPath,
             offset,
@@ -714,28 +563,24 @@ class SmbStreamProxy {
         final playGen = _playbackGeneration;
         AppLogger.instance.log('PROXY', 'Play Range $start-$end/$totalSize (gen=$playGen) $smbPath');
         while (offset <= end && !clientClosed && playGen == _playbackGeneration) {
-          final bIdx = offset ~/ _blockSize;
-          final bOff = offset % _blockSize;
-          final block = await _readBlock(
-            pool,
+          final take = min(512 * 1024, end - offset + 1);
+          final block = await _readSlice(
             serverId,
             smbPath,
-            bIdx,
+            offset,
+            take,
             totalSize,
-            readAhead: true,
-            playGen: playGen,
             webDavConfig: webDavConfig,
           );
-          if (block.isEmpty || bOff >= block.length || clientClosed || playGen != _playbackGeneration) break;
-          final take = min(end - offset + 1, block.length - bOff);
+          if (block.length != take || clientClosed || playGen != _playbackGeneration) break;
           try {
-            req.response.add(Uint8List.sublistView(block, bOff, bOff + take));
+            req.response.add(block);
             await req.response.flush();
           } catch (_) {
             clientClosed = true;
             break;
           }
-          offset += take;
+          offset += block.length;
         }
         AppLogger.instance.log(
           'PROXY',
@@ -745,11 +590,6 @@ class SmbStreamProxy {
       if (!clientClosed) {
         await req.response.close();
       }
-    } on Smb2Exception {
-      try {
-        req.response.statusCode = HttpStatus.badGateway;
-        await req.response.close();
-      } catch (_) {}
     } catch (_) {
       try {
         await req.response.close();
@@ -770,21 +610,11 @@ class SmbStreamProxy {
       final isWebDav = proto == 'webdav';
       final webDavConfig =
           isWebDav ? WebDavService.instance.getConfig(serverId) : null;
-      Smb2Pool? pool;
-      if (!isWebDav) {
-        pool = SmbService.instance.getCachedPool(serverId);
-        if (pool == null) {
-          final cfg = SmbService.instance.getConfig(serverId);
-          if (cfg != null) {
-            pool = await SmbService.instance.getPool(cfg);
-          }
-        }
-      }
-      if ((pool == null && webDavConfig == null) || totalSize <= 0) {
+      final smbConfig = isWebDav ? null : SmbService.instance.getConfig(serverId);
+      if ((isWebDav ? webDavConfig == null : smbConfig == null) || totalSize <= 0) {
         return {'status': 502, 'bytes': Uint8List(0)};
       }
       final bytes = await _readSlice(
-        pool,
         serverId,
         smbPath,
         offset,
@@ -804,14 +634,10 @@ class SmbStreamProxy {
       if (source == null) {
         return {'status': 404, 'contentType': 'text/plain', 'bytes': Uint8List(0)};
       }
-      if (_nativeProxyPort > 0 &&
-          _expProxyOptEnabled &&
-          _expProxyMode == ExpProxyMode.nativeProxy &&
-          Smb2AvioService.instance.isRangeStreamEnabled &&
-          source is StreamingZipReader) {
+      if (_nativeProxyPort > 0 && source is StreamingZipReader) {
         final zip = source;
         if (zip.canUseNativePageTransport) {
-          await Smb2AvioService.instance.registerNativeZipSource(
+          await Smb2NativeFsService.instance.registerZipSource(
             token: token!,
             serverId: zip.item.smbServerId!,
             smbPath: zip.item.path,

@@ -5,8 +5,6 @@ enum SeekPreviewLevel { off, conservative, balanced, aggressive, test4, test5, t
 
 enum SeekPreviewQuality { accurate, balanced, performance }
 
-enum SeekPreviewEngine { ffmpeg, nativeRetriever, ffmpegHybrid, nativeHybrid }
-
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';
   static const List<int> bufferSizeOptionsMb = [
@@ -25,10 +23,8 @@ class PlaybackSettings {
   final bool rememberAudioPosition;
   final SeekPreviewLevel seekPreviewLevel;
   final SeekPreviewQuality seekPreviewQuality;
-  final SeekPreviewEngine seekPreviewEngine;
   final bool seekPreviewFixedScale;
   final int proxyCacheMb;
-  final bool thumbNativeEngine;
   final bool thumbDebugOverlay;
   final bool seekPreviewDebug;
   final int seekPreviewCacheMb;
@@ -48,10 +44,8 @@ class PlaybackSettings {
     this.rememberAudioPosition = false,
     this.seekPreviewLevel = SeekPreviewLevel.aggressive,
     this.seekPreviewQuality = SeekPreviewQuality.performance,
-    this.seekPreviewEngine = SeekPreviewEngine.ffmpeg,
     this.seekPreviewFixedScale = true,
     this.proxyCacheMb = 64,
-    this.thumbNativeEngine = false,
     this.thumbDebugOverlay = false,
     this.seekPreviewDebug = false,
     this.seekPreviewCacheMb = 1024,
@@ -68,10 +62,8 @@ class PlaybackSettings {
     bool? rememberAudioPosition,
     SeekPreviewLevel? seekPreviewLevel,
     SeekPreviewQuality? seekPreviewQuality,
-    SeekPreviewEngine? seekPreviewEngine,
     bool? seekPreviewFixedScale,
     int? proxyCacheMb,
-    bool? thumbNativeEngine,
     bool? thumbDebugOverlay,
     bool? seekPreviewDebug,
     int? seekPreviewCacheMb,
@@ -89,10 +81,8 @@ class PlaybackSettings {
           rememberAudioPosition ?? this.rememberAudioPosition,
       seekPreviewLevel: seekPreviewLevel ?? this.seekPreviewLevel,
       seekPreviewQuality: seekPreviewQuality ?? this.seekPreviewQuality,
-      seekPreviewEngine: seekPreviewEngine ?? this.seekPreviewEngine,
       seekPreviewFixedScale: seekPreviewFixedScale ?? this.seekPreviewFixedScale,
       proxyCacheMb: (proxyCacheMb ?? this.proxyCacheMb).clamp(16, 256),
-      thumbNativeEngine: thumbNativeEngine ?? this.thumbNativeEngine,
       thumbDebugOverlay: thumbDebugOverlay ?? this.thumbDebugOverlay,
       seekPreviewDebug: seekPreviewDebug ?? this.seekPreviewDebug,
       seekPreviewCacheMb: (seekPreviewCacheMb ?? this.seekPreviewCacheMb).clamp(128, 2048),
@@ -111,10 +101,8 @@ class PlaybackSettings {
         'rememberAudioPosition': rememberAudioPosition,
         'seekPreviewLevel': seekPreviewLevel.name,
         'seekPreviewQuality': seekPreviewQuality.name,
-        'seekPreviewEngine': seekPreviewEngine.name,
         'seekPreviewFixedScale': seekPreviewFixedScale,
         'proxyCacheMb': proxyCacheMb,
-        'thumbNativeEngine': thumbNativeEngine,
         'thumbDebugOverlay': thumbDebugOverlay,
         'seekPreviewDebug': seekPreviewDebug,
         'seekPreviewCacheMb': seekPreviewCacheMb,
@@ -139,13 +127,8 @@ class PlaybackSettings {
         (m) => m.name == (json['seekPreviewQuality'] as String?),
         orElse: () => SeekPreviewQuality.performance,
       ),
-      seekPreviewEngine: SeekPreviewEngine.values.firstWhere(
-        (m) => m.name == (json['seekPreviewEngine'] as String?),
-        orElse: () => SeekPreviewEngine.ffmpeg,
-      ),
       seekPreviewFixedScale: json['seekPreviewFixedScale'] as bool? ?? true,
       proxyCacheMb: ((json['proxyCacheMb'] as num?)?.toInt() ?? 64).clamp(16, 256),
-      thumbNativeEngine: json['thumbNativeEngine'] as bool? ?? false,
       thumbDebugOverlay: json['thumbDebugOverlay'] as bool? ?? false,
       seekPreviewDebug: json['seekPreviewDebug'] as bool? ?? false,
       seekPreviewCacheMb:

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../models/smb_settings.dart';
 import '../../services/smb_service.dart';
+import '../../services/smb2_avio_service.dart';
 import '../../services/smb_stream_proxy.dart';
 
 class SmbSettingsScreen extends StatefulWidget {
@@ -89,23 +90,6 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                   child: Column(
                     children: [
                       ListTile(
-                        leading: const Icon(Icons.hub_outlined),
-                        title: Text(context.l10n.smbWorkersTitle),
-                        subtitle: Text(context.l10n.smbWorkersSub(_settings.workers)),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _pickInt(
-                          title: context.l10n.smbWorkersTitle,
-                          options: const [2, 4, 6, 8],
-                          current: _settings.workers,
-                          unit: context.l10n.unitCountSuffix,
-                          onSelected: (v) => _update(
-                            _settings.copyWith(workers: v),
-                            reconnect: true,
-                          ),
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      ListTile(
                         leading: const Icon(Icons.hourglass_bottom_rounded),
                         title: Text(context.l10n.smbTimeoutTitle2),
                         subtitle: Text(context.l10n.smbTimeoutSub(_settings.timeoutSeconds)),
@@ -121,48 +105,94 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                           ),
                         ),
                       ),
-                      const Divider(height: 1),
-                      SwitchListTile(
-                        secondary: const Icon(Icons.lock_outline_rounded),
-                        title: Text(context.l10n.smbSealTitle),
-                        subtitle: Text(context.l10n.smbSealSub),
-                        value: _settings.defaultSeal,
-                        onChanged: (v) => _update(
-                          _settings.copyWith(defaultSeal: v),
-                          reconnect: true,
-                        ),
-                      ),
-                      const Divider(height: 1),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 22, 4, 8),
+                  child: Text(
+                    context.l10n.smbAvioTitle,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                  child: Text(
+                    context.l10n.smbAvioSub,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                Card(
+                  child: Column(
+                    children: [
                       ListTile(
-                        leading: const Icon(Icons.view_module_outlined),
-                        title: Text(context.l10n.smbChunkTitle),
-                        subtitle: Text(context.l10n.smbChunkSub(_settings.blockSizeKb)),
-                        isThreeLine: true,
+                        leading: const Icon(Icons.memory_rounded),
+                        title: Text(context.l10n.smbAvioBlockTitle),
+                        subtitle: Text('${_settings.avioBlockKb} KB'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickInt(
-                          title: context.l10n.smbChunkTitle,
-                          options: const [64, 128, 256, 512],
-                          current: _settings.blockSizeKb,
+                          title: context.l10n.smbAvioBlockTitle,
+                          options: const [256, 512, 1024],
+                          current: _settings.avioBlockKb,
                           unit: 'KB',
-                          onSelected: (v) =>
-                              _update(_settings.copyWith(blockSizeKb: v)),
+                          onSelected: (v) => _update(_settings.copyWith(avioBlockKb: v)),
                         ),
                       ),
                       const Divider(height: 1),
                       ListTile(
-                        leading: const Icon(Icons.fast_forward_outlined),
-                        title: Text(context.l10n.smbReadAheadBlocksTitle),
-                        subtitle: Text(context.l10n.smbReadAheadBlocksSub(_settings.readAheadBlocks)),
-                        isThreeLine: true,
+                        leading: const Icon(Icons.view_stream_rounded),
+                        title: Text(context.l10n.smbAvioBufferTitle),
+                        subtitle: Text('${_settings.avioBufferKb} KB'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickInt(
-                          title: context.l10n.smbReadAheadDialogTitle,
-                          options: const [0, 1, 2, 4],
-                          current: _settings.readAheadBlocks,
-                          unit: context.l10n.unitBlockSuffix,
-                          onSelected: (v) =>
-                              _update(_settings.copyWith(readAheadBlocks: v)),
+                          title: context.l10n.smbAvioBufferTitle,
+                          options: const [64, 128, 256],
+                          current: _settings.avioBufferKb,
+                          unit: 'KB',
+                          onSelected: (v) => _update(_settings.copyWith(avioBufferKb: v)),
                         ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.timelapse_rounded),
+                        title: Text(context.l10n.smbAvioBucketTitle),
+                        subtitle: Text('${_settings.avioBucketMs} ms'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickInt(
+                          title: context.l10n.smbAvioBucketTitle,
+                          options: const [500, 1000, 2000],
+                          current: _settings.avioBucketMs,
+                          unit: 'ms',
+                          onSelected: (v) => _update(_settings.copyWith(avioBucketMs: v)),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.sd_storage_outlined),
+                        title: Text(context.l10n.smbAvioDiskCacheTitle),
+                        subtitle: Text('${_settings.avioDiskCacheMb} MB'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickInt(
+                          title: context.l10n.smbAvioDiskCacheTitle,
+                          options: const [64, 128, 256, 512, 1024],
+                          current: _settings.avioDiskCacheMb,
+                          unit: 'MB',
+                          onSelected: (v) => _update(_settings.copyWith(avioDiskCacheMb: v)),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.cleaning_services_outlined),
+                        title: Text(context.l10n.smbAvioClearCacheTitle),
+                        subtitle: Text(context.l10n.smbAvioClearCacheSub),
+                        onTap: () async {
+                          await Smb2AvioService.instance.clearDiskCache();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(context.l10n.smbAvioCacheCleared)),
+                            );
+                          }
+                        },
                       ),
                     ],
                   ),

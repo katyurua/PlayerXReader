@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
  * 2. 核心技术点②：独立 SMB2 文件句柄 + 对齐分块 LRU 预读缓存 + probesize/analyze_duration 限制；
  * 3. 核心技术点③：复用 AVFormatContext/AVCodecContext + 固定常驻文件首尾索引块（O(1) Seek）；
  * 4. 核心技术点④：Latest-Wins 合并取消 + interrupt_callback 瞬时中断旧读取 + 时间戳量化 (Bucket)；
- * 5. 进阶技巧：avio_alloc_context 缓冲调优 (64~256KB) + fileHash+keyframePts 磁盘二级 WebP 缓存 + 服务端 Trickplay/BIF 优先入口。
+ * 5. AVIO 缓冲调优与 fileHash+keyframePts 磁盘二级 WebP 缓存。
  */
 internal data class NativeSmbRangeOpenResult(
     val ok: Boolean,
@@ -101,10 +101,10 @@ class NativeSmbAvioHandler(
         timeoutSec: Int,
     )
     private external fun nativeClearServerConfigs()
+    private external fun nativeRemoveServerConfig(serverId: String)
     private external fun nativeCancelSession(sessionKey: String)
     private external fun nativeReleaseSession(sessionKey: String)
     private external fun nativeReleaseAllSessions()
-    private external fun nativeGetStatsJson(): String
     private external fun nativeListShares(serverId: String): Array<Any?>
     private external fun nativeListDirectory(serverId: String, relativePath: String): Array<Any?>
     private external fun nativeDownloadToFile(serverId: String, smbPath: String, destPath: String): Array<Any?>
@@ -119,12 +119,11 @@ class NativeSmbAvioHandler(
         compressionMethod: Int,
     ): Array<Any?>
     private external fun nativeReleaseRangeFile(serverId: String, smbPath: String)
-    private external fun nativeGetKeyframeIndex(
+    private external fun nativeProbeDurationMs(
         sessionKey: String,
         serverId: String,
         smbPath: String,
-        maxFrames: Int,
-    ): Array<Any?>
+    ): Long
     private external fun nativeExtractKeyframe(
         sessionKey: String,
         serverId: String,
@@ -141,8 +140,6 @@ class NativeSmbAvioHandler(
     private val sessionGenerations = ConcurrentHashMap<String, AtomicLong>()
     private val nativeZipSources = ConcurrentHashMap<String, NativeZipPageSource>()
 
-    @Volatile
-    private var enabled = false
     @Volatile
     private var bucketMs = 1000
     @Volatile
@@ -231,23 +228,6 @@ class NativeSmbAvioHandler(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "isAvailable" -> {
-                val avail = checkBackendAvailable()
-                Log.d(TAG, "isAvailable -> $avail (libLoaded=$nativeLibLoaded)")
-                result.success(avail)
-            }
-            "setEnabled" -> {
-                enabled = call.argument<Boolean>("enabled") ?: false
-                Log.i(TAG, "setEnabled -> $enabled (available=${checkBackendAvailable()})")
-                if (!enabled && nativeLibLoaded) {
-                    decodePool.execute {
-                        try {
-                            nativeReleaseAllSessions()
-                        } catch (_: Throwable) {}
-                    }
-                }
-                result.success(null)
-            }
             "configure" -> {
                 val blockSizeKb = (call.argument<Number>("blockSizeKb")?.toInt() ?: 512).coerceIn(256, 1024)
                 val maxCacheBlocks = (call.argument<Number>("maxCacheBlocks")?.toInt() ?: 64).coerceIn(8, 256)
@@ -273,6 +253,34 @@ class NativeSmbAvioHandler(
                 }
                 result.success(null)
             }
+            "removeServerConfig" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                if (serverId.isNotEmpty() && nativeLibLoaded) {
+                    decodePool.execute {
+                        try {
+                            nativeRemoveServerConfig(serverId)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "nativeRemoveServerConfig failed id=$serverId: ${t.message}")
+                        }
+                    }
+                }
+                result.success(null)
+            }
+            "clearServerConfigs" -> {
+                if (nativeLibLoaded) {
+                    decodePool.execute {
+                        try {
+                            nativeReleaseAllSessions()
+                            nativeClearServerConfigs()
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "clear native SMB configs failed: ${t.message}")
+                        }
+                        nativeZipSources.clear()
+                        sessionGenerations.clear()
+                    }
+                }
+                result.success(null)
+            }
             "syncSmbConfigs" -> {
                 val list = call.argument<List<Map<String, Any?>>>("configs") ?: emptyList()
                 if (nativeLibLoaded) {
@@ -294,6 +302,28 @@ class NativeSmbAvioHandler(
                 }
                 result.success(null)
             }
+            "probeDuration" -> {
+                val sessionKey = call.argument<String>("sessionKey") ?: ""
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                if (sessionKey.isEmpty() || serverId.isEmpty() || smbPath.isEmpty()) {
+                    result.success(0L)
+                    return
+                }
+                if (!checkBackendAvailable()) {
+                    result.success(0L)
+                    return
+                }
+                decodePool.execute {
+                    val durationMs = try {
+                        nativeProbeDurationMs(sessionKey, serverId, smbPath)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "nativeProbeDurationMs failed: ${t.message}")
+                        0L
+                    }
+                    mainHandler.post { result.success(durationMs) }
+                }
+            }
             "extractKeyframe" -> {
                 val sessionKey = call.argument<String>("sessionKey") ?: ""
                 val serverId = call.argument<String>("serverId") ?: ""
@@ -304,8 +334,8 @@ class NativeSmbAvioHandler(
                 val quality = (call.argument<Number>("quality")?.toInt() ?: 78).coerceIn(30, 95)
                 val useBucket = call.argument<Boolean>("useBucket") ?: true
 
-                if (!enabled || sessionKey.isEmpty() || serverId.isEmpty() || smbPath.isEmpty()) {
-                    result.success(mapOf("ok" to false, "reason" to "disabled_or_invalid_args"))
+                if (sessionKey.isEmpty() || serverId.isEmpty() || smbPath.isEmpty()) {
+                    result.success(mapOf("ok" to false, "reason" to "invalid_args"))
                     return
                 }
 
@@ -435,6 +465,10 @@ class NativeSmbAvioHandler(
             "cancelSession" -> {
                 val sessionKey = call.argument<String>("sessionKey") ?: ""
                 if (sessionKey.isNotEmpty() && nativeLibLoaded) {
+                    // Invalidate tasks that have been queued in decodePool but
+                    // have not entered JNI yet, then interrupt the active C++ read.
+                    sessionGenerations.computeIfAbsent(sessionKey) { AtomicLong(0L) }
+                        .incrementAndGet()
                     try {
                         nativeCancelSession(sessionKey)
                     } catch (_: Throwable) {}
@@ -464,58 +498,7 @@ class NativeSmbAvioHandler(
                     mainHandler.post { result.success(null) }
                 }
             }
-            "getKeyframeIndex" -> {
-                val sessionKey = call.argument<String>("sessionKey") ?: ""
-                val serverId = call.argument<String>("serverId") ?: ""
-                val smbPath = call.argument<String>("smbPath") ?: ""
-                val maxFrames = (call.argument<Number>("maxFrames")?.toInt() ?: 300).coerceIn(2, 2000)
 
-                if (!enabled || sessionKey.isEmpty() || serverId.isEmpty() || smbPath.isEmpty()) {
-                    result.success(mapOf("ok" to false, "reason" to "disabled_or_invalid_args"))
-                    return
-                }
-                if (!checkBackendAvailable()) {
-                    val detail = if (!nativeLibLoaded) {
-                        nativeLoadError ?: "native_lib_not_loaded"
-                    } else {
-                        "compiled_stub_HAVE_LIBSMB2_FFMPEG_0"
-                    }
-                    result.success(mapOf("ok" to false, "reason" to "native_backend_unavailable", "error" to detail))
-                    return
-                }
-
-                decodePool.execute {
-                    try {
-                        val arr = nativeGetKeyframeIndex(sessionKey, serverId, smbPath, maxFrames)
-                        val ok = (arr.getOrNull(0) as? Boolean) ?: false
-                        val error = (arr.getOrNull(1) as? String) ?: ""
-                        val durationMs = (arr.getOrNull(2) as? Long) ?: 0L
-                        val elapsedMs = (arr.getOrNull(3) as? Long) ?: 0L
-                        val rawCount = (arr.getOrNull(4) as? Int) ?: 0
-                        val tsLongs = arr.getOrNull(5) as? LongArray
-                        val tsList = tsLongs?.toList() ?: emptyList()
-
-                        Log.d(TAG, "getKeyframeIndex session=$sessionKey ok=$ok raw=$rawCount sampled=${tsList.size} dur=${durationMs}ms elapsed=${elapsedMs}ms err=$error")
-                        mainHandler.post {
-                            result.success(
-                                mapOf(
-                                    "ok" to ok,
-                                    "error" to error,
-                                    "durationMs" to durationMs,
-                                    "elapsedMs" to elapsedMs,
-                                    "rawCount" to rawCount,
-                                    "timestampsMs" to tsList,
-                                )
-                            )
-                        }
-                    } catch (t: Throwable) {
-                        Log.e(TAG, "getKeyframeIndex exception: ${t.message}", t)
-                        mainHandler.post {
-                            result.success(mapOf("ok" to false, "error" to (t.message ?: "unknown")))
-                        }
-                    }
-                }
-            }
             "listShares" -> {
                 val serverId = call.argument<String>("serverId") ?: ""
                 if (serverId.isEmpty() || !checkBackendAvailable()) {
@@ -715,18 +698,6 @@ class NativeSmbAvioHandler(
                     }
                 }
                 result.success(null)
-            }
-            "getStats" -> {
-                val stats = if (nativeLibLoaded) {
-                    try {
-                        nativeGetStatsJson()
-                    } catch (_: Throwable) {
-                        "{\"available\":false}"
-                    }
-                } else {
-                    "{\"available\":false}"
-                }
-                result.success(stats)
             }
             else -> result.notImplemented()
         }

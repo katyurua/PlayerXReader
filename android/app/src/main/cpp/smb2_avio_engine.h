@@ -74,14 +74,7 @@ struct SmbRangeReadResult {
     std::vector<uint8_t> bytes;
 };
 
-struct KeyframeIndexResult {
-    bool ok = false;
-    std::string error;
-    int64_t duration_ms = 0;
-    int64_t elapsed_ms = 0;
-    int raw_count = 0;
-    std::vector<int64_t> timestamps_ms;
-};
+
 
 struct KeyframeResult {
     bool ok = false;
@@ -153,6 +146,13 @@ public:
     void release_all_sessions();
 
     // 仅解码目标时间点附近关键帧并快速缩放为 RGBA，供 Android Bitmap 编码为 WebP/JPEG
+    // Open/reuse the same AVIO session and return the discovered media duration.
+    int64_t probe_duration_ms(
+        const std::string& session_key,
+        const std::string& server_id,
+        const std::string& smb_path
+    );
+
     KeyframeResult extract_keyframe(
         const std::string& session_key,
         const std::string& server_id,
@@ -162,13 +162,7 @@ public:
         uint64_t generation
     );
 
-    // 直接从已打开 AVFormatContext 容器索引表 (MKV Cues / MP4 stss 等) 读取关键帧时间戳（零全片扫描）
-    KeyframeIndexResult get_keyframe_index(
-        const std::string& session_key,
-        const std::string& server_id,
-        const std::string& smb_path,
-        int max_frames
-    );
+
 
     // 阶段 2：供 Android 原生 HTTP Range 代理与 ZIP 漫画页读取使用。
     SmbRangeOpenResult open_range_file(const std::string& server_id, const std::string& smb_path);
@@ -191,8 +185,6 @@ public:
         const std::string& dest_path
     );
 
-    // 供诊断与调试面板读取的运行时统计
-    std::string get_stats_json() const;
 
     struct Session;
 

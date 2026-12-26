@@ -1,6 +1,7 @@
 #include "smb2_range_reader.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -25,6 +26,10 @@ extern "C" {
 namespace pxr_smb2_avio {
 namespace {
 
+std::atomic<int> g_keyframe_priority_count{0};
+
+#if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+
 std::string normalize_range_path(const std::string& raw) {
     std::string p = raw;
     std::replace(p.begin(), p.end(), '\\', '/');
@@ -36,8 +41,6 @@ std::string make_reader_key(const std::string& server_id, const std::string& sha
                             const std::string& path) {
     return server_id + "\n" + share + "\n" + normalize_range_path(path);
 }
-
-#if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
 
 constexpr size_t kRangeBlockSize = 512U * 1024U;
 constexpr size_t kRingBlockCount = 16U;
@@ -358,6 +361,14 @@ private:
     void schedule_prefetch(int64_t current_block) {
         std::lock_guard<std::mutex> lock(prefetch_mu_);
         if (stop_prefetch_) return;
+        // Preview extraction and playback share the NAS uplink. While AVIO is
+        // seeking/decoding, skip speculative reads; foreground HTTP Range
+        // reads still run normally and continue filling the same ring cache.
+        if (Smb2RangeReaderManager::instance().keyframe_priority_active()) {
+            prefetch_queue_.clear();
+            queued_prefetch_.clear();
+            return;
+        }
         // Drop stale queued reads after a large seek. This keeps the queue
         // bounded and prevents old speculative offsets delaying the new playhead.
         const int64_t first_wanted = current_block + 1;
@@ -387,8 +398,16 @@ private:
             int64_t block_index = -1;
             {
                 std::unique_lock<std::mutex> lock(prefetch_mu_);
-                prefetch_cv_.wait(lock, [this] { return stop_prefetch_ || !prefetch_queue_.empty(); });
+                prefetch_cv_.wait_for(lock, std::chrono::milliseconds(100), [this] {
+                    return stop_prefetch_ ||
+                        (!prefetch_queue_.empty() &&
+                         !Smb2RangeReaderManager::instance().keyframe_priority_active());
+                });
                 if (stop_prefetch_ && prefetch_queue_.empty()) return;
+                if (prefetch_queue_.empty() ||
+                    Smb2RangeReaderManager::instance().keyframe_priority_active()) {
+                    continue;
+                }
                 block_index = prefetch_queue_.front();
                 prefetch_queue_.pop_front();
             }
@@ -711,6 +730,19 @@ void Smb2RangeReaderManager::clear() {
     std::lock_guard<std::mutex> lock(impl_->mu);
     impl_->readers.clear();
 #endif
+}
+
+void Smb2RangeReaderManager::begin_keyframe_priority() {
+    g_keyframe_priority_count.fetch_add(1, std::memory_order_relaxed);
+}
+
+void Smb2RangeReaderManager::end_keyframe_priority() {
+    const int previous = g_keyframe_priority_count.fetch_sub(1, std::memory_order_relaxed);
+    if (previous <= 0) g_keyframe_priority_count.store(0, std::memory_order_relaxed);
+}
+
+bool Smb2RangeReaderManager::keyframe_priority_active() const {
+    return g_keyframe_priority_count.load(std::memory_order_relaxed) > 0;
 }
 
 size_t Smb2RangeReaderManager::active_readers() const {

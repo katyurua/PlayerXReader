@@ -10,7 +10,6 @@
 #include <fcntl.h>
 #include <fstream>
 #include <poll.h>
-#include <sstream>
 
 #if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
 extern "C" {
@@ -42,6 +41,7 @@ inline int64_t now_ms() {
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+#if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
 std::string normalize_smb_path(const std::string& raw) {
     std::string p = raw;
     std::replace(p.begin(), p.end(), '\\', '/');
@@ -50,6 +50,7 @@ std::string normalize_smb_path(const std::string& raw) {
     }
     return p;
 }
+#endif
 
 } // namespace
 
@@ -410,6 +411,12 @@ void Smb2AvioEngine::cancel_session(const std::string& session_key) {
     std::shared_ptr<Session> s;
     {
         std::lock_guard<std::mutex> lock(session_mu_);
+        // Advance the native generation as well as setting the interrupt flag.
+        // This also invalidates an extraction that has entered JNI but is still
+        // waiting for the session I/O mutex.
+        auto [gen_it, inserted] = session_generations_.try_emplace(session_key, 0);
+        (void)inserted;
+        gen_it->second.fetch_add(1, std::memory_order_relaxed);
         auto it = sessions_.find(session_key);
         if (it != sessions_.end()) s = it->second;
     }
@@ -475,6 +482,7 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
     (void)cfg;
     (void)smb_path;
     (void)opts;
+    (void)out_err;
     return nullptr;
 #else
     auto s = std::make_shared<Session>();
@@ -671,6 +679,49 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
 #endif
 }
 
+int64_t Smb2AvioEngine::probe_duration_ms(
+    const std::string& session_key,
+    const std::string& server_id,
+    const std::string& smb_path
+) {
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)session_key;
+    (void)server_id;
+    (void)smb_path;
+    return 0;
+#else
+    SmbServerConfig cfg;
+    EngineOptions opts;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        const auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) return 0;
+        cfg = it->second;
+        opts = options_;
+    }
+
+    // Duration probing and frame extraction share one reusable AVIO session.
+    // This avoids a separate FFprobe/HTTP request reopening and probing the
+    // same remote container before every first thumbnail.
+    auto& range_manager = Smb2RangeReaderManager::instance();
+    range_manager.begin_keyframe_priority();
+    struct DurationProbePriorityGuard {
+        Smb2RangeReaderManager& manager;
+        ~DurationProbePriorityGuard() { manager.end_keyframe_priority(); }
+    } priority_guard{range_manager};
+
+    std::string open_err;
+    auto session = get_or_create_session(session_key, cfg, smb_path, opts, &open_err);
+    if (!session) {
+        LOGW("probe_duration_ms failed session=%s: %s", session_key.c_str(),
+             open_err.empty() ? "unable to open AVIO session" : open_err.c_str());
+        return 0;
+    }
+    std::lock_guard<std::mutex> io_lock(session->io_mu);
+    return std::max<int64_t>(0, session->duration_ms);
+#endif
+}
+
 KeyframeResult Smb2AvioEngine::extract_keyframe(
     const std::string& session_key,
     const std::string& server_id,
@@ -708,11 +759,23 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
         opts = options_;
     }
 
+    // Prioritize seek-preview I/O over speculative playback read-ahead.
+    // RangeReader continues to serve demanded HTTP ranges, but pauses its
+    // background prefetch until this extraction completes.
+    auto& range_manager = Smb2RangeReaderManager::instance();
+    range_manager.begin_keyframe_priority();
+    struct KeyframePriorityGuard {
+        Smb2RangeReaderManager& manager;
+        ~KeyframePriorityGuard() { manager.end_keyframe_priority(); }
+    } priority_guard{range_manager};
+
     // 核心技术点④：Latest-Wins 记录最新请求代际并中断上一条阻塞中的读取
     uint64_t effective_gen = generation;
     {
         std::lock_guard<std::mutex> lock(session_mu_);
-        auto& gen_ref = session_generations_[session_key];
+        auto [gen_it, inserted] = session_generations_.try_emplace(session_key, 0);
+        (void)inserted;
+        auto& gen_ref = gen_it->second;
         if (effective_gen == 0) {
             effective_gen = gen_ref.fetch_add(1) + 1;
         } else {
@@ -772,28 +835,15 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
     const int64_t target_pts = stream_start_pts +
         av_rescale_q(clamped_ms, {1, 1000}, vst->time_base);
 
-    // First try the fast indexed seek, then ask the demuxer for a bounded
-    // backward seek. Never continue decoding from the previous read cursor if
-    // both seeks fail: on a fresh session that cursor is usually byte/time 0,
-    // which silently produces a plausible but incorrect head thumbnail.
-    int seek_ret = av_seek_frame(
+    // Keep the measured fast path: one indexed backward seek per preview.
+    // On failure, fail this request rather than decoding from the old cursor
+    // (which can silently return a frame from the file head).
+    const int seek_ret = av_seek_frame(
         s->fmt_ctx,
         s->video_stream_index,
         target_pts,
         AVSEEK_FLAG_BACKWARD
     );
-    if (seek_ret < 0) {
-        LOGW("av_seek_frame failed; try avformat_seek_file targetMs=%lld",
-             static_cast<long long>(clamped_ms));
-        seek_ret = avformat_seek_file(
-            s->fmt_ctx,
-            s->video_stream_index,
-            INT64_MIN,
-            target_pts,
-            target_pts,
-            AVSEEK_FLAG_BACKWARD
-        );
-    }
     if (seek_ret < 0) {
         char errbuf[128]{0};
         av_strerror(seek_ret, errbuf, sizeof(errbuf));
@@ -868,17 +918,11 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
                 {1, 1000}
             );
 
-            // A successful demuxer seek can still land at the beginning for
-            // malformed/missing indexes. Reject a frame that is implausibly
-            // far before the requested position instead of caching it as the
-            // requested midpoint. The normal keyframe interval is far below
-            // this guard; unusual files fall through to another extractor.
-            const int64_t allowed_lag_ms = std::min<int64_t>(
-                30000,
-                std::max<int64_t>(3000, clamped_ms / 4)
-            );
-            if (clamped_ms > 0 && selected_frame_ms + allowed_lag_ms < clamped_ms) {
-                res.error = "seek landed too early (frameMs=" +
+            // Guard only the unmistakable file-head regression. Do not reject
+            // ordinary long-GOP files merely because their preceding keyframe
+            // is several seconds before the requested timestamp.
+            if (clamped_ms >= 10000 && selected_frame_ms < 1000) {
+                res.error = "seek returned file-head frame (frameMs=" +
                     std::to_string(selected_frame_ms) + ", targetMs=" +
                     std::to_string(clamped_ms) + ")";
                 LOGW("%s", res.error.c_str());
@@ -962,129 +1006,6 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
     return res;
 #endif
 }
-
-KeyframeIndexResult Smb2AvioEngine::get_keyframe_index(
-    const std::string& session_key,
-    const std::string& server_id,
-    const std::string& smb_path,
-    int max_frames
-) {
-    KeyframeIndexResult res;
-    const int64_t t0 = now_ms();
-
-#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
-    (void)session_key;
-    (void)server_id;
-    (void)smb_path;
-    (void)max_frames;
-    res.error = "libsmb2/FFmpeg prebuilt libraries not bundled";
-    res.elapsed_ms = now_ms() - t0;
-    return res;
-#else
-    SmbServerConfig cfg;
-    EngineOptions opts;
-    {
-        std::lock_guard<std::mutex> lock(config_mu_);
-        auto it = server_configs_.find(server_id);
-        if (it == server_configs_.end()) {
-            res.error = "SMB server config not synced: " + server_id;
-            res.elapsed_ms = now_ms() - t0;
-            return res;
-        }
-        cfg = it->second;
-        opts = options_;
-    }
-
-    std::string open_err;
-    auto s = get_or_create_session(session_key, cfg, smb_path, opts, &open_err);
-    if (!s) {
-        res.error = open_err.empty() ? "Failed to open dedicated SMB2 AVIO session" : open_err;
-        res.elapsed_ms = now_ms() - t0;
-        return res;
-    }
-
-    std::lock_guard<std::mutex> io_lock(s->io_mu);
-    if (!s->fmt_ctx || s->video_stream_index < 0 ||
-        s->video_stream_index >= static_cast<int>(s->fmt_ctx->nb_streams)) {
-        res.error = "Invalid AVFormatContext or video stream";
-        res.elapsed_ms = now_ms() - t0;
-        return res;
-    }
-
-    s->cancel_flag.store(false, std::memory_order_relaxed);
-    AVStream* vst = s->fmt_ctx->streams[s->video_stream_index];
-    res.duration_ms = s->duration_ms;
-
-    int nb_entries = avformat_index_get_entries_count(vst);
-    if (nb_entries < 2) {
-        // 部分容器（如 MKV）仅在首次 Seek 时懒加载尾部 Cues 索引，触发一次轻量 Seek(0)
-        av_seek_frame(s->fmt_ctx, s->video_stream_index, 0, AVSEEK_FLAG_BACKWARD);
-        nb_entries = avformat_index_get_entries_count(vst);
-    }
-
-    res.raw_count = nb_entries;
-    std::vector<int64_t> raw_ms;
-    if (nb_entries > 0) {
-        raw_ms.reserve(static_cast<size_t>(nb_entries));
-        const int64_t max_allowed_ms = s->duration_ms > 0 ? (s->duration_ms + 2000) : INT64_MAX;
-        for (int i = 0; i < nb_entries; ++i) {
-            const AVIndexEntry* entry = avformat_index_get_entry(vst, i);
-            if (!entry) continue;
-            if ((entry->flags & AVINDEX_KEYFRAME) == 0) continue;
-            if (entry->timestamp == AV_NOPTS_VALUE) continue;
-            const int64_t ms = av_rescale_q(entry->timestamp, vst->time_base, {1, 1000});
-            if (ms >= 0 && ms <= max_allowed_ms) {
-                raw_ms.push_back(ms);
-            }
-        }
-    }
-
-    if (raw_ms.size() < 2) {
-        res.error = "Container index has fewer than 2 keyframes (rawEntries=" + std::to_string(nb_entries) +
-                    ", keyEntries=" + std::to_string(raw_ms.size()) + ")";
-        res.elapsed_ms = now_ms() - t0;
-        LOGW("get_keyframe_index empty session=%s rawEntries=%d keyEntries=%zu elapsed=%lldms",
-             session_key.c_str(), nb_entries, raw_ms.size(), static_cast<long long>(res.elapsed_ms));
-        return res;
-    }
-
-    std::sort(raw_ms.begin(), raw_ms.end());
-    std::vector<int64_t> dedup;
-    dedup.reserve(raw_ms.size());
-    for (int64_t ms : raw_ms) {
-        if (dedup.empty() || ms - dedup.back() >= 200) {
-            dedup.push_back(ms);
-        }
-    }
-
-    if (dedup.size() < 2) {
-        res.error = "Container index has fewer than 2 unique keyframes after dedup";
-        res.elapsed_ms = now_ms() - t0;
-        return res;
-    }
-
-    const int limit = std::max(2, max_frames);
-    if (static_cast<int>(dedup.size()) <= limit) {
-        res.timestamps_ms = std::move(dedup);
-    } else {
-        res.timestamps_ms.reserve(static_cast<size_t>(limit));
-        const double span = static_cast<double>(dedup.size() - 1);
-        const double denom = static_cast<double>(limit - 1);
-        for (int i = 0; i < limit; ++i) {
-            const size_t pos = static_cast<size_t>(std::lround(i * span / denom));
-            res.timestamps_ms.push_back(dedup[std::min(pos, dedup.size() - 1)]);
-        }
-    }
-
-    res.ok = true;
-    res.elapsed_ms = now_ms() - t0;
-    LOGI("get_keyframe_index OK session=%s rawEntries=%d uniqueKeys=%zu sampled=%zu dur=%lldms elapsed=%lldms",
-         session_key.c_str(), nb_entries, dedup.size(), res.timestamps_ms.size(),
-         static_cast<long long>(res.duration_ms), static_cast<long long>(res.elapsed_ms));
-    return res;
-#endif
-}
-
 
 #if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
 namespace {
@@ -1500,32 +1421,5 @@ SmbDownloadResult Smb2AvioEngine::download_to_file(
 #endif
 }
 
-std::string Smb2AvioEngine::get_stats_json() const {
-    std::ostringstream oss;
-    oss << "{";
-    oss << "\"available\":" << (is_available() ? "true" : "false") << ",";
-    {
-        std::lock_guard<std::mutex> lock(session_mu_);
-        oss << "\"activeSessions\":" << sessions_.size() << ",";
-        int64_t total_hits = 0;
-        int64_t total_misses = 0;
-        int64_t total_bytes = 0;
-        size_t total_blocks = 0;
-        for (const auto& kv : sessions_) {
-            total_bytes += kv.second->bytes_read_smb.load();
-            if (kv.second->block_cache) {
-                total_hits += kv.second->block_cache->hits();
-                total_misses += kv.second->block_cache->misses();
-                total_blocks += kv.second->block_cache->cached_blocks();
-            }
-        }
-        oss << "\"cacheHits\":" << total_hits << ",";
-        oss << "\"cacheMisses\":" << total_misses << ",";
-        oss << "\"cachedBlocks\":" << total_blocks << ",";
-        oss << "\"smbBytesRead\":" << total_bytes;
-    }
-    oss << "}";
-    return oss.str();
-}
 
 } // namespace pxr_smb2_avio

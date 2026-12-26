@@ -1,90 +1,49 @@
-import 'package:dart_smb2/dart_smb2.dart';
+import 'dart:async';
+
 import '../models/browser_item.dart';
 import '../models/smb_server.dart';
-import '../models/smb_settings.dart';
-import 'smb2_avio_service.dart';
+import 'smb2_native_config_service.dart';
+import 'smb2_native_fs_service.dart';
+import 'smb_config_registry.dart';
 
+/// SMB façade. All SMB transport and filesystem operations are performed by
+/// the Android JNI libsmb2 backend; Dart only owns configuration and models.
 class SmbService {
   SmbService._();
   static final SmbService instance = SmbService._();
 
-  final Map<String, Smb2Pool> _pools = {};
-  final Map<String, SmbServerConfig> _configs = {};
+  final SmbConfigRegistry _registry = SmbConfigRegistry.instance;
 
-  Future<Smb2Pool> getPool(SmbServerConfig config) async {
-    _configs[config.id] = config;
-    // Keep the native backend credentials/config in sync even when Phase 1
-    // directory browsing is disabled and the Dart SMB client is used as fallback.
-    await Smb2AvioService.instance.syncServerConfig(config);
-    final existing = _pools[config.id];
-    if (existing != null) return existing;
-
-    final smbSettings = await SmbSettings.load();
-    final hostWithPort =
-        config.port == 445 ? config.host : '${config.host}:${config.port}';
-    final pool = await Smb2Pool.connect(
-      host: hostWithPort,
-      share: config.share,
-      user: config.username.isEmpty ? 'guest' : config.username,
-      password: config.password,
-      domain: config.domain.isEmpty ? null : config.domain,
-      seal: config.requireEncryption || smbSettings.defaultSeal,
-      workers: smbSettings.workers,
-      timeout: Duration(seconds: smbSettings.timeoutSeconds),
-    );
-    _pools[config.id] = pool;
-    _configs[config.id] = config;
-    return pool;
+  void registerConfig(SmbServerConfig config) {
+    _registry.register(config);
+    // Native configs are idempotently upserted by the C++ engine.
+    unawaited(Smb2NativeConfigService.instance.syncServerConfig(config));
   }
 
-  Smb2Pool? getCachedPool(String serverId) => _pools[serverId];
-  SmbServerConfig? getConfig(String serverId) => _configs[serverId];
+  SmbServerConfig? getConfig(String serverId) => _registry.get(serverId);
 
   Future<List<String>> listShares(SmbServerConfig config) async {
-    _configs[config.id] = config;
-    final nativeShares = await Smb2AvioService.instance.listSharesNative(config);
-    if (nativeShares != null) return nativeShares;
-    final hostWithPort =
-        config.port == 445 ? config.host : '${config.host}:${config.port}';
-    final shares = await Smb2Pool.listSharesOn(
-      host: hostWithPort,
-      user: config.username.isEmpty ? 'guest' : config.username,
-      password: config.password,
-      domain: config.domain.isEmpty ? null : config.domain,
-    );
-    return shares
-        .where((s) => !s.name.endsWith(r'$'))
-        .map((s) => s.name)
-        .toList();
+    registerConfig(config);
+    final shares = await Smb2NativeFsService.instance.listShares(config);
+    if (shares == null) {
+      throw StateError('Native libsmb2 listShares failed for ${config.host}');
+    }
+    return shares;
   }
 
   Future<List<BrowserItem>> listDirectory(
     SmbServerConfig config,
     String relativePath,
   ) async {
-    _configs[config.id] = config;
-    final nativeItems =
-        await Smb2AvioService.instance.listDirectoryNative(config, relativePath);
-    if (nativeItems != null) return nativeItems;
-    final pool = await getPool(config);
-    final entries = await pool.listDirectory(relativePath);
-    final items = <BrowserItem>[];
-    for (final entry in entries) {
-      if (entry.name == '.' || entry.name == '..') continue;
-      final childPath =
-          relativePath.isEmpty ? entry.name : '$relativePath/${entry.name}';
-      final item = BrowserItem(
-        name: entry.name,
-        path: childPath,
-        isDirectory: entry.isDirectory,
-        size: entry.size,
-        modified: entry.stat.modified,
-        sourceType: MediaSourceType.smb,
-        smbServerId: config.id,
+    registerConfig(config);
+    final items = await Smb2NativeFsService.instance.listDirectory(
+      config,
+      relativePath,
+    );
+    if (items == null) {
+      throw StateError(
+        'Native libsmb2 listDirectory failed for ${config.host}/$relativePath',
       );
-      if (item.isVisibleInBrowser) {
-        items.add(item);
-      }
     }
     return items;
   }
@@ -95,35 +54,24 @@ class SmbService {
     String destPath, {
     void Function(int received, int total)? onProgress,
   }) async {
-    final cfg = _configs[serverId];
-    if (cfg != null) {
-      final ok = await Smb2AvioService.instance.downloadToFileNative(
-        cfg,
-        smbPath,
-        destPath,
-        onProgress: onProgress,
-      );
-      if (ok) return;
-    }
-    final pool = _pools[serverId] ?? (cfg != null ? await getPool(cfg) : null);
-    if (pool == null) throw StateError('SMB not connected');
-    await pool.downloadToFile(smbPath, destPath, onProgress: onProgress);
+    final config = _registry.get(serverId);
+    if (config == null) throw StateError('SMB server config not registered: $serverId');
+    final ok = await Smb2NativeFsService.instance.downloadToFile(
+      config,
+      smbPath,
+      destPath,
+      onProgress: onProgress,
+    );
+    if (!ok) throw StateError('Native libsmb2 download failed: $smbPath');
   }
 
   Future<void> disconnect(String serverId) async {
-    final pool = _pools.remove(serverId);
-    _configs.remove(serverId);
-    if (pool != null) {
-      await pool.disconnect();
-    }
+    _registry.remove(serverId);
+    await Smb2NativeConfigService.instance.removeServerConfig(serverId);
   }
 
   Future<void> disconnectAll() async {
-    final pools = _pools.values.toList();
-    _pools.clear();
-    _configs.clear();
-    for (final pool in pools) {
-      await pool.disconnect();
-    }
+    _registry.clear();
+    await Smb2NativeConfigService.instance.clearServerConfigs();
   }
 }

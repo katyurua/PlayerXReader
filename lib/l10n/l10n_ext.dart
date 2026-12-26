@@ -200,31 +200,3 @@ extension GestureActionL10n on GestureAction {
     }
   }
 }
-
-extension SeekPreviewEngineL10n on SeekPreviewEngine {
-  String l10nTitle(AppLocalizations l) {
-    switch (this) {
-      case SeekPreviewEngine.ffmpeg:
-        return l.seekEngineFfmpeg;
-      case SeekPreviewEngine.nativeRetriever:
-        return l.seekEngineNative;
-      case SeekPreviewEngine.ffmpegHybrid:
-        return l.seekEngineFfmpegHybrid;
-      case SeekPreviewEngine.nativeHybrid:
-        return l.seekEngineNativeHybrid;
-    }
-  }
-
-  String l10nDesc(AppLocalizations l) {
-    switch (this) {
-      case SeekPreviewEngine.ffmpeg:
-        return l.seekEngineFfmpegDesc;
-      case SeekPreviewEngine.nativeRetriever:
-        return l.seekEngineNativeDesc;
-      case SeekPreviewEngine.ffmpegHybrid:
-        return l.seekEngineFfmpegHybridDesc;
-      case SeekPreviewEngine.nativeHybrid:
-        return l.seekEngineNativeHybridDesc;
-    }
-  }
-}
