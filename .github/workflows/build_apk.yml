@@ -29,6 +29,31 @@ jobs:
           channel: 'stable'
           cache: true
       - uses: gradle/actions/setup-gradle@v4
+      - name: Cache prebuilt libsmb2 + minimal FFmpeg
+        id: cache-smb2-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: android/app/src/main/cpp/prebuilt
+          key: smb2-ffmpeg-n7.1-static-v1-${{ hashFiles('android/scripts/build_libsmb2_ffmpeg_android.sh') }}
+      - name: Build libsmb2 + minimal FFmpeg (NDK static libs)
+        if: steps.cache-smb2-ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm pkg-config make cmake ninja-build
+          chmod +x android/scripts/build_libsmb2_ffmpeg_android.sh
+          bash android/scripts/build_libsmb2_ffmpeg_android.sh arm64-v8a
+          bash android/scripts/build_libsmb2_ffmpeg_android.sh armeabi-v7a
+          rm -rf android/.build_smb2_ffmpeg_*
+      - name: Verify prebuilt native libraries
+        run: |
+          for abi in arm64-v8a armeabi-v7a; do
+            dir="android/app/src/main/cpp/prebuilt/${abi}/lib"
+            for lib in libsmb2.a libavformat.a libavcodec.a libavutil.a libswscale.a; do
+              test -f "${dir}/${lib}" || (echo "MISSING: ${dir}/${lib}" && exit 1)
+            done
+            echo "=== Verified ${abi} ==="
+            ls -lh "${dir}"/*.a
+          done
       - run: flutter pub get
       - run: flutter build apk --release --split-per-abi --android-skip-build-dependency-validation
       - name: Prepare Release Metadata & Rename APKs
