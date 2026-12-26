@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <arpa/inet.h>
 #include <cctype>
@@ -371,15 +372,10 @@ static int http_loopback_read_range(
     }
 
     const uint64_t end = length > 0 ? (offset + length - 1) : offset;
-    std::string req = "GET " + session->http_target + " HTTP/1.1
-"
-                      "Host: " + session->http_host + ":" + std::to_string(session->http_port) + "
-"
-                      "Range: bytes=" + std::to_string(offset) + "-" + std::to_string(end) + "
-"
-                      "Connection: close
-
-";
+    std::string req = "GET " + session->http_target + " HTTP/1.1\r\n"
+                      "Host: " + session->http_host + ":" + std::to_string(session->http_port) + "\r\n"
+                      "Range: bytes=" + std::to_string(offset) + "-" + std::to_string(end) + "\r\n"
+                      "Connection: close\r\n\r\n";
 
     size_t sent = 0;
     while (sent < req.size()) {
@@ -441,9 +437,7 @@ static int http_loopback_read_range(
             return -1;
         }
         header_buf.append(reinterpret_cast<const char*>(tmp), static_cast<size_t>(n));
-        header_end = header_buf.find("
-
-");
+        header_end = header_buf.find("\r\n\r\n");
         if (header_end != std::string::npos) {
             leftover_off = header_end + 4;
             leftover_len = header_buf.size() - leftover_off;
@@ -455,8 +449,7 @@ static int http_loopback_read_range(
     }
 
     const std::string headers = header_buf.substr(0, header_end);
-    const size_t first_nl = headers.find("
-");
+    const size_t first_nl = headers.find("\r\n");
     const std::string status_line = first_nl == std::string::npos ? headers : headers.substr(0, first_nl);
     int status_code = 0;
     const size_t sp = status_line.find(' ');
@@ -474,8 +467,7 @@ static int http_loopback_read_range(
         const std::string low = to_lower_ascii(headers);
         const size_t cr_pos = low.find("content-range:");
         if (cr_pos != std::string::npos) {
-            const size_t cr_end = headers.find("
-", cr_pos);
+            const size_t cr_end = headers.find("\r\n", cr_pos);
             const std::string line = headers.substr(cr_pos, cr_end - cr_pos);
             const size_t slash = line.rfind('/');
             if (slash != std::string::npos) {
@@ -488,8 +480,7 @@ static int http_loopback_read_range(
         } else if (status_code == 200) {
             const size_t cl_pos = low.find("content-length:");
             if (cl_pos != std::string::npos) {
-                const size_t cl_end = headers.find("
-", cl_pos);
+                const size_t cl_end = headers.find("\r\n", cl_pos);
                 const int64_t cl_val = std::strtoll(headers.c_str() + cl_pos + 15, nullptr, 10);
                 if (cl_val > 0 && cl_end > cl_pos) *out_total_size = cl_val;
             }
