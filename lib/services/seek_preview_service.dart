@@ -506,7 +506,7 @@ class SeekPreviewService {
           'FFprobe 关键帧索引超时(${timeoutSec}s, $itemName, session=$pid)，取消并回退至固定间隔',
         );
         if (pid != null) {
-          unawaited(FFprobeKit.cancel(pid).catchError((_) {}));
+          unawaited(FFmpegKit.cancel(pid).catchError((_) {}));
         }
         finish(null);
       });
@@ -602,7 +602,7 @@ class SeekPreviewService {
       probeSessionId = session.getSessionId();
       _activeProbeSessionId = probeSessionId;
       if (completer.isCompleted && probeSessionId != null) {
-        unawaited(FFprobeKit.cancel(probeSessionId).catchError((_) {}));
+        unawaited(FFmpegKit.cancel(probeSessionId).catchError((_) {}));
         _activeProbeSessionId = null;
       }
       return await completer.future;
@@ -1643,7 +1643,7 @@ class SeekPreviewService {
       final activePid = _activeProbeSessionId;
       _activeProbeSessionId = null;
       if (activePid != null) {
-        await FFprobeKit.cancel(activePid).catchError((_) {});
+        await FFmpegKit.cancel(activePid).catchError((_) {});
       }
       try {
         final tmp = await getTemporaryDirectory();
