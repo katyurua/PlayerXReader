@@ -124,7 +124,8 @@ private:
         const std::string& session_key,
         const SmbServerConfig& cfg,
         const std::string& smb_path,
-        const EngineOptions& opts
+        const EngineOptions& opts,
+        std::string* out_err = nullptr
     );
 
     mutable std::mutex config_mu_;

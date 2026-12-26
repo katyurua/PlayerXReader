@@ -190,7 +190,7 @@ class Smb2AvioService {
         if (!cancelled) {
           AppLogger.instance.log(
             'SMB2_AVIO',
-            '关键帧提取未命中(${item.name} @${targetMs}ms, bucket=${_bucketMs}ms): reason=${res?['reason'] ?? res?['error'] ?? 'unknown'}',
+            '关键帧提取未命中(${item.name} @${targetMs}ms, bucket=${_bucketMs}ms): reason=${res?['reason'] ?? '-'} err=${res?['error'] ?? '-'}',
           );
         }
         return null;

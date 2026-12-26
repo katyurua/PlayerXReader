@@ -435,7 +435,8 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
     const std::string& session_key,
     const SmbServerConfig& cfg,
     const std::string& smb_path,
-    const EngineOptions& opts
+    const EngineOptions& opts,
+    std::string* out_err
 ) {
     {
         std::lock_guard<std::mutex> lock(session_mu_);
@@ -457,9 +458,14 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
     s->smb_path = smb_path;
 
     const int64_t t0 = now_ms();
+    auto set_err = [&](const std::string& msg) {
+        if (out_err) *out_err = msg;
+    };
+
     s->smb2 = smb2_init_context();
     if (!s->smb2) {
         LOGE("smb2_init_context failed for session=%s", session_key.c_str());
+        set_err("smb2_init_context failed");
         return nullptr;
     }
 
@@ -481,15 +487,19 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
     }
     const char* share_user = cfg.username.empty() ? nullptr : cfg.username.c_str();
     if (smb2_connect_share(s->smb2, server_addr.c_str(), cfg.share.c_str(), share_user) < 0) {
+        const char* e = smb2_get_error(s->smb2);
         LOGE("smb2_connect_share failed (%s/%s): %s",
-             server_addr.c_str(), cfg.share.c_str(), smb2_get_error(s->smb2));
+             server_addr.c_str(), cfg.share.c_str(), e ? e : "unknown");
+        set_err(std::string("smb2_connect_share failed (") + server_addr + "/" + cfg.share + "): " + (e ? e : "unknown"));
         return nullptr;
     }
 
     const std::string norm_path = normalize_smb_path(smb_path);
     s->smb2_handle = smb2_open(s->smb2, norm_path.c_str(), O_RDONLY);
     if (!s->smb2_handle) {
-        LOGE("smb2_open failed (%s): %s", norm_path.c_str(), smb2_get_error(s->smb2));
+        const char* e = smb2_get_error(s->smb2);
+        LOGE("smb2_open failed (%s): %s", norm_path.c_str(), e ? e : "unknown");
+        set_err(std::string("smb2_open failed (") + norm_path + "): " + (e ? e : "unknown"));
         return nullptr;
     }
 
@@ -548,6 +558,7 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
         char errbuf[128]{0};
         av_strerror(ret, errbuf, sizeof(errbuf));
         LOGE("avformat_open_input failed (%s): %s", norm_path.c_str(), errbuf);
+        set_err(std::string("avformat_open_input failed: ") + errbuf);
         s->fmt_ctx = nullptr; // already freed on failure
         return nullptr;
     }
@@ -562,6 +573,7 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
     s->video_stream_index = av_find_best_stream(s->fmt_ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     if (s->video_stream_index < 0) {
         LOGE("No video stream found in %s", norm_path.c_str());
+        set_err("No video stream found");
         return nullptr;
     }
 
@@ -582,6 +594,7 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
     const AVCodec* decoder = avcodec_find_decoder(vst->codecpar->codec_id);
     if (!decoder) {
         LOGE("Decoder not found for codec_id=%d", vst->codecpar->codec_id);
+        set_err("Decoder not found for codec_id=" + std::to_string(vst->codecpar->codec_id));
         return nullptr;
     }
 
@@ -590,15 +603,20 @@ std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
     if (avcodec_parameters_to_context(s->codec_ctx, vst->codecpar) < 0) return nullptr;
 
     // 核心技术点①：强制仅解码关键帧（丢弃所有非 I 帧）+ 轻量线程数
+    // 保留 skip_idct=AVDISCARD_DEFAULT 避免部分解码器异常丢弃 I 帧块
     s->codec_ctx->skip_frame = AVDISCARD_NONKEY;
     s->codec_ctx->skip_loop_filter = AVDISCARD_ALL;
-    s->codec_ctx->skip_idct = AVDISCARD_NONKEY;
+    s->codec_ctx->skip_idct = AVDISCARD_DEFAULT;
     // 性能优化：单帧 I 帧预览使用切片级多线程 (FF_THREAD_SLICE)，避免帧级流水线延迟
     s->codec_ctx->thread_type = FF_THREAD_SLICE;
     s->codec_ctx->thread_count = opts.decode_threads;
 
-    if (avcodec_open2(s->codec_ctx, decoder, nullptr) < 0) {
-        LOGE("avcodec_open2 failed for %s", decoder->name);
+    const int open_codec_ret = avcodec_open2(s->codec_ctx, decoder, nullptr);
+    if (open_codec_ret < 0) {
+        char errbuf[128]{0};
+        av_strerror(open_codec_ret, errbuf, sizeof(errbuf));
+        LOGE("avcodec_open2 failed for %s: %s", decoder->name, errbuf);
+        set_err(std::string("avcodec_open2 failed (") + decoder->name + "): " + errbuf);
         return nullptr;
     }
     s->reusable_pkt = av_packet_alloc();
@@ -682,9 +700,10 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
         }
     }
 
-    auto s = get_or_create_session(session_key, cfg, smb_path, opts);
+    std::string open_err;
+    auto s = get_or_create_session(session_key, cfg, smb_path, opts, &open_err);
     if (!s) {
-        res.error = "Failed to open dedicated SMB2 AVIO session";
+        res.error = open_err.empty() ? "Failed to open dedicated SMB2 AVIO session" : open_err;
         res.elapsed_ms = now_ms() - t0;
         return res;
     }
@@ -729,26 +748,53 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
     av_frame_unref(frame);
     bool got_frame = false;
 
+    int key_pkts_seen = 0;
     while (!s->cancel_flag.load(std::memory_order_relaxed)) {
         const int r = av_read_frame(s->fmt_ctx, pkt);
         if (r < 0) {
             if (r == AVERROR_EXIT || s->cancel_flag.load(std::memory_order_relaxed)) {
                 res.cancelled = true;
                 res.error = "Interrupted by newer seek request";
+            } else if (r != AVERROR_EOF) {
+                char errbuf[128]{0};
+                av_strerror(r, errbuf, sizeof(errbuf));
+                res.error = std::string("av_read_frame failed: ") + errbuf;
             }
             break;
         }
         if (pkt->stream_index == s->video_stream_index && (pkt->flags & AV_PKT_FLAG_KEY)) {
-            if (avcodec_send_packet(s->codec_ctx, pkt) == 0) {
-                const int fr = avcodec_receive_frame(s->codec_ctx, frame);
+            key_pkts_seen++;
+            const int sr = avcodec_send_packet(s->codec_ctx, pkt);
+            if (sr == 0 || sr == AVERROR(EAGAIN)) {
+                int fr = avcodec_receive_frame(s->codec_ctx, frame);
                 if (fr == 0) {
                     got_frame = true;
                     av_packet_unref(pkt);
                     break;
                 }
+                if (fr == AVERROR(EAGAIN)) {
+                    // H.264/HEVC/AV1 等含重排缓冲的解码器首帧常返回 EAGAIN，立即 flush 拉出已解码 I 帧
+                    avcodec_send_packet(s->codec_ctx, nullptr);
+                    while (true) {
+                        fr = avcodec_receive_frame(s->codec_ctx, frame);
+                        if (fr == 0) {
+                            got_frame = true;
+                            break;
+                        }
+                        if (fr != AVERROR(EAGAIN)) break;
+                    }
+                    avcodec_flush_buffers(s->codec_ctx);
+                    if (got_frame) {
+                        av_packet_unref(pkt);
+                        break;
+                    }
+                }
             }
         }
         av_packet_unref(pkt);
+    }
+    if (!got_frame && !res.cancelled && res.error.empty()) {
+        res.error = "No keyframe decoded at target timestamp (keyPktsSeen=" + std::to_string(key_pkts_seen) + ")";
     }
 
     if (got_frame && frame->width > 0 && frame->height > 0) {

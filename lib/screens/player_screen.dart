@@ -319,7 +319,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Future<void> _initAndOpen() async {
     ThumbnailService.instance.setPlaybackPaused(true);
     final gs = await GestureSettings.load();
-    final ps = await PlaybackSettings.load();
+    final ps = await PlaybackSettings.load(forceRefresh: true);
     final savedHwdec = await AppDatabase.instance.getKv('player_hwdec_v1');
     final savedLoop = await AppDatabase.instance.getKv('player_loop_mode_v1');
     PlayLoopMode initLoop = PlayLoopMode.listLoop;
