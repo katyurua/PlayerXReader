@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <sstream>
 
 #if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG

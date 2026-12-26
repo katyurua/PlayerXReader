@@ -115,11 +115,12 @@ public:
     // 供诊断与调试面板读取的运行时统计
     std::string get_stats_json() const;
 
+    struct Session;
+
 private:
     Smb2AvioEngine() = default;
     ~Smb2AvioEngine();
 
-    struct Session;
     std::shared_ptr<Session> get_or_create_session(
         const std::string& session_key,
         const SmbServerConfig& cfg,
