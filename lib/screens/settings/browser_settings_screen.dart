@@ -411,18 +411,6 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                       ),
                       const Divider(height: 1),
                       SwitchListTile(
-                        secondary: const Icon(Icons.storage_rounded, color: Colors.amber),
-                        title: Text(context.l10n.expThumbSmbDirectTitle),
-                        subtitle: Text(context.l10n.expThumbSmbDirectSub),
-                        value: _settings.expThumbSmbDirect,
-                        onChanged: (v) async {
-                          final next = _settings.copyWith(expThumbSmbDirect: v);
-                          ThumbnailService.instance.syncExpOptions(next);
-                          await _update(next);
-                        },
-                      ),
-                      const Divider(height: 1),
-                      SwitchListTile(
                         secondary: const Icon(Icons.flash_on_rounded, color: Colors.amber),
                         title: Text(context.l10n.expThumbFastHeadTitle),
                         subtitle: Text(context.l10n.expThumbFastHeadSub),

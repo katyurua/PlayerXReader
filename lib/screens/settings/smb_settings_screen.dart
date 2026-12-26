@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../models/smb_settings.dart';
 import '../../services/smb_service.dart';
+import '../../services/smb2_avio_service.dart';
 import '../../services/smb_stream_proxy.dart';
 
 class SmbSettingsScreen extends StatefulWidget {
@@ -212,11 +213,72 @@ class _SmbSettingsScreenState extends State<SmbSettingsScreen> {
                     children: [
                       SwitchListTile(
                         secondary: const Icon(Icons.science_rounded, color: Colors.amber),
-                        title: Text(context.l10n.expNativeSmbTitle),
-                        subtitle: Text(context.l10n.expNativeSmbSub),
-                        value: _settings.expNativeSmbEnabled,
-                        onChanged: (v) => _update(_settings.copyWith(expNativeSmbEnabled: v)),
+                        title: Text(context.l10n.expLibsmb2AvioTitle),
+                        subtitle: Text(context.l10n.expLibsmb2AvioSub),
+                        value: _settings.expLibsmb2AvioEnabled,
+                        onChanged: (v) => _update(_settings.copyWith(expLibsmb2AvioEnabled: v)),
                       ),
+                      if (_settings.expLibsmb2AvioEnabled) ...[
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.view_stream_rounded, color: Colors.amber),
+                          title: Text(context.l10n.expLibsmb2AvioBlockTitle),
+                          subtitle: Text('${_settings.expLibsmb2AvioBlockKb} KB'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _pickInt(
+                            title: context.l10n.expLibsmb2AvioBlockTitle,
+                            options: const [256, 512, 1024],
+                            current: _settings.expLibsmb2AvioBlockKb,
+                            unit: 'KB',
+                            onSelected: (v) =>
+                                _update(_settings.copyWith(expLibsmb2AvioBlockKb: v)),
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.memory_rounded, color: Colors.amber),
+                          title: Text(context.l10n.expLibsmb2AvioBufferTitle),
+                          subtitle: Text('${_settings.expLibsmb2AvioBufferKb} KB'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _pickInt(
+                            title: context.l10n.expLibsmb2AvioBufferTitle,
+                            options: const [64, 128, 256],
+                            current: _settings.expLibsmb2AvioBufferKb,
+                            unit: 'KB',
+                            onSelected: (v) =>
+                                _update(_settings.copyWith(expLibsmb2AvioBufferKb: v)),
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.timelapse_rounded, color: Colors.amber),
+                          title: Text(context.l10n.expLibsmb2AvioBucketTitle),
+                          subtitle: Text('${_settings.expLibsmb2AvioBucketMs} ms'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _pickInt(
+                            title: context.l10n.expLibsmb2AvioBucketTitle,
+                            options: const [500, 1000, 2000],
+                            current: _settings.expLibsmb2AvioBucketMs,
+                            unit: 'ms',
+                            onSelected: (v) =>
+                                _update(_settings.copyWith(expLibsmb2AvioBucketMs: v)),
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.cleaning_services_outlined, color: Colors.amber),
+                          title: Text(context.l10n.expLibsmb2AvioClearCacheTitle),
+                          subtitle: Text(context.l10n.expLibsmb2AvioClearCacheSub),
+                          onTap: () async {
+                            await Smb2AvioService.instance.clearDiskCache();
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(context.l10n.expLibsmb2AvioCacheCleared)),
+                              );
+                            }
+                          },
+                        ),
+                      ],
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.bolt_rounded, color: Colors.amber),

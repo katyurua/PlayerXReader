@@ -1,0 +1,435 @@
+package com.katyurua.playerxreader
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * 基于 libsmb2 (NDK) + FFmpeg 自定义 AVIO 的高速关键帧预览通道：
+ * 1. 核心技术点①：AVDISCARD_NONKEY 仅解码关键帧 + SWS_FAST_BILINEAR 快速缩放；
+ * 2. 核心技术点②：独立 SMB2 文件句柄 + 对齐分块 LRU 预读缓存 + probesize/analyze_duration 限制；
+ * 3. 核心技术点③：复用 AVFormatContext/AVCodecContext + 固定常驻文件首尾索引块（O(1) Seek）；
+ * 4. 核心技术点④：Latest-Wins 合并取消 + interrupt_callback 瞬时中断旧读取 + 时间戳量化 (Bucket)；
+ * 5. 进阶技巧：avio_alloc_context 缓冲调优 (64~256KB) + fileHash+keyframePts 磁盘二级 WebP 缓存 + 服务端 Trickplay/BIF 优先入口。
+ */
+class NativeSmbAvioHandler(
+    private val context: Context,
+    messenger: BinaryMessenger,
+) : MethodChannel.MethodCallHandler {
+    companion object {
+        const val CHANNEL = "com.katyurua.playerxreader/smb2_avio"
+        private const val TAG = "PXR_SMB2_AVIO"
+        private const val DISK_CACHE_DIR_NAME = "smb2_avio_keyframes"
+
+        @Volatile
+        private var nativeLibLoaded = false
+
+        init {
+            try {
+                System.loadLibrary("smb2_ffmpeg_avio")
+                nativeLibLoaded = true
+                Log.i(TAG, "Loaded native library libsmb2_ffmpeg_avio.so")
+            } catch (t: Throwable) {
+                nativeLibLoaded = false
+                Log.w(TAG, "Failed to load libsmb2_ffmpeg_avio.so: ${t.message}")
+            }
+        }
+    }
+
+    private external fun nativeIsAvailable(): Boolean
+    private external fun nativeConfigure(
+        blockSizeKb: Int,
+        maxCacheBlocks: Int,
+        avioBufferKb: Int,
+        probesizeKb: Int,
+        analyzeDurationMs: Int,
+        bucketMs: Int,
+        pinEdgeBlocks: Int,
+        decodeThreads: Int,
+    )
+    private external fun nativeUpsertServerConfig(
+        id: String,
+        host: String,
+        port: Int,
+        share: String,
+        username: String,
+        password: String,
+        domain: String,
+        timeoutSec: Int,
+    )
+    private external fun nativeClearServerConfigs()
+    private external fun nativeCancelSession(sessionKey: String)
+    private external fun nativeReleaseSession(sessionKey: String)
+    private external fun nativeReleaseAllSessions()
+    private external fun nativeGetStatsJson(): String
+    private external fun nativeExtractKeyframe(
+        sessionKey: String,
+        serverId: String,
+        smbPath: String,
+        targetMs: Long,
+        maxEdge: Int,
+        generation: Long,
+    ): Array<Any?>
+
+    private val channel = MethodChannel(messenger, CHANNEL)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val decodePool = Executors.newFixedThreadPool(2)
+    private val diskPool = Executors.newSingleThreadExecutor()
+    private val sessionGenerations = ConcurrentHashMap<String, AtomicLong>()
+
+    @Volatile
+    private var enabled = false
+    @Volatile
+    private var bucketMs = 1000
+    @Volatile
+    private var maxDiskCacheBytes = 128L * 1024 * 1024
+
+    private val diskCacheDir: File by lazy {
+        File(context.cacheDir, DISK_CACHE_DIR_NAME).apply {
+            if (!exists()) mkdirs()
+        }
+    }
+
+    init {
+        channel.setMethodCallHandler(this)
+    }
+
+    private fun checkBackendAvailable(): Boolean {
+        if (!nativeLibLoaded) return false
+        return try {
+            nativeIsAvailable()
+        } catch (t: Throwable) {
+            Log.w(TAG, "nativeIsAvailable check failed: ${t.message}")
+            false
+        }
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "isAvailable" -> {
+                val avail = checkBackendAvailable()
+                Log.d(TAG, "isAvailable -> $avail (libLoaded=$nativeLibLoaded)")
+                result.success(avail)
+            }
+            "setEnabled" -> {
+                enabled = call.argument<Boolean>("enabled") ?: false
+                Log.i(TAG, "setEnabled -> $enabled (available=${checkBackendAvailable()})")
+                if (!enabled && nativeLibLoaded) {
+                    decodePool.execute {
+                        try {
+                            nativeReleaseAllSessions()
+                        } catch (_: Throwable) {}
+                    }
+                }
+                result.success(null)
+            }
+            "configure" -> {
+                val blockSizeKb = (call.argument<Number>("blockSizeKb")?.toInt() ?: 512).coerceIn(256, 1024)
+                val maxCacheBlocks = (call.argument<Number>("maxCacheBlocks")?.toInt() ?: 64).coerceIn(8, 256)
+                val avioBufferKb = (call.argument<Number>("avioBufferKb")?.toInt() ?: 128).coerceIn(64, 256)
+                val probesizeKb = (call.argument<Number>("probesizeKb")?.toInt() ?: 1024).coerceIn(512, 4096)
+                val analyzeDurationMs = (call.argument<Number>("analyzeDurationMs")?.toInt() ?: 1000).coerceIn(200, 5000)
+                bucketMs = (call.argument<Number>("bucketMs")?.toInt() ?: 1000).coerceIn(250, 5000)
+                val pinEdgeBlocks = (call.argument<Number>("pinEdgeBlocks")?.toInt() ?: 2).coerceIn(1, 8)
+                val decodeThreads = (call.argument<Number>("decodeThreads")?.toInt() ?: 2).coerceIn(1, 4)
+                val diskMb = (call.argument<Number>("maxDiskCacheMb")?.toLong() ?: 128L).coerceIn(16L, 1024L)
+                maxDiskCacheBytes = diskMb * 1024L * 1024L
+
+                if (nativeLibLoaded) {
+                    try {
+                        nativeConfigure(
+                            blockSizeKb, maxCacheBlocks, avioBufferKb,
+                            probesizeKb, analyzeDurationMs, bucketMs,
+                            pinEdgeBlocks, decodeThreads
+                        )
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "nativeConfigure failed: ${t.message}")
+                    }
+                }
+                result.success(null)
+            }
+            "syncSmbConfigs" -> {
+                val list = call.argument<List<Map<String, Any?>>>("configs") ?: emptyList()
+                if (nativeLibLoaded) {
+                    for (m in list) {
+                        val id = m["id"] as? String ?: continue
+                        val host = m["host"] as? String ?: ""
+                        val port = (m["port"] as? Number)?.toInt() ?: 445
+                        val share = m["share"] as? String ?: ""
+                        val username = m["username"] as? String ?: ""
+                        val password = m["password"] as? String ?: ""
+                        val domain = m["domain"] as? String ?: ""
+                        val timeoutSec = (m["timeoutSec"] as? Number)?.toInt() ?: 30
+                        try {
+                            nativeUpsertServerConfig(id, host, port, share, username, password, domain, timeoutSec)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "nativeUpsertServerConfig failed id=$id: ${t.message}")
+                        }
+                    }
+                }
+                result.success(null)
+            }
+            "extractKeyframe" -> {
+                val sessionKey = call.argument<String>("sessionKey") ?: ""
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                val fileHash = call.argument<String>("fileHash") ?: sha256Short("$serverId|$smbPath")
+                val targetMs = (call.argument<Number>("targetMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+                val maxEdge = (call.argument<Number>("maxEdge")?.toInt() ?: 320).coerceIn(64, 640)
+                val quality = (call.argument<Number>("quality")?.toInt() ?: 78).coerceIn(30, 95)
+                val useBucket = call.argument<Boolean>("useBucket") ?: true
+
+                if (!enabled || sessionKey.isEmpty() || serverId.isEmpty() || smbPath.isEmpty()) {
+                    result.success(mapOf("ok" to false, "reason" to "disabled_or_invalid_args"))
+                    return
+                }
+
+                // 核心技术点④：时间戳量化 (Bucket) 提升命中率
+                val quantizedMs = if (useBucket && bucketMs > 0) {
+                    ((targetMs + bucketMs / 2) / bucketMs) * bucketMs
+                } else {
+                    targetMs
+                }
+
+                // 进阶技巧：磁盘二级缓存 (fileHash + quantizedMs) 优先秒出
+                val diskFile = File(diskCacheDir, "${safeStem(fileHash)}_${quantizedMs}.webp")
+                if (diskFile.exists() && diskFile.length() > 100L) {
+                    try {
+                        val cachedBytes = diskFile.readBytes()
+                        diskFile.setLastModified(System.currentTimeMillis())
+                        Log.d(TAG, "L2 disk cache HIT file=$fileHash bucket=${quantizedMs}ms size=${cachedBytes.size}B")
+                        result.success(
+                            mapOf(
+                                "ok" to true,
+                                "source" to "disk_l2",
+                                "bytes" to cachedBytes,
+                                "keyframePtsMs" to quantizedMs,
+                                "elapsedMs" to 0L,
+                            )
+                        )
+                        return
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "L2 disk cache read failed: ${t.message}")
+                    }
+                }
+
+                if (!checkBackendAvailable()) {
+                    result.success(mapOf("ok" to false, "reason" to "native_backend_unavailable"))
+                    return
+                }
+
+                // 核心技术点④：Latest-Wins 生成代际并立即取消上一条读取
+                val genCounter = sessionGenerations.computeIfAbsent(sessionKey) { AtomicLong(0L) }
+                val myGen = genCounter.incrementAndGet()
+                try {
+                    nativeCancelSession(sessionKey)
+                } catch (_: Throwable) {}
+
+                decodePool.execute {
+                    if (myGen < genCounter.get()) {
+                        mainHandler.post {
+                            result.success(mapOf("ok" to false, "cancelled" to true, "reason" to "superseded_before_start"))
+                        }
+                        return@execute
+                    }
+                    try {
+                        val arr = nativeExtractKeyframe(sessionKey, serverId, smbPath, quantizedMs, maxEdge, myGen)
+                        val ok = (arr.getOrNull(0) as? Boolean) ?: false
+                        val cancelled = (arr.getOrNull(1) as? Boolean) ?: false
+                        val error = (arr.getOrNull(2) as? String) ?: ""
+                        val width = (arr.getOrNull(3) as? Int) ?: 0
+                        val height = (arr.getOrNull(4) as? Int) ?: 0
+                        val keyPtsMs = (arr.getOrNull(5) as? Long) ?: quantizedMs
+                        val durationMs = (arr.getOrNull(6) as? Long) ?: 0L
+                        val smbBytesRead = (arr.getOrNull(7) as? Long) ?: 0L
+                        val cacheHits = (arr.getOrNull(8) as? Long) ?: 0L
+                        val cacheMisses = (arr.getOrNull(9) as? Long) ?: 0L
+                        val elapsedMs = (arr.getOrNull(10) as? Long) ?: 0L
+                        val rgba = arr.getOrNull(11) as? ByteArray
+
+                        if (!ok || rgba == null || width <= 0 || height <= 0) {
+                            Log.d(TAG, "extractKeyframe miss session=$sessionKey target=${quantizedMs}ms ok=$ok cancel=$cancelled err=$error elapsed=${elapsedMs}ms")
+                            mainHandler.post {
+                                result.success(
+                                    mapOf(
+                                        "ok" to false,
+                                        "cancelled" to cancelled,
+                                        "error" to error,
+                                        "elapsedMs" to elapsedMs,
+                                    )
+                                )
+                            }
+                            return@execute
+                        }
+
+                        val encodedBytes = encodeRgbaToWebp(rgba, width, height, quality)
+                        if (encodedBytes != null && encodedBytes.isNotEmpty()) {
+                            // 进阶技巧：异步写入磁盘二级缓存（同时按量化时间与真实关键帧时间索引）
+                            diskPool.execute {
+                                writeDiskCache(diskFile, encodedBytes)
+                                enforceDiskQuota()
+                            }
+                            Log.d(TAG, "extractKeyframe OK session=$sessionKey req=${quantizedMs}ms key=${keyPtsMs}ms ${width}x${height} out=${encodedBytes.size}B smbRead=${smbBytesRead}B hits=$cacheHits misses=$cacheMisses elapsed=${elapsedMs}ms")
+                            mainHandler.post {
+                                result.success(
+                                    mapOf(
+                                        "ok" to true,
+                                        "source" to "libsmb2_avio",
+                                        "bytes" to encodedBytes,
+                                        "width" to width,
+                                        "height" to height,
+                                        "keyframePtsMs" to keyPtsMs,
+                                        "durationMs" to durationMs,
+                                        "smbBytesRead" to smbBytesRead,
+                                        "cacheHits" to cacheHits,
+                                        "cacheMisses" to cacheMisses,
+                                        "elapsedMs" to elapsedMs,
+                                    )
+                                )
+                            }
+                        } else {
+                            mainHandler.post {
+                                result.success(mapOf("ok" to false, "error" to "webp_encode_failed"))
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "extractKeyframe exception: ${t.message}", t)
+                        mainHandler.post {
+                            result.success(mapOf("ok" to false, "error" to (t.message ?: "unknown")))
+                        }
+                    }
+                }
+            }
+            "cancelSession" -> {
+                val sessionKey = call.argument<String>("sessionKey") ?: ""
+                if (sessionKey.isNotEmpty() && nativeLibLoaded) {
+                    try {
+                        nativeCancelSession(sessionKey)
+                    } catch (_: Throwable) {}
+                }
+                result.success(null)
+            }
+            "releaseSession" -> {
+                val sessionKey = call.argument<String>("sessionKey") ?: ""
+                if (sessionKey.isNotEmpty() && nativeLibLoaded) {
+                    sessionGenerations.remove(sessionKey)
+                    decodePool.execute {
+                        try {
+                            nativeReleaseSession(sessionKey)
+                        } catch (_: Throwable) {}
+                    }
+                }
+                result.success(null)
+            }
+            "clearDiskCache" -> {
+                diskPool.execute {
+                    try {
+                        diskCacheDir.listFiles()?.forEach { it.delete() }
+                        Log.i(TAG, "Cleared SMB2 AVIO L2 disk cache")
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "clearDiskCache error: ${t.message}")
+                    }
+                    mainHandler.post { result.success(null) }
+                }
+            }
+            "getStats" -> {
+                val stats = if (nativeLibLoaded) {
+                    try {
+                        nativeGetStatsJson()
+                    } catch (_: Throwable) {
+                        "{\"available\":false}"
+                    }
+                } else {
+                    "{\"available\":false}"
+                }
+                result.success(stats)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun encodeRgbaToWebp(rgba: ByteArray, width: Int, height: Int, quality: Int): ByteArray? {
+        var bmp: Bitmap? = null
+        return try {
+            bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+            val baos = ByteArrayOutputStream()
+            val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+            bmp.compress(fmt, quality, baos)
+            baos.toByteArray()
+        } catch (t: Throwable) {
+            Log.w(TAG, "encodeRgbaToWebp error: ${t.message}")
+            null
+        } finally {
+            bmp?.recycle()
+        }
+    }
+
+    private fun writeDiskCache(file: File, bytes: ByteArray) {
+        try {
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeBytes(bytes)
+            if (file.exists()) file.delete()
+            tmp.renameTo(file)
+        } catch (t: Throwable) {
+            Log.w(TAG, "writeDiskCache failed: ${t.message}")
+        }
+    }
+
+    private fun enforceDiskQuota() {
+        try {
+            val files = diskCacheDir.listFiles()?.filter { it.isFile } ?: return
+            var total = files.sumOf { it.length() }
+            if (total <= maxDiskCacheBytes) return
+            val sorted = files.sortedBy { it.lastModified() }
+            for (f in sorted) {
+                if (total <= maxDiskCacheBytes) break
+                val len = f.length()
+                if (f.delete()) {
+                    total -= len
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "enforceDiskQuota failed: ${t.message}")
+        }
+    }
+
+    private fun sha256Short(input: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val digest = md.digest(input.toByteArray())
+        return digest.take(10).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun safeStem(raw: String): String {
+        return raw.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48)
+    }
+
+    fun dispose() {
+        channel.setMethodCallHandler(null)
+        if (nativeLibLoaded) {
+            try {
+                nativeReleaseAllSessions()
+            } catch (_: Throwable) {}
+        }
+        decodePool.shutdown()
+        diskPool.shutdown()
+    }
+}

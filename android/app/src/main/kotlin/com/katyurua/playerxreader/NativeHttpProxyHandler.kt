@@ -36,7 +36,6 @@ import kotlin.math.min
  */
 class NativeHttpProxyHandler(
     messenger: BinaryMessenger,
-    private val nativeSmbHandler: NativeSmbHandler? = null,
 ) : MethodChannel.MethodCallHandler {
     companion object {
         private const val CHANNEL = "com.katyurua.playerxreader/native_proxy"
@@ -268,16 +267,6 @@ class NativeHttpProxyHandler(
                 if (method == "HEAD") {
                     if (!keepAlive) break
                     continue
-                }
-
-                // 若同时开启功能 5 (Native SMB) 与功能 6 方案 B (Native Proxy)，直接在 Kotlin 线程零跨界吐流
-                if (proto == "smb" && nativeSmbHandler != null && nativeSmbHandler.isReadyFor(serverId)) {
-                    if (nativeSmbHandler.streamRangeTo(serverId, smbPath, start, end, out)) {
-                        if (!keepAlive) break
-                        continue
-                    } else {
-                        break
-                    }
                 }
 
                 var offset = start

@@ -21,7 +21,6 @@ import kotlin.math.roundToLong
  */
 class SeekPreviewRetrieverHandler(
     messenger: BinaryMessenger,
-    private val nativeSmbHandler: NativeSmbHandler? = null,
 ) : MethodChannel.MethodCallHandler {
     companion object {
         const val CHANNEL = "com.katyurua.playerxreader/seek_preview"
@@ -112,10 +111,6 @@ class SeekPreviewRetrieverHandler(
             "extractSingleFrameUnified" -> {
                 val source = call.argument<String>("source") ?: ""
                 val isLocal = call.argument<Boolean>("isLocal") ?: false
-                val useSmbDataSource = call.argument<Boolean>("useSmbDataSource") ?: false
-                val serverId = call.argument<String>("serverId") ?: ""
-                val smbPath = call.argument<String>("smbPath") ?: ""
-                val fileSize = (call.argument<Number>("fileSize"))?.toLong() ?: 0L
                 val atMs = (call.argument<Number>("atMs"))?.toLong() ?: 0L
                 val knownDurationMs = (call.argument<Number>("knownDurationMs"))?.toLong() ?: 0L
                 val fastHead = call.argument<Boolean>("fastHead") ?: false
@@ -124,23 +119,10 @@ class SeekPreviewRetrieverHandler(
 
                 executor.execute {
                     val r = MediaMetadataRetriever()
-                    var smbDs: SmbMediaDataSource? = null
                     var bmp: Bitmap? = null
                     var scaled: Bitmap? = null
                     try {
-                        var usedSmbDs = false
-                        if (!isLocal &&
-                            useSmbDataSource &&
-                            serverId.isNotEmpty() &&
-                            smbPath.isNotEmpty() &&
-                            fileSize > 0L &&
-                            nativeSmbHandler != null &&
-                            nativeSmbHandler.isReadyFor(serverId)
-                        ) {
-                            smbDs = SmbMediaDataSource(nativeSmbHandler, serverId, smbPath, fileSize)
-                            r.setDataSource(smbDs)
-                            usedSmbDs = true
-                        } else if (isLocal) {
+                        if (isLocal) {
                             r.setDataSource(source)
                         } else {
                             r.setDataSource(source, HashMap<String, String>())
@@ -190,7 +172,6 @@ class SeekPreviewRetrieverHandler(
                                 mapOf(
                                     "bytes" to bytes,
                                     "durationMs" to durMs,
-                                    "usedSmbDs" to usedSmbDs,
                                 )
                             )
                         }
@@ -203,9 +184,6 @@ class SeekPreviewRetrieverHandler(
                         bmp?.recycle()
                         try {
                             r.release()
-                        } catch (_: Throwable) {}
-                        try {
-                            smbDs?.close()
                         } catch (_: Throwable) {}
                     }
                 }

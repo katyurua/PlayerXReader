@@ -1,0 +1,824 @@
+#include "smb2_avio_engine.h"
+
+#include <android/log.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <sstream>
+
+#if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+extern "C" {
+#include <smb2/smb2.h>
+#include <smb2/libsmb2.h>
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/avutil.h>
+#include <libavutil/imgutils.h>
+#include <libavutil/opt.h>
+#include <libswscale/swscale.h>
+}
+#endif
+
+#define LOG_TAG "PXR_SMB2_AVIO"
+#define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__)
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+namespace pxr_smb2_avio {
+
+namespace {
+
+inline int64_t now_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+std::string normalize_smb_path(const std::string& raw) {
+    std::string p = raw;
+    std::replace(p.begin(), p.end(), '\\', '/');
+    while (!p.empty() && p.front() == '/') {
+        p.erase(p.begin());
+    }
+    return p;
+}
+
+} // namespace
+
+// =============================================================================
+// BlockLruCache: 对齐分块 LRU + 文件首尾索引块固定常驻 (moov/stss/Cues)
+// =============================================================================
+
+BlockLruCache::BlockLruCache(size_t block_size, size_t max_blocks, size_t pin_edge_blocks, int64_t file_size)
+    : block_size_(std::max<size_t>(64 * 1024, block_size)),
+      max_blocks_(std::max<size_t>(4, max_blocks)),
+      pin_edge_blocks_(pin_edge_blocks),
+      file_size_(std::max<int64_t>(0, file_size)),
+      total_blocks_(file_size_ > 0 ? (file_size_ + static_cast<int64_t>(block_size_) - 1) / static_cast<int64_t>(block_size_) : 0) {}
+
+bool BlockLruCache::is_pinned(int64_t block_index) const {
+    if (pin_edge_blocks_ == 0 || block_index < 0) return false;
+    if (block_index < static_cast<int64_t>(pin_edge_blocks_)) return true;
+    if (total_blocks_ > 0 && block_index >= total_blocks_ - static_cast<int64_t>(pin_edge_blocks_)) {
+        return true;
+    }
+    return false;
+}
+
+bool BlockLruCache::get(int64_t block_index, std::vector<uint8_t>& out_data) {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto pit = pinned_blocks_.find(block_index);
+    if (pit != pinned_blocks_.end()) {
+        out_data = pit->second;
+        hits_.fetch_add(1);
+        return true;
+    }
+    auto it = lru_map_.find(block_index);
+    if (it == lru_map_.end()) {
+        misses_.fetch_add(1);
+        return false;
+    }
+    lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+    out_data = it->second->second;
+    hits_.fetch_add(1);
+    return true;
+}
+
+void BlockLruCache::put(int64_t block_index, std::vector<uint8_t> data) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (is_pinned(block_index)) {
+        pinned_blocks_[block_index] = std::move(data);
+        return;
+    }
+    auto it = lru_map_.find(block_index);
+    if (it != lru_map_.end()) {
+        it->second->second = std::move(data);
+        lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+        return;
+    }
+    while (lru_list_.size() >= max_blocks_ && !lru_list_.empty()) {
+        auto last = lru_list_.back().first;
+        lru_map_.erase(last);
+        lru_list_.pop_back();
+    }
+    lru_list_.emplace_front(block_index, std::move(data));
+    lru_map_[block_index] = lru_list_.begin();
+}
+
+void BlockLruCache::clear() {
+    std::lock_guard<std::mutex> lock(mu_);
+    pinned_blocks_.clear();
+    lru_list_.clear();
+    lru_map_.clear();
+}
+
+size_t BlockLruCache::cached_blocks() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return pinned_blocks_.size() + lru_list_.size();
+}
+
+// =============================================================================
+// Smb2AvioEngine Session & Implementation
+// =============================================================================
+
+struct Smb2AvioEngine::Session {
+    std::string session_key;
+    std::string server_id;
+    std::string smb_path;
+    int64_t file_size = 0;
+    int64_t duration_ms = 0;
+    int video_stream_index = -1;
+    std::atomic<bool> cancel_flag{false};
+    std::atomic<uint64_t> current_generation{0};
+    std::atomic<int64_t> bytes_read_smb{0};
+    std::mutex io_mu;
+
+    std::unique_ptr<BlockLruCache> block_cache;
+
+#if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+    struct smb2_context* smb2 = nullptr;
+    struct smb2fh* smb2_handle = nullptr;
+    AVIOContext* avio_ctx = nullptr;
+    uint8_t* avio_buffer = nullptr;
+    AVFormatContext* fmt_ctx = nullptr;
+    AVCodecContext* codec_ctx = nullptr;
+    SwsContext* sws_ctx = nullptr;
+    int last_sws_src_w = 0;
+    int last_sws_src_h = 0;
+    int last_sws_src_fmt = -1;
+    int last_sws_dst_w = 0;
+    int last_sws_dst_h = 0;
+    int64_t cursor_pos = 0;
+#endif
+
+    ~Session() {
+        close_resources();
+    }
+
+    void close_resources() {
+#if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+        if (sws_ctx) {
+            sws_freeContext(sws_ctx);
+            sws_ctx = nullptr;
+        }
+        if (codec_ctx) {
+            avcodec_free_context(&codec_ctx);
+            codec_ctx = nullptr;
+        }
+        if (fmt_ctx) {
+            avformat_close_input(&fmt_ctx);
+            fmt_ctx = nullptr;
+        }
+        if (avio_ctx) {
+            av_freep(&avio_ctx->buffer);
+            avio_context_free(&avio_ctx);
+            avio_ctx = nullptr;
+            avio_buffer = nullptr;
+        } else if (avio_buffer) {
+            av_free(avio_buffer);
+            avio_buffer = nullptr;
+        }
+        if (smb2 && smb2_handle) {
+            smb2_close(smb2, smb2_handle);
+            smb2_handle = nullptr;
+        }
+        if (smb2) {
+            smb2_disconnect_share(smb2);
+            smb2_destroy_context(smb2);
+            smb2 = nullptr;
+        }
+#endif
+        block_cache.reset();
+    }
+};
+
+#if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+
+// FFmpeg interrupt_callback: 新 Seek 到达或取消请求时立即中断阻塞读取
+static int on_avio_interrupt(void* opaque) {
+    auto* session = static_cast<Smb2AvioEngine::Session*>(opaque);
+    if (!session) return 0;
+    return session->cancel_flag.load(std::memory_order_relaxed) ? 1 : 0;
+}
+
+// 自定义 AVIO read_packet：按对齐分块走 BlockLruCache -> libsmb2 pread
+static int smb2_avio_read(void* opaque, uint8_t* buf, int buf_size) {
+    auto* session = static_cast<Smb2AvioEngine::Session*>(opaque);
+    if (!session || !session->smb2 || !session->smb2_handle || buf_size <= 0) {
+        return AVERROR_EOF;
+    }
+    if (session->cancel_flag.load(std::memory_order_relaxed)) {
+        return AVERROR_EXIT;
+    }
+    if (session->file_size > 0 && session->cursor_pos >= session->file_size) {
+        return AVERROR_EOF;
+    }
+
+    const size_t blk_sz = session->block_cache->block_size();
+    int total_copied = 0;
+
+    while (total_copied < buf_size) {
+        if (session->cancel_flag.load(std::memory_order_relaxed)) {
+            return total_copied > 0 ? total_copied : AVERROR_EXIT;
+        }
+        if (session->file_size > 0 && session->cursor_pos >= session->file_size) {
+            break;
+        }
+
+        const int64_t blk_idx = session->cursor_pos / static_cast<int64_t>(blk_sz);
+        const size_t blk_off = static_cast<size_t>(session->cursor_pos % static_cast<int64_t>(blk_sz));
+        std::vector<uint8_t> blk_data;
+
+        if (!session->block_cache->get(blk_idx, blk_data)) {
+            const uint64_t req_offset = static_cast<uint64_t>(blk_idx) * static_cast<uint64_t>(blk_sz);
+            uint32_t req_len = static_cast<uint32_t>(blk_sz);
+            if (session->file_size > 0 &&
+                req_offset + req_len > static_cast<uint64_t>(session->file_size)) {
+                req_len = static_cast<uint32_t>(session->file_size - static_cast<int64_t>(req_offset));
+            }
+            if (req_len == 0) break;
+
+            blk_data.resize(req_len);
+            uint32_t filled = 0;
+            while (filled < req_len) {
+                if (session->cancel_flag.load(std::memory_order_relaxed)) {
+                    return total_copied > 0 ? total_copied : AVERROR_EXIT;
+                }
+                const int n = smb2_pread(
+                    session->smb2,
+                    session->smb2_handle,
+                    blk_data.data() + filled,
+                    req_len - filled,
+                    req_offset + filled
+                );
+                if (n < 0) {
+                    LOGE("smb2_pread failed offset=%llu err=%s",
+                         static_cast<unsigned long long>(req_offset + filled),
+                         smb2_get_error(session->smb2));
+                    return total_copied > 0 ? total_copied : AVERROR(EIO);
+                }
+                if (n == 0) break;
+                filled += static_cast<uint32_t>(n);
+                session->bytes_read_smb.fetch_add(n);
+            }
+            blk_data.resize(filled);
+            if (blk_data.empty()) break;
+            session->block_cache->put(blk_idx, blk_data);
+        }
+
+        if (blk_off >= blk_data.size()) break;
+        const size_t avail = blk_data.size() - blk_off;
+        const size_t to_copy = std::min(avail, static_cast<size_t>(buf_size - total_copied));
+        std::memcpy(buf + total_copied, blk_data.data() + blk_off, to_copy);
+        total_copied += static_cast<int>(to_copy);
+        session->cursor_pos += static_cast<int64_t>(to_copy);
+    }
+
+    return total_copied > 0 ? total_copied : AVERROR_EOF;
+}
+
+// 自定义 AVIO seek：O(1) 更新逻辑游标并支持 AVSEEK_SIZE
+static int64_t smb2_avio_seek(void* opaque, int64_t offset, int whence) {
+    auto* session = static_cast<Smb2AvioEngine::Session*>(opaque);
+    if (!session) return AVERROR(EINVAL);
+
+    if (whence == AVSEEK_SIZE) {
+        return session->file_size > 0 ? session->file_size : AVERROR(ENOSYS);
+    }
+    const int base_whence = whence & ~AVSEEK_FORCE;
+    int64_t new_pos = session->cursor_pos;
+    switch (base_whence) {
+        case SEEK_SET:
+            new_pos = offset;
+            break;
+        case SEEK_CUR:
+            new_pos = session->cursor_pos + offset;
+            break;
+        case SEEK_END:
+            if (session->file_size <= 0) return AVERROR(EINVAL);
+            new_pos = session->file_size + offset;
+            break;
+        default:
+            return AVERROR(EINVAL);
+    }
+    if (new_pos < 0) return AVERROR(EINVAL);
+    if (session->file_size > 0 && new_pos > session->file_size) {
+        new_pos = session->file_size;
+    }
+    session->cursor_pos = new_pos;
+    return new_pos;
+}
+
+#endif // HAVE_LIBSMB2_FFMPEG
+
+Smb2AvioEngine& Smb2AvioEngine::instance() {
+    static Smb2AvioEngine inst;
+    return inst;
+}
+
+Smb2AvioEngine::~Smb2AvioEngine() {
+    release_all_sessions();
+}
+
+bool Smb2AvioEngine::is_available() const {
+#if defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG
+    return true;
+#else
+    return false;
+#endif
+}
+
+void Smb2AvioEngine::set_options(const EngineOptions& opts) {
+    std::lock_guard<std::mutex> lock(config_mu_);
+    options_ = opts;
+    options_.block_size_kb = std::clamp(options_.block_size_kb, 256, 1024);
+    options_.max_cache_blocks = std::clamp(options_.max_cache_blocks, 8, 256);
+    options_.avio_buffer_kb = std::clamp(options_.avio_buffer_kb, 64, 256);
+    options_.probesize_kb = std::clamp(options_.probesize_kb, 512, 4096);
+    options_.analyze_duration_ms = std::clamp(options_.analyze_duration_ms, 200, 5000);
+    options_.bucket_ms = std::clamp(options_.bucket_ms, 250, 5000);
+    options_.pin_edge_blocks = std::clamp(options_.pin_edge_blocks, 1, 8);
+    options_.decode_threads = std::clamp(options_.decode_threads, 1, 4);
+    LOGI("Updated options: block=%dKB maxBlocks=%d avioBuf=%dKB probesize=%dKB analyze=%dms bucket=%dms pinEdge=%d threads=%d",
+         options_.block_size_kb, options_.max_cache_blocks, options_.avio_buffer_kb,
+         options_.probesize_kb, options_.analyze_duration_ms, options_.bucket_ms,
+         options_.pin_edge_blocks, options_.decode_threads);
+}
+
+EngineOptions Smb2AvioEngine::get_options() const {
+    std::lock_guard<std::mutex> lock(config_mu_);
+    return options_;
+}
+
+void Smb2AvioEngine::upsert_server_config(const SmbServerConfig& cfg) {
+    if (cfg.id.empty()) return;
+    std::lock_guard<std::mutex> lock(config_mu_);
+    server_configs_[cfg.id] = cfg;
+    LOGD("Synced SMB2 server config id=%s host=%s:%d share=%s user=%s timeout=%ds",
+         cfg.id.c_str(), cfg.host.c_str(), cfg.port, cfg.share.c_str(),
+         cfg.username.c_str(), cfg.timeout_sec);
+}
+
+void Smb2AvioEngine::remove_server_config(const std::string& server_id) {
+    std::lock_guard<std::mutex> lock(config_mu_);
+    server_configs_.erase(server_id);
+}
+
+void Smb2AvioEngine::clear_server_configs() {
+    std::lock_guard<std::mutex> lock(config_mu_);
+    server_configs_.clear();
+}
+
+void Smb2AvioEngine::cancel_session(const std::string& session_key) {
+    std::shared_ptr<Session> s;
+    {
+        std::lock_guard<std::mutex> lock(session_mu_);
+        auto it = sessions_.find(session_key);
+        if (it != sessions_.end()) s = it->second;
+    }
+    if (s) {
+        s->cancel_flag.store(true, std::memory_order_relaxed);
+        LOGD("Cancelled active SMB2 AVIO session=%s", session_key.c_str());
+    }
+}
+
+void Smb2AvioEngine::release_session(const std::string& session_key) {
+    std::shared_ptr<Session> s;
+    {
+        std::lock_guard<std::mutex> lock(session_mu_);
+        auto it = sessions_.find(session_key);
+        if (it != sessions_.end()) {
+            s = std::move(it->second);
+            sessions_.erase(it);
+        }
+        session_generations_.erase(session_key);
+    }
+    if (s) {
+        s->cancel_flag.store(true, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> io_lock(s->io_mu);
+        s->close_resources();
+        LOGI("Released SMB2 AVIO session=%s", session_key.c_str());
+    }
+}
+
+void Smb2AvioEngine::release_all_sessions() {
+    std::vector<std::shared_ptr<Session>> to_close;
+    {
+        std::lock_guard<std::mutex> lock(session_mu_);
+        for (auto& kv : sessions_) {
+            kv.second->cancel_flag.store(true, std::memory_order_relaxed);
+            to_close.push_back(std::move(kv.second));
+        }
+        sessions_.clear();
+        session_generations_.clear();
+    }
+    for (auto& s : to_close) {
+        std::lock_guard<std::mutex> io_lock(s->io_mu);
+        s->close_resources();
+    }
+    LOGI("Released all SMB2 AVIO sessions count=%zu", to_close.size());
+}
+
+std::shared_ptr<Smb2AvioEngine::Session> Smb2AvioEngine::get_or_create_session(
+    const std::string& session_key,
+    const SmbServerConfig& cfg,
+    const std::string& smb_path,
+    const EngineOptions& opts
+) {
+    {
+        std::lock_guard<std::mutex> lock(session_mu_);
+        auto it = sessions_.find(session_key);
+        if (it != sessions_.end()) {
+            return it->second;
+        }
+    }
+
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)cfg;
+    (void)smb_path;
+    (void)opts;
+    return nullptr;
+#else
+    auto s = std::make_shared<Session>();
+    s->session_key = session_key;
+    s->server_id = cfg.id;
+    s->smb_path = smb_path;
+
+    const int64_t t0 = now_ms();
+    s->smb2 = smb2_init_context();
+    if (!s->smb2) {
+        LOGE("smb2_init_context failed for session=%s", session_key.c_str());
+        return nullptr;
+    }
+
+    smb2_set_security_mode(s->smb2, SMB2_NEGOTIATE_SIGNING_ENABLED);
+    if (!cfg.username.empty()) {
+        smb2_set_user(s->smb2, cfg.username.c_str());
+    }
+    if (!cfg.password.empty()) {
+        smb2_set_password(s->smb2, cfg.password.c_str());
+    }
+    if (!cfg.domain.empty()) {
+        smb2_set_domain(s->smb2, cfg.domain.c_str());
+    }
+    smb2_set_timeout(s->smb2, cfg.timeout_sec > 0 ? cfg.timeout_sec : 30);
+
+    std::string server_addr = cfg.host;
+    if (cfg.port > 0 && cfg.port != 445) {
+        server_addr += ":" + std::to_string(cfg.port);
+    }
+    const char* share_user = cfg.username.empty() ? nullptr : cfg.username.c_str();
+    if (smb2_connect_share(s->smb2, server_addr.c_str(), cfg.share.c_str(), share_user) < 0) {
+        LOGE("smb2_connect_share failed (%s/%s): %s",
+             server_addr.c_str(), cfg.share.c_str(), smb2_get_error(s->smb2));
+        return nullptr;
+    }
+
+    const std::string norm_path = normalize_smb_path(smb_path);
+    s->smb2_handle = smb2_open(s->smb2, norm_path.c_str(), O_RDONLY);
+    if (!s->smb2_handle) {
+        LOGE("smb2_open failed (%s): %s", norm_path.c_str(), smb2_get_error(s->smb2));
+        return nullptr;
+    }
+
+    struct smb2_stat_64 st{};
+    if (smb2_fstat(s->smb2, s->smb2_handle, &st) == 0) {
+        s->file_size = static_cast<int64_t>(st.smb2_size);
+    }
+
+    // 核心技术点②：独立句柄 + 对齐分块 LRU（固定常驻首尾索引块）
+    s->block_cache = std::make_unique<BlockLruCache>(
+        static_cast<size_t>(opts.block_size_kb) * 1024,
+        static_cast<size_t>(opts.max_cache_blocks),
+        static_cast<size_t>(opts.pin_edge_blocks),
+        s->file_size
+    );
+
+    // 进阶技巧：avio_alloc_context 缓冲区控制在 64KB~256KB
+    const int avio_buf_size = opts.avio_buffer_kb * 1024;
+    s->avio_buffer = static_cast<uint8_t*>(av_malloc(avio_buf_size));
+    if (!s->avio_buffer) {
+        LOGE("av_malloc(%d) failed", avio_buf_size);
+        return nullptr;
+    }
+
+    s->avio_ctx = avio_alloc_context(
+        s->avio_buffer,
+        avio_buf_size,
+        0, // read-only
+        s.get(),
+        smb2_avio_read,
+        nullptr,
+        smb2_avio_seek
+    );
+    if (!s->avio_ctx) {
+        LOGE("avio_alloc_context failed");
+        return nullptr;
+    }
+    s->avio_ctx->seekable = AVIO_SEEKABLE_NORMAL;
+
+    s->fmt_ctx = avformat_alloc_context();
+    if (!s->fmt_ctx) {
+        LOGE("avformat_alloc_context failed");
+        return nullptr;
+    }
+    s->fmt_ctx->pb = s->avio_ctx;
+    s->fmt_ctx->flags |= AVFMT_FLAG_CUSTOM_IO;
+    // 核心技术点④：绑定 interrupt_callback 支持拖动时瞬时打断 SMB 读取
+    s->fmt_ctx->interrupt_callback.callback = on_avio_interrupt;
+    s->fmt_ctx->interrupt_callback.opaque = s.get();
+    // 核心技术点②：限制 probesize / max_analyze_duration 加速打开
+    s->fmt_ctx->probesize = static_cast<int64_t>(opts.probesize_kb) * 1024;
+    s->fmt_ctx->max_analyze_duration = static_cast<int64_t>(opts.analyze_duration_ms) * 1000;
+
+    int ret = avformat_open_input(&s->fmt_ctx, nullptr, nullptr, nullptr);
+    if (ret < 0) {
+        char errbuf[128]{0};
+        av_strerror(ret, errbuf, sizeof(errbuf));
+        LOGE("avformat_open_input failed (%s): %s", norm_path.c_str(), errbuf);
+        s->fmt_ctx = nullptr; // already freed on failure
+        return nullptr;
+    }
+
+    ret = avformat_find_stream_info(s->fmt_ctx, nullptr);
+    if (ret < 0) {
+        char errbuf[128]{0};
+        av_strerror(ret, errbuf, sizeof(errbuf));
+        LOGW("avformat_find_stream_info warning (%s): %s", norm_path.c_str(), errbuf);
+    }
+
+    s->video_stream_index = av_find_best_stream(s->fmt_ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (s->video_stream_index < 0) {
+        LOGE("No video stream found in %s", norm_path.c_str());
+        return nullptr;
+    }
+
+    AVStream* vst = s->fmt_ctx->streams[s->video_stream_index];
+    if (s->fmt_ctx->duration != AV_NOPTS_VALUE && s->fmt_ctx->duration > 0) {
+        s->duration_ms = s->fmt_ctx->duration / 1000;
+    } else if (vst->duration != AV_NOPTS_VALUE && vst->duration > 0) {
+        s->duration_ms = av_rescale_q(vst->duration, vst->time_base, {1, 1000});
+    }
+
+    const AVCodec* decoder = avcodec_find_decoder(vst->codecpar->codec_id);
+    if (!decoder) {
+        LOGE("Decoder not found for codec_id=%d", vst->codecpar->codec_id);
+        return nullptr;
+    }
+
+    s->codec_ctx = avcodec_alloc_context3(decoder);
+    if (!s->codec_ctx) return nullptr;
+    if (avcodec_parameters_to_context(s->codec_ctx, vst->codecpar) < 0) return nullptr;
+
+    // 核心技术点①：强制仅解码关键帧（丢弃所有非 I 帧）+ 轻量线程数
+    s->codec_ctx->skip_frame = AVDISCARD_NONKEY;
+    s->codec_ctx->skip_loop_filter = AVDISCARD_ALL;
+    s->codec_ctx->skip_idct = AVDISCARD_NONKEY;
+    s->codec_ctx->thread_count = opts.decode_threads;
+
+    if (avcodec_open2(s->codec_ctx, decoder, nullptr) < 0) {
+        LOGE("avcodec_open2 failed for %s", decoder->name);
+        return nullptr;
+    }
+
+    const int64_t open_ms = now_ms() - t0;
+    LOGI("Opened SMB2 AVIO session=%s file=%s size=%lld dur=%lldms codec=%s avioBuf=%dKB blk=%dKB openMs=%lldms",
+         session_key.c_str(), norm_path.c_str(),
+         static_cast<long long>(s->file_size),
+         static_cast<long long>(s->duration_ms),
+         decoder->name, opts.avio_buffer_kb, opts.block_size_kb,
+         static_cast<long long>(open_ms));
+
+    {
+        std::lock_guard<std::mutex> lock(session_mu_);
+        // 简单会话上限控制（最多保留 4 个打开的预览会话）
+        if (sessions_.size() >= 4) {
+            auto victim_it = sessions_.begin();
+            if (victim_it != sessions_.end() && victim_it->first != session_key) {
+                victim_it->second->cancel_flag.store(true, std::memory_order_relaxed);
+                sessions_.erase(victim_it);
+            }
+        }
+        sessions_[session_key] = s;
+    }
+    return s;
+#endif
+}
+
+KeyframeResult Smb2AvioEngine::extract_keyframe(
+    const std::string& session_key,
+    const std::string& server_id,
+    const std::string& smb_path,
+    int64_t target_ms,
+    int max_edge,
+    uint64_t generation
+) {
+    KeyframeResult res;
+    const int64_t t0 = now_ms();
+
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)session_key;
+    (void)server_id;
+    (void)smb_path;
+    (void)target_ms;
+    (void)max_edge;
+    (void)generation;
+    res.error = "libsmb2/FFmpeg prebuilt libraries not bundled in android/app/src/main/cpp/prebuilt/<ABI>";
+    res.elapsed_ms = now_ms() - t0;
+    LOGW("%s", res.error.c_str());
+    return res;
+#else
+    SmbServerConfig cfg;
+    EngineOptions opts;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            res.error = "SMB server config not synced: " + server_id;
+            res.elapsed_ms = now_ms() - t0;
+            return res;
+        }
+        cfg = it->second;
+        opts = options_;
+    }
+
+    // 核心技术点④：Latest-Wins 记录最新请求代际并中断上一条阻塞中的读取
+    uint64_t effective_gen = generation;
+    {
+        std::lock_guard<std::mutex> lock(session_mu_);
+        auto& gen_ref = session_generations_[session_key];
+        if (effective_gen == 0) {
+            effective_gen = gen_ref.fetch_add(1) + 1;
+        } else {
+            uint64_t prev = gen_ref.load();
+            while (effective_gen > prev && !gen_ref.compare_exchange_weak(prev, effective_gen)) {}
+        }
+        auto sit = sessions_.find(session_key);
+        if (sit != sessions_.end() && effective_gen >= gen_ref.load()) {
+            sit->second->cancel_flag.store(true, std::memory_order_relaxed);
+        }
+    }
+
+    auto s = get_or_create_session(session_key, cfg, smb_path, opts);
+    if (!s) {
+        res.error = "Failed to open dedicated SMB2 AVIO session";
+        res.elapsed_ms = now_ms() - t0;
+        return res;
+    }
+
+    std::lock_guard<std::mutex> io_lock(s->io_mu);
+    {
+        std::lock_guard<std::mutex> lock(session_mu_);
+        if (effective_gen < session_generations_[session_key].load()) {
+            res.cancelled = true;
+            res.error = "Superseded by newer seek request";
+            res.elapsed_ms = now_ms() - t0;
+            return res;
+        }
+    }
+
+    s->cancel_flag.store(false, std::memory_order_relaxed);
+    s->current_generation.store(effective_gen, std::memory_order_relaxed);
+    const int64_t start_bytes = s->bytes_read_smb.load();
+    const int64_t start_hits = s->block_cache ? s->block_cache->hits() : 0;
+    const int64_t start_misses = s->block_cache ? s->block_cache->misses() : 0;
+
+    AVStream* vst = s->fmt_ctx->streams[s->video_stream_index];
+    const int64_t clamped_ms = std::max<int64_t>(0, target_ms);
+    const int64_t target_pts = av_rescale_q(clamped_ms, {1, 1000}, vst->time_base);
+
+    // 核心技术点① & ③：O(1) Seek 到最近关键帧（AVSEEK_FLAG_BACKWARD）
+    if (av_seek_frame(s->fmt_ctx, s->video_stream_index, target_pts, AVSEEK_FLAG_BACKWARD) < 0) {
+        LOGW("av_seek_frame fallback targetMs=%lld", static_cast<long long>(clamped_ms));
+    }
+    avcodec_flush_buffers(s->codec_ctx);
+
+    AVPacket* pkt = av_packet_alloc();
+    AVFrame* frame = av_frame_alloc();
+    bool got_frame = false;
+
+    while (!s->cancel_flag.load(std::memory_order_relaxed)) {
+        const int r = av_read_frame(s->fmt_ctx, pkt);
+        if (r < 0) {
+            if (r == AVERROR_EXIT || s->cancel_flag.load(std::memory_order_relaxed)) {
+                res.cancelled = true;
+                res.error = "Interrupted by newer seek request";
+            }
+            break;
+        }
+        if (pkt->stream_index == s->video_stream_index && (pkt->flags & AV_PKT_FLAG_KEY)) {
+            if (avcodec_send_packet(s->codec_ctx, pkt) == 0) {
+                const int fr = avcodec_receive_frame(s->codec_ctx, frame);
+                if (fr == 0) {
+                    got_frame = true;
+                    av_packet_unref(pkt);
+                    break;
+                }
+            }
+        }
+        av_packet_unref(pkt);
+    }
+
+    if (got_frame && frame->width > 0 && frame->height > 0) {
+        const int max_dim = std::max(64, max_edge);
+        const int src_max = std::max(frame->width, frame->height);
+        const double scale = src_max > max_dim ? static_cast<double>(max_dim) / src_max : 1.0;
+        const int dst_w = std::max(2, (static_cast<int>(std::lround(frame->width * scale)) / 2) * 2);
+        const int dst_h = std::max(2, (static_cast<int>(std::lround(frame->height * scale)) / 2) * 2);
+
+        if (!s->sws_ctx ||
+            s->last_sws_src_w != frame->width ||
+            s->last_sws_src_h != frame->height ||
+            s->last_sws_src_fmt != frame->format ||
+            s->last_sws_dst_w != dst_w ||
+            s->last_sws_dst_h != dst_h) {
+            if (s->sws_ctx) sws_freeContext(s->sws_ctx);
+            s->sws_ctx = sws_getContext(
+                frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),
+                dst_w, dst_h, AV_PIX_FMT_RGBA,
+                SWS_FAST_BILINEAR, nullptr, nullptr, nullptr
+            );
+            s->last_sws_src_w = frame->width;
+            s->last_sws_src_h = frame->height;
+            s->last_sws_src_fmt = frame->format;
+            s->last_sws_dst_w = dst_w;
+            s->last_sws_dst_h = dst_h;
+        }
+
+        if (s->sws_ctx) {
+            res.rgba_pixels.resize(static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * 4);
+            uint8_t* dst_data[4] = {res.rgba_pixels.data(), nullptr, nullptr, nullptr};
+            int dst_linesize[4] = {dst_w * 4, 0, 0, 0};
+            sws_scale(s->sws_ctx, frame->data, frame->linesize, 0, frame->height, dst_data, dst_linesize);
+
+            int64_t pts = frame->best_effort_timestamp;
+            if (pts == AV_NOPTS_VALUE) pts = frame->pts;
+            res.keyframe_pts_ms = (pts != AV_NOPTS_VALUE)
+                ? av_rescale_q(pts, vst->time_base, {1, 1000})
+                : clamped_ms;
+            res.duration_ms = s->duration_ms;
+            res.width = dst_w;
+            res.height = dst_h;
+            res.ok = true;
+        } else {
+            res.error = "sws_getContext failed";
+        }
+    } else if (!res.cancelled && res.error.empty()) {
+        res.error = "No keyframe decoded at target timestamp";
+    }
+
+    av_frame_free(&frame);
+    av_packet_free(&pkt);
+
+    res.bytes_read_smb = s->bytes_read_smb.load() - start_bytes;
+    res.cache_hits = (s->block_cache ? s->block_cache->hits() : 0) - start_hits;
+    res.cache_misses = (s->block_cache ? s->block_cache->misses() : 0) - start_misses;
+    res.elapsed_ms = now_ms() - t0;
+
+    LOGD("extract_keyframe session=%s reqMs=%lld keyMs=%lld ok=%d cancel=%d size=%dx%d smbRead=%lldB hits=%lld misses=%lld elapsed=%lldms",
+         session_key.c_str(),
+         static_cast<long long>(clamped_ms),
+         static_cast<long long>(res.keyframe_pts_ms),
+         res.ok ? 1 : 0,
+         res.cancelled ? 1 : 0,
+         res.width, res.height,
+         static_cast<long long>(res.bytes_read_smb),
+         static_cast<long long>(res.cache_hits),
+         static_cast<long long>(res.cache_misses),
+         static_cast<long long>(res.elapsed_ms));
+
+    return res;
+#endif
+}
+
+std::string Smb2AvioEngine::get_stats_json() const {
+    std::ostringstream oss;
+    oss << "{";
+    oss << "\"available\":" << (is_available() ? "true" : "false") << ",";
+    {
+        std::lock_guard<std::mutex> lock(session_mu_);
+        oss << "\"activeSessions\":" << sessions_.size() << ",";
+        int64_t total_hits = 0;
+        int64_t total_misses = 0;
+        int64_t total_bytes = 0;
+        size_t total_blocks = 0;
+        for (const auto& kv : sessions_) {
+            total_bytes += kv.second->bytes_read_smb.load();
+            if (kv.second->block_cache) {
+                total_hits += kv.second->block_cache->hits();
+                total_misses += kv.second->block_cache->misses();
+                total_blocks += kv.second->block_cache->cached_blocks();
+            }
+        }
+        oss << "\"cacheHits\":" << total_hits << ",";
+        oss << "\"cacheMisses\":" << total_misses << ",";
+        oss << "\"cachedBlocks\":" << total_blocks << ",";
+        oss << "\"smbBytesRead\":" << total_bytes;
+    }
+    oss << "}";
+    return oss.str();
+}
+
+} // namespace pxr_smb2_avio

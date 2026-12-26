@@ -17,16 +17,18 @@ class MainActivity : FlutterActivity() {
     private var methodChannel: MethodChannel? = null
     private var seekPreviewHandler: SeekPreviewRetrieverHandler? = null
     private var comicDownscaleHandler: ComicDownscaleHandler? = null
-    private var nativeSmbHandler: NativeSmbHandler? = null
+    private var nativeSmbAvioHandler: NativeSmbAvioHandler? = null
     private var nativeHttpProxyHandler: NativeHttpProxyHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        val smbHandler = NativeSmbHandler(flutterEngine.dartExecutor.binaryMessenger)
-        nativeSmbHandler = smbHandler
-        seekPreviewHandler = SeekPreviewRetrieverHandler(flutterEngine.dartExecutor.binaryMessenger, smbHandler)
+        nativeSmbAvioHandler = NativeSmbAvioHandler(
+            applicationContext,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
+        seekPreviewHandler = SeekPreviewRetrieverHandler(flutterEngine.dartExecutor.binaryMessenger)
         comicDownscaleHandler = ComicDownscaleHandler(flutterEngine.dartExecutor.binaryMessenger)
-        nativeHttpProxyHandler = NativeHttpProxyHandler(flutterEngine.dartExecutor.binaryMessenger, smbHandler)
+        nativeHttpProxyHandler = NativeHttpProxyHandler(flutterEngine.dartExecutor.binaryMessenger)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
 
@@ -119,6 +121,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         PlaybackForegroundService.onMediaCommand = null
         PlaybackForegroundService.onDebugLog = null
+        nativeSmbAvioHandler?.dispose()
+        nativeSmbAvioHandler = null
         seekPreviewHandler?.dispose()
         seekPreviewHandler = null
         methodChannel?.setMethodCallHandler(null)

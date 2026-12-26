@@ -16,6 +16,7 @@ import '../models/browser_item.dart';
 import '../models/playback_settings.dart';
 import '../utils/cache_key_utils.dart';
 import 'app_logger.dart';
+import 'smb2_avio_service.dart';
 import 'smb_stream_proxy.dart';
 
 class SeekPreviewDebugStats {
@@ -183,6 +184,35 @@ class SeekPreviewService {
       }
     }
     return bestIdx >= 0 ? _memFrames[bestIdx] : null;
+  }
+
+  /// 实验性：按需通过 libsmb2 (NDK) + FFmpeg 自定义 AVIO 高速提取目标时间点关键帧。
+  /// 命中后自动写入内存帧缓存，失败或未启用时返回 null 以便无缝回退。
+  Future<Uint8List?> extractKeyframeOnDemand({
+    required BrowserItem item,
+    required int positionMs,
+    int maxEdge = 240,
+  }) async {
+    final memHit = getFrameForPositionMs(positionMs);
+    if (memHit != null) return memHit;
+    if (!Smb2AvioService.instance.isEnabled ||
+        item.sourceType != MediaSourceType.smb) {
+      return null;
+    }
+    final res = await Smb2AvioService.instance.extractKeyframe(
+      item: item,
+      targetMs: positionMs,
+      maxEdge: maxEdge,
+      quality: 76,
+    );
+    if (res == null || res.bytes.isEmpty) return null;
+    final idx = indexForPositionMs(res.keyframePtsMs);
+    final prev = _memFrames.putIfAbsent(idx, () => res.bytes);
+    if (identical(prev, res.bytes)) {
+      _memoryBytes += res.bytes.length;
+    }
+    _addDebugLog('libsmb2+AVIO ${res.source} ${res.elapsedMs}ms (${res.bytes.length}B)');
+    return res.bytes;
   }
 
   /// 从已生成 JPEG 字节的 SOF0..SOF3 头快速提取输出宽高，用于锁定后续帧的固定 scale 滤镜。

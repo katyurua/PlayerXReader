@@ -20,6 +20,7 @@ import 'audio_cover_extractor.dart';
 import 'media_history_service.dart';
 import 'remote_server_repository.dart';
 import 'smb_service.dart';
+import 'smb2_avio_service.dart';
 import 'smb_stream_proxy.dart';
 import 'streaming_zip_reader.dart';
 
@@ -98,7 +99,6 @@ class ThumbnailService {
   bool _expThumbSlimFfmpeg = false;
   bool _expThumbLocalHighConc = false;
   bool _expThumbScrollDebounceCancel = false;
-  bool _expThumbSmbDirect = false;
   Timer? _scrollDebounceTimer;
   final Map<String, String> _keyToProxyPath = {};
   final Set<String> _canceledProxyPaths = {};
@@ -177,7 +177,6 @@ class ThumbnailService {
     _expThumbSlimFfmpeg = bs.expThumbSlimFfmpeg;
     _expThumbLocalHighConc = bs.expThumbLocalHighConc;
     _expThumbScrollDebounceCancel = bs.expThumbScrollDebounceCancel;
-    _expThumbSmbDirect = bs.expThumbSmbDirect;
     if (!_expThumbScrollDebounceCancel) {
       _canceledProxyPaths.clear();
     }
@@ -896,11 +895,23 @@ class ThumbnailService {
             isWebDav: item.sourceType == MediaSourceType.webdav,
           );
     final isSmb = item.sourceType == MediaSourceType.smb;
-    final useSmbDs = !isLocal && isSmb && _expThumbSmbDirect && item.size > 0;
-    if (useSmbDs && item.smbServerId != null) {
-      final srv = SmbService.instance.getConfig(item.smbServerId!);
-      if (srv != null) {
-        await SmbStreamProxy.instance.syncNativeSmbConfig(srv);
+    if (!isLocal && isSmb && Smb2AvioService.instance.isEnabled) {
+      final targetMs = atMs > 0
+          ? atMs
+          : (_expThumbFastHead
+              ? 2000
+              : (knownDurationMs > 6000 ? (knownDurationMs * 0.5).round() : 3000));
+      final avioRes = await Smb2AvioService.instance.extractKeyframe(
+        item: item,
+        targetMs: targetMs,
+        maxEdge: 320,
+        quality: 80,
+      );
+      if (avioRes != null && avioRes.bytes.length > 500) {
+        if (avioRes.durationMs > 0 && knownDurationMs <= 0) {
+          unawaited(MediaHistoryService.instance.saveDuration(item.cacheKey, avioRes.durationMs));
+        }
+        return avioRes.bytes;
       }
     }
     try {
@@ -909,10 +920,6 @@ class ThumbnailService {
         {
           'source': src,
           'isLocal': isLocal,
-          'useSmbDataSource': useSmbDs,
-          'serverId': item.smbServerId ?? '',
-          'smbPath': item.path,
-          'fileSize': item.size,
           'atMs': atMs,
           'knownDurationMs': knownDurationMs,
           'fastHead': _expThumbFastHead,

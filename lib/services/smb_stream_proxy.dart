@@ -11,6 +11,7 @@ import '../models/playback_settings.dart';
 import '../models/smb_settings.dart';
 import 'app_logger.dart';
 import 'isolate_http_proxy.dart';
+import 'smb2_avio_service.dart';
 import 'smb_service.dart';
 import 'streaming_zip_reader.dart';
 import 'webdav_service.dart';
@@ -26,16 +27,12 @@ class SmbStreamProxy {
   static const MethodChannel _nativeProxyChannel = MethodChannel(
     'com.katyurua.playerxreader/native_proxy',
   );
-  static const MethodChannel _nativeSmbChannel = MethodChannel(
-    'com.katyurua.playerxreader/native_smb',
-  );
   final IsolateHttpProxy _isolateProxy = IsolateHttpProxy();
   int _nativeProxyPort = 0;
 
   int _blockSize = 128 * 1024;
   int _readAheadBlocks = 2;
   int _maxCacheBytes = 64 * 1024 * 1024;
-  bool _expNativeSmbEnabled = false;
   bool _expProxyOptEnabled = false;
   ExpProxyMode _expProxyMode = ExpProxyMode.isolateProxy;
 
@@ -74,28 +71,6 @@ class SmbStreamProxy {
     _server!.listen(_handleRequest, onError: (_) {});
   }
 
-  Future<void> syncNativeSmbConfig(SmbServerConfig srv) async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _nativeSmbChannel.invokeMethod('setEnabled', {'enabled': true});
-      await _nativeSmbChannel.invokeMethod('syncSmbConfigs', {
-        'configs': [
-          {
-            'id': srv.id,
-            'host': srv.host,
-            'port': srv.port,
-            'share': srv.share,
-            'username': srv.username,
-            'password': srv.password,
-            'domain': srv.domain,
-            'seal': srv.requireEncryption,
-            'timeoutSec': 30,
-          }
-        ],
-      });
-    } catch (_) {}
-  }
-
   Future<void> reloadSettings() async {
     final s = await SmbSettings.load();
     final ps = await PlaybackSettings.load();
@@ -114,6 +89,7 @@ class SmbStreamProxy {
       if (removed != null) _cachedBytes -= removed.length;
     }
     await _syncIsolationProxy();
+    await Smb2AvioService.instance.reloadSettings();
   }
 
   Future<void> _syncIsolationProxy() async {
@@ -201,25 +177,6 @@ class SmbStreamProxy {
           ],
         }).catchError((_) {}));
       }
-    } else if (!isWebDav && _expNativeSmbEnabled && Platform.isAndroid) {
-      final srv = SmbService.instance.getConfig(serverId);
-      if (srv != null) {
-        unawaited(_nativeSmbChannel.invokeMethod('syncSmbConfigs', {
-          'configs': [
-            {
-              'id': srv.id,
-              'host': srv.host,
-              'port': srv.port,
-              'share': srv.share,
-              'username': srv.username,
-              'password': srv.password,
-              'domain': srv.domain,
-              'seal': srv.requireEncryption,
-              'timeoutSec': 30,
-            }
-          ],
-        }).catchError((_) {}));
-      }
     }
     return 'http://127.0.0.1:$activePort/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$previewParam$protoParam';
   }
@@ -262,28 +219,11 @@ class SmbStreamProxy {
           length: toRead,
         );
       } else {
-        Uint8List? nativeBytes;
-        if (_expNativeSmbEnabled && Platform.isAndroid) {
-          try {
-            nativeBytes = await _nativeSmbChannel.invokeMethod<Uint8List>(
-              'readFileRange',
-              {
-                'serverId': serverId,
-                'path': smbPath,
-                'offset': offset,
-                'length': toRead,
-              },
-            );
-          } catch (_) {
-            nativeBytes = null;
-          }
-        }
-        bytes = nativeBytes ??
-            await pool!.readFileRange(
-              smbPath,
-              offset: offset,
-              length: toRead,
-            );
+        bytes = await pool!.readFileRange(
+          smbPath,
+          offset: offset,
+          length: toRead,
+        );
       }
       final maxBlocks = max(16, _maxCacheBytes ~/ _blockSize);
       while ((_blockCache.length >= maxBlocks || _cachedBytes > _maxCacheBytes) &&

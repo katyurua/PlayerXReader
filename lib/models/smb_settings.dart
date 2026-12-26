@@ -21,9 +21,13 @@ class SmbSettings {
   final bool defaultSeal;
   final int blockSizeKb;
   final int readAheadBlocks;
-  final bool expNativeSmbEnabled;
   final bool expProxyOptEnabled;
   final ExpProxyMode expProxyMode;
+  final bool expLibsmb2AvioEnabled;
+  final int expLibsmb2AvioBlockKb;
+  final int expLibsmb2AvioBufferKb;
+  final int expLibsmb2AvioBucketMs;
+  final int expLibsmb2AvioDiskCacheMb;
 
   const SmbSettings({
     this.workers = 4,
@@ -31,9 +35,13 @@ class SmbSettings {
     this.defaultSeal = false,
     this.blockSizeKb = 128,
     this.readAheadBlocks = 2,
-    this.expNativeSmbEnabled = true,
     this.expProxyOptEnabled = true,
     this.expProxyMode = ExpProxyMode.nativeProxy,
+    this.expLibsmb2AvioEnabled = false,
+    this.expLibsmb2AvioBlockKb = 512,
+    this.expLibsmb2AvioBufferKb = 128,
+    this.expLibsmb2AvioBucketMs = 1000,
+    this.expLibsmb2AvioDiskCacheMb = 128,
   });
 
   SmbSettings copyWith({
@@ -42,9 +50,13 @@ class SmbSettings {
     bool? defaultSeal,
     int? blockSizeKb,
     int? readAheadBlocks,
-    bool? expNativeSmbEnabled,
     bool? expProxyOptEnabled,
     ExpProxyMode? expProxyMode,
+    bool? expLibsmb2AvioEnabled,
+    int? expLibsmb2AvioBlockKb,
+    int? expLibsmb2AvioBufferKb,
+    int? expLibsmb2AvioBucketMs,
+    int? expLibsmb2AvioDiskCacheMb,
   }) {
     return SmbSettings(
       workers: workers ?? this.workers,
@@ -52,9 +64,18 @@ class SmbSettings {
       defaultSeal: defaultSeal ?? this.defaultSeal,
       blockSizeKb: blockSizeKb ?? this.blockSizeKb,
       readAheadBlocks: readAheadBlocks ?? this.readAheadBlocks,
-      expNativeSmbEnabled: expNativeSmbEnabled ?? this.expNativeSmbEnabled,
       expProxyOptEnabled: expProxyOptEnabled ?? this.expProxyOptEnabled,
       expProxyMode: expProxyMode ?? this.expProxyMode,
+      expLibsmb2AvioEnabled:
+          expLibsmb2AvioEnabled ?? this.expLibsmb2AvioEnabled,
+      expLibsmb2AvioBlockKb:
+          (expLibsmb2AvioBlockKb ?? this.expLibsmb2AvioBlockKb).clamp(256, 1024),
+      expLibsmb2AvioBufferKb:
+          (expLibsmb2AvioBufferKb ?? this.expLibsmb2AvioBufferKb).clamp(64, 256),
+      expLibsmb2AvioBucketMs:
+          (expLibsmb2AvioBucketMs ?? this.expLibsmb2AvioBucketMs).clamp(250, 5000),
+      expLibsmb2AvioDiskCacheMb:
+          (expLibsmb2AvioDiskCacheMb ?? this.expLibsmb2AvioDiskCacheMb).clamp(16, 1024),
     );
   }
 
@@ -64,9 +85,13 @@ class SmbSettings {
         'defaultSeal': defaultSeal,
         'blockSizeKb': blockSizeKb,
         'readAheadBlocks': readAheadBlocks,
-        'expNativeSmbEnabled': expNativeSmbEnabled,
         'expProxyOptEnabled': expProxyOptEnabled,
         'expProxyMode': expProxyMode.name,
+        'expLibsmb2AvioEnabled': expLibsmb2AvioEnabled,
+        'expLibsmb2AvioBlockKb': expLibsmb2AvioBlockKb,
+        'expLibsmb2AvioBufferKb': expLibsmb2AvioBufferKb,
+        'expLibsmb2AvioBucketMs': expLibsmb2AvioBucketMs,
+        'expLibsmb2AvioDiskCacheMb': expLibsmb2AvioDiskCacheMb,
       };
 
   factory SmbSettings.fromJson(Map<String, dynamic> json) {
@@ -76,9 +101,17 @@ class SmbSettings {
       defaultSeal: json['defaultSeal'] as bool? ?? false,
       blockSizeKb: (json['blockSizeKb'] as num?)?.toInt() ?? 128,
       readAheadBlocks: (json['readAheadBlocks'] as num?)?.toInt() ?? 2,
-      expNativeSmbEnabled: json['expNativeSmbEnabled'] as bool? ?? true,
       expProxyOptEnabled: json['expProxyOptEnabled'] as bool? ?? true,
       expProxyMode: ExpProxyMode.fromName(json['expProxyMode'] as String?),
+      expLibsmb2AvioEnabled: json['expLibsmb2AvioEnabled'] as bool? ?? false,
+      expLibsmb2AvioBlockKb:
+          ((json['expLibsmb2AvioBlockKb'] as num?)?.toInt() ?? 512).clamp(256, 1024),
+      expLibsmb2AvioBufferKb:
+          ((json['expLibsmb2AvioBufferKb'] as num?)?.toInt() ?? 128).clamp(64, 256),
+      expLibsmb2AvioBucketMs:
+          ((json['expLibsmb2AvioBucketMs'] as num?)?.toInt() ?? 1000).clamp(250, 5000),
+      expLibsmb2AvioDiskCacheMb:
+          ((json['expLibsmb2AvioDiskCacheMb'] as num?)?.toInt() ?? 128).clamp(16, 1024),
     );
   }
 
