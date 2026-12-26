@@ -1020,12 +1020,26 @@ static void on_share_enum_cb(struct smb2_context* smb2, int status, void* comman
     st->done = true;
     st->status = status;
     if (status == 0 && command_data) {
-#ifdef LIBSMB2_SHARE_ENUM_V2
+#if defined(LIBSMB2_SRVSVC_V2)
+        // Current libsmb2 exposes share enumeration through its own public
+        // reply structure. Check this newer API before the older V2 macro:
+        // recent headers define both macros.
+        auto* rep = static_cast<struct smb2_share_enum_reply*>(command_data);
+        if (rep->share_info.info_1) {
+            for (uint32_t i = 0; i < rep->entries_read; ++i) {
+                const char* name = rep->share_info.info_1[i].netname;
+                if (name && name[0] != '\0') {
+                    st->shares.emplace_back(name);
+                }
+            }
+        }
+#elif defined(LIBSMB2_SHARE_ENUM_V2)
+        // Compatibility with the intermediate srvsvc-based share-enum API.
         auto* rep = static_cast<struct srvsvc_NetrShareEnum_rep*>(command_data);
-        struct srvsvc_SHARE_INFO_1_CONTAINER* ctr = &rep->ses.ShareEnum.Level1;
-        if (ctr->share_info_1) {
+        struct srvsvc_SHARE_INFO_1_CONTAINER* ctr = &rep->ses.ShareInfo.Level1;
+        if (ctr->Buffer && ctr->Buffer->share_info_1) {
             for (uint32_t i = 0; i < ctr->EntriesRead; ++i) {
-                const char* name = ctr->share_info_1[i].netname;
+                const char* name = ctr->Buffer->share_info_1[i].netname.utf8;
                 if (name && name[0] != '\0') {
                     st->shares.emplace_back(name);
                 }
@@ -1113,7 +1127,9 @@ SmbShareListResult Smb2AvioEngine::list_shares(const std::string& server_id) {
     }
 
     ShareEnumState st;
-#ifdef LIBSMB2_SHARE_ENUM_V2
+#if defined(LIBSMB2_SRVSVC_V2)
+    if (smb2_share_enum_async(ctx, SMB2_SHARE_INFO_1, on_share_enum_cb, &st) != 0) {
+#elif defined(LIBSMB2_SHARE_ENUM_V2)
     if (smb2_share_enum_async(ctx, SHARE_INFO_1, on_share_enum_cb, &st) != 0) {
 #else
     if (smb2_share_enum_async(ctx, on_share_enum_cb, &st) != 0) {
