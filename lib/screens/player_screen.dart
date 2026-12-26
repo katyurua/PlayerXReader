@@ -20,6 +20,7 @@ import '../services/media_history_service.dart';
 import '../services/playlist_controller.dart';
 import '../services/remote_server_repository.dart';
 import '../services/seek_preview_service.dart';
+import '../services/smb2_avio_service.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/audio_player_view.dart';
@@ -78,6 +79,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _isSliderDragging = false;
   double _sliderValueMs = 0;
   Uint8List? _seekPreviewBytes;
+  int _onDemandPreviewGen = 0;
+  Timer? _onDemandPreviewTimer;
   bool _showStats = false;
   bool _useHardwareDecode = true;
   String _statsText = '';
@@ -476,7 +479,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       unawaited(_loadAudioCover(item));
     }
     try {
-      unawaited(SeekPreviewService.instance.stopAndClear());
+      _onDemandPreviewTimer?.cancel();
+    unawaited(Smb2AvioService.instance.releaseSession(_currentItem));
+    unawaited(SeekPreviewService.instance.stopAndClear());
       SmbStreamProxy.instance.cancelPlaybackStreams();
       final String uri = item.sourceType == MediaSourceType.local
           ? item.path
@@ -550,6 +555,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               engine: _playbackSettings.seekPreviewEngine,
               fixedScale: _playbackSettings.seekPreviewFixedScale,
               maxCacheMb: _playbackSettings.seekPreviewCacheMb,
+              useKeyframeIndex: _playbackSettings.expSeekPreviewKeyframeIndex,
             ),
           );
         }
@@ -1069,6 +1075,28 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
 
 
+  void _requestOnDemandSeekPreview(int targetMs) {
+    if (!Smb2AvioService.instance.isEnabled ||
+        _currentItem.sourceType != MediaSourceType.smb ||
+        !_currentItem.isVideo) {
+      return;
+    }
+    final gen = ++_onDemandPreviewGen;
+    final item = _currentItem;
+    _onDemandPreviewTimer?.cancel();
+    _onDemandPreviewTimer = Timer(const Duration(milliseconds: 35), () async {
+      final bytes = await SeekPreviewService.instance.extractKeyframeOnDemand(
+        item: item,
+        positionMs: targetMs,
+        maxEdge: 240,
+      );
+      if (!mounted || gen != _onDemandPreviewGen || bytes == null) return;
+      if (_isSliderDragging || (_isDraggingSeek && _seekDragActive)) {
+        setState(() => _seekPreviewBytes = bytes);
+      }
+    });
+  }
+
   String _fmt(Duration d) {
     final h = d.inHours;
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -1298,10 +1326,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     _dragSmoothedSpeed =
                         _dragSmoothedSpeed * 0.65 + instantSpeed * 0.35;
 
-                    // 单次滑动最大跳转范围为视频总时长的 2%，线性速度增益区间 [0.45, 1.35]：
-                    // 慢速微调精细线性，快速滑动约半屏即可达 2% 上限。
+                    // 单次滑动最大跳转范围可手动设置（默认视频总时长的 10%）：
                     final totalMs = _duration.inMilliseconds;
-                    final maxSwipeDeltaMs = (totalMs * 0.02).round().clamp(1, totalMs);
+                    final maxSwipeDeltaMs = _gestures.horizontalSeekLimitMode ==
+                            HorizontalSeekLimitMode.fixedSeconds
+                        ? (_gestures.horizontalSeekMaxSeconds * 1000).clamp(1000, totalMs)
+                        : (totalMs * (_gestures.horizontalSeekMaxPercent / 100.0))
+                            .round()
+                            .clamp(1, totalMs);
                     final baseSpanMs = maxSwipeDeltaMs / 0.65;
                     final speedT = ((_dragSmoothedSpeed - 0.08) / 1.12).clamp(0.0, 1.0);
                     final gain = 0.45 + 0.90 * speedT;
@@ -1326,6 +1358,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         if (memFrame != null) {
                           _seekPreviewBytes = memFrame;
                         }
+                        _requestOnDemandSeekPreview(_dragTargetPosition.inMilliseconds);
                         _gestureHint = null;
                       } else {
                         _gestureHint =
@@ -1652,6 +1685,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                         ? SeekPreviewService.instance
                                             .getFrameForPositionMs(v.round())
                                         : null;
+                                    if (enabled && _currentItem.isVideo && memFrame == null) {
+                                      _requestOnDemandSeekPreview(v.round());
+                                    }
                                     setState(() {
                                       _sliderValueMs = v;
                                       if (memFrame != null) {

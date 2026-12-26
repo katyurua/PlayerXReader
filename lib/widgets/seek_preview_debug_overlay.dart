@@ -75,7 +75,7 @@ class SeekPreviewDebugOverlay extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'PREVIEW DEBUG | ${s.status} | ${s.engine.name} / ${_qualityLabel(context, s.quality)} / ${_levelLabel(context, s.level)}',
+                          'PREVIEW DEBUG | ${s.status} | 实际:${s.activeEngineLabel} (AVIO:${s.avioExtractedFrames}) | ${_qualityLabel(context, s.quality)} / ${_levelLabel(context, s.level)}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 4),
@@ -94,6 +94,9 @@ class SeekPreviewDebugOverlay extends StatelessWidget {
                         ),
                         Text(
                           context.l10n.seekDebugLine3(s.avgFrameMs.toStringAsFixed(0), s.lastFrameMs, s.framesPerSec.toStringAsFixed(2)),
+                        ),
+                        Text(
+                          '索引:${s.usingKeyframeIndex ? '关键帧(FFprobe)' : '固定间隔'} | 持久化:${s.spriteStatus}',
                         ),
                         if (s.logs.isNotEmpty) ...[
                           const Divider(color: Colors.white24, height: 8),

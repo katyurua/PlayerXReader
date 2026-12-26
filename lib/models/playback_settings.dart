@@ -32,6 +32,7 @@ class PlaybackSettings {
   final bool thumbDebugOverlay;
   final bool seekPreviewDebug;
   final int seekPreviewCacheMb;
+  final bool expSeekPreviewKeyframeIndex;
 
   /// 偏好音频语言（MKVToolNix / ISO 639-2 标准代码，逗号分隔按优先级排列，如 `jpn,chi,eng`）。
   final String preferredAudioLangs;
@@ -55,6 +56,7 @@ class PlaybackSettings {
     this.thumbDebugOverlay = false,
     this.seekPreviewDebug = false,
     this.seekPreviewCacheMb = 1024,
+    this.expSeekPreviewKeyframeIndex = false,
     this.preferredAudioLangs = '',
     this.preferredSubtitleLangs = '',
   });
@@ -75,6 +77,7 @@ class PlaybackSettings {
     bool? thumbDebugOverlay,
     bool? seekPreviewDebug,
     int? seekPreviewCacheMb,
+    bool? expSeekPreviewKeyframeIndex,
     String? preferredAudioLangs,
     String? preferredSubtitleLangs,
   }) {
@@ -96,6 +99,8 @@ class PlaybackSettings {
       thumbDebugOverlay: thumbDebugOverlay ?? this.thumbDebugOverlay,
       seekPreviewDebug: seekPreviewDebug ?? this.seekPreviewDebug,
       seekPreviewCacheMb: (seekPreviewCacheMb ?? this.seekPreviewCacheMb).clamp(128, 2048),
+      expSeekPreviewKeyframeIndex:
+          expSeekPreviewKeyframeIndex ?? this.expSeekPreviewKeyframeIndex,
       preferredAudioLangs: preferredAudioLangs ?? this.preferredAudioLangs,
       preferredSubtitleLangs:
           preferredSubtitleLangs ?? this.preferredSubtitleLangs,
@@ -118,6 +123,7 @@ class PlaybackSettings {
         'thumbDebugOverlay': thumbDebugOverlay,
         'seekPreviewDebug': seekPreviewDebug,
         'seekPreviewCacheMb': seekPreviewCacheMb,
+        'expSeekPreviewKeyframeIndex': expSeekPreviewKeyframeIndex,
         'preferredAudioLangs': preferredAudioLangs,
         'preferredSubtitleLangs': preferredSubtitleLangs,
       };
@@ -150,6 +156,8 @@ class PlaybackSettings {
       seekPreviewDebug: json['seekPreviewDebug'] as bool? ?? false,
       seekPreviewCacheMb:
           ((json['seekPreviewCacheMb'] as num?)?.toInt() ?? 1024).clamp(128, 2048),
+      expSeekPreviewKeyframeIndex:
+          json['expSeekPreviewKeyframeIndex'] as bool? ?? false,
       preferredAudioLangs: json['preferredAudioLangs'] as String? ?? '',
       preferredSubtitleLangs: json['preferredSubtitleLangs'] as String? ?? '',
     );

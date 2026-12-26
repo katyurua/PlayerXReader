@@ -2,13 +2,16 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -24,6 +27,8 @@ class SeekPreviewDebugStats {
   final SeekPreviewQuality quality;
   final SeekPreviewLevel level;
   final SeekPreviewEngine engine;
+  final String activeEngineLabel;
+  final int avioExtractedFrames;
   final int totalFrames;
   final int cachedFrames;
   final int diskLoadedFrames;
@@ -35,6 +40,8 @@ class SeekPreviewDebugStats {
   final int lastFrameMs;
   final double framesPerSec;
   final bool pausedForBuffering;
+  final bool usingKeyframeIndex;
+  final String spriteStatus;
   final List<String> logs;
 
   const SeekPreviewDebugStats({
@@ -42,6 +49,8 @@ class SeekPreviewDebugStats {
     this.quality = SeekPreviewQuality.performance,
     this.level = SeekPreviewLevel.aggressive,
     this.engine = SeekPreviewEngine.ffmpeg,
+    this.activeEngineLabel = '-',
+    this.avioExtractedFrames = 0,
     this.totalFrames = 0,
     this.cachedFrames = 0,
     this.diskLoadedFrames = 0,
@@ -53,16 +62,110 @@ class SeekPreviewDebugStats {
     this.lastFrameMs = 0,
     this.framesPerSec = 0,
     this.pausedForBuffering = false,
+    this.usingKeyframeIndex = false,
+    this.spriteStatus = '-',
     this.logs = const [],
   });
 }
 
-/// 进度条拖动预览服务（长边 240p 内存 + 异步磁盘持久化分层预生成）。
+/// 在后台 Isolate 中将多张预览帧合并编码为单张 Sprite Sheet JPEG。
+Map<String, dynamic>? _encodeSpriteSheetInIsolate(Map<String, dynamic> req) {
+  final indices = (req['indices'] as List).cast<int>();
+  final rawFrames = (req['frames'] as List).cast<Uint8List>();
+  final quality = (req['quality'] as int?) ?? 82;
+  if (indices.isEmpty || indices.length != rawFrames.length) return null;
+
+  final decodedTiles = <(int, img.Image)>[];
+  int tileW = 0;
+  int tileH = 0;
+  for (int i = 0; i < indices.length; i++) {
+    final decoded = img.decodeImage(rawFrames[i]);
+    if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+      continue;
+    }
+    if (tileW == 0 || tileH == 0) {
+      tileW = decoded.width;
+      tileH = decoded.height;
+    }
+    final normalized = (decoded.width == tileW && decoded.height == tileH)
+        ? decoded
+        : img.copyResize(
+            decoded,
+            width: tileW,
+            height: tileH,
+            interpolation: img.Interpolation.linear,
+          );
+    decodedTiles.add((indices[i], normalized));
+  }
+  if (decodedTiles.isEmpty || tileW <= 0 || tileH <= 0) return null;
+
+  final count = decodedTiles.length;
+  final cols = min(20, max(1, sqrt(count).ceil()));
+  final rows = (count / cols).ceil();
+  final sheet = img.Image(width: cols * tileW, height: rows * tileH);
+  final slots = <int>[];
+
+  for (int slot = 0; slot < count; slot++) {
+    final (idx, tile) = decodedTiles[slot];
+    final col = slot % cols;
+    final row = slot ~/ cols;
+    img.compositeImage(sheet, tile, dstX: col * tileW, dstY: row * tileH);
+    slots.add(idx);
+  }
+
+  final jpeg = Uint8List.fromList(img.encodeJpg(sheet, quality: quality));
+  return {
+    'jpeg': jpeg,
+    'cols': cols,
+    'rows': rows,
+    'tileW': tileW,
+    'tileH': tileH,
+    'slots': slots,
+  };
+}
+
+/// 在后台 Isolate 中将本地持久化 Sprite Sheet 切分还原为逐帧 JPEG 字节。
+Map<int, Uint8List> _decodeSpriteSheetInIsolate(Map<String, dynamic> req) {
+  final sheetBytes = req['bytes'] as Uint8List;
+  final cols = req['cols'] as int;
+  final rows = req['rows'] as int;
+  final tileW = req['tileW'] as int;
+  final tileH = req['tileH'] as int;
+  final slots = (req['slots'] as List).cast<int>();
+  final totalFrames = req['totalFrames'] as int;
+
+  final result = <int, Uint8List>{};
+  if (cols <= 0 || rows <= 0 || tileW <= 0 || tileH <= 0 || slots.isEmpty) {
+    return result;
+  }
+
+  final sheet = img.decodeImage(sheetBytes);
+  if (sheet == null) return result;
+
+  for (int slot = 0; slot < slots.length; slot++) {
+    final idx = slots[slot];
+    if (idx < 0 || idx >= totalFrames) continue;
+    final col = slot % cols;
+    final row = slot ~/ cols;
+    final x = col * tileW;
+    final y = row * tileH;
+    if (x + tileW > sheet.width || y + tileH > sheet.height) continue;
+    final tile = img.copyCrop(sheet, x: x, y: y, width: tileW, height: tileH);
+    final jpg = Uint8List.fromList(img.encodeJpg(tile, quality: 85));
+    if (jpg.length > 300) {
+      result[idx] = jpg;
+    }
+  }
+  return result;
+}
+
+/// 进度条拖动预览服务（长边 240p 内存缓存 + Sprite Sheet 异步原子持久化）。
 /// 支持四种抽帧引擎：
 /// - `ffmpeg`（默认）：目前稳定工作的 FFmpeg 抽帧流程，可选首帧后锁定固定缩放尺寸。
 /// - `nativeRetriever`：Android 原生 `MediaMetadataRetriever` 硬解最近关键帧并内存直出 JPEG，不兼容时自动回退 FFmpeg。
 /// - `ffmpegHybrid`：FFmpeg 兼容 + 两阶段混合模式（阶段1抽24个全片锚点，阶段2流式批抽）。
 /// - `nativeHybrid`：Android 原生硬解 + 两阶段混合模式（阶段1抽24个全片锚点，阶段2时间轴顺序推进硬解）。
+/// 可选实验功能：通过 FFprobe 读取视频自身关键帧索引抽帧，失败或不支持时自动回退固定间隔。
 class SeekPreviewService {
   SeekPreviewService._();
 
@@ -72,6 +175,7 @@ class SeekPreviewService {
       MethodChannel('com.katyurua.playerxreader/seek_preview');
   static const String _cacheFolderName = 'seek_preview_cache';
   static const String _manifestFileName = 'manifest.json';
+  static const String _spriteFileName = 'sprite.jpg';
 
   final ValueNotifier<SeekPreviewDebugStats> debugStats = ValueNotifier(
     const SeekPreviewDebugStats(),
@@ -88,10 +192,21 @@ class SeekPreviewService {
   SeekPreviewLevel _currentLevel = SeekPreviewLevel.aggressive;
   SeekPreviewEngine _currentEngine = SeekPreviewEngine.ffmpeg;
   bool _useFixedScale = true;
+  bool _usingKeyframeIndex = false;
+  List<int> _keyframeTimestampsMs = const [];
   String? _fixedScaleFilter;
+
+  Directory? _activeVideoDir;
+  String? _activeItemName;
+  Map<String, dynamic>? _activeManifestMeta;
+  bool _dirtyForSpriteSheet = false;
+  String? _lastPersistDirPath;
+  String _spriteStatusText = '-';
 
   int _diskLoadedCount = 0;
   int _generatedCount = 0;
+  int _avioExtractedCount = 0;
+  String _activeEngineLabel = '-';
   int _memoryBytes = 0;
   int _totalExtractMs = 0;
   int _lastFrameMs = 0;
@@ -106,6 +221,7 @@ class SeekPreviewService {
   int get totalFrames => _totalFrames;
   double get intervalSec => _intervalSec;
   int get cachedCount => _memFrames.length;
+  bool get usingKeyframeIndex => _usingKeyframeIndex;
 
   void _addDebugLog(String msg) {
     final now = DateTime.now();
@@ -136,6 +252,8 @@ class SeekPreviewService {
       quality: _currentQuality,
       level: _currentLevel,
       engine: _currentEngine,
+      activeEngineLabel: _activeEngineLabel,
+      avioExtractedFrames: _avioExtractedCount,
       totalFrames: _totalFrames,
       cachedFrames: _memFrames.length,
       diskLoadedFrames: _diskLoadedCount,
@@ -147,6 +265,8 @@ class SeekPreviewService {
       lastFrameMs: _lastFrameMs,
       framesPerSec: fps,
       pausedForBuffering: _pausedForBuffering,
+      usingKeyframeIndex: _usingKeyframeIndex,
+      spriteStatus: _spriteStatusText,
       logs: List.unmodifiable(_recentLogs),
     );
   }
@@ -160,9 +280,38 @@ class SeekPreviewService {
     }
   }
 
+  int _timestampMsForIndex(int idx) {
+    if (_usingKeyframeIndex &&
+        idx >= 0 &&
+        idx < _keyframeTimestampsMs.length) {
+      return _keyframeTimestampsMs[idx];
+    }
+    return (idx * _intervalSec * 1000).round();
+  }
+
   int indexForPositionMs(int positionMs) {
-    if (_totalFrames <= 1 || _durationMs <= 0 || _intervalSec <= 0) return 0;
-    final sec = (positionMs / 1000.0).clamp(0.0, _durationMs / 1000.0);
+    if (_totalFrames <= 1 || _durationMs <= 0) return 0;
+    final clampedMs = positionMs.clamp(0, _durationMs);
+    if (_usingKeyframeIndex && _keyframeTimestampsMs.isNotEmpty) {
+      final list = _keyframeTimestampsMs;
+      int lo = 0;
+      int hi = list.length - 1;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (list[mid] < clampedMs) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      if (lo > 0 &&
+          (clampedMs - list[lo - 1]).abs() <= (list[lo] - clampedMs).abs()) {
+        return lo - 1;
+      }
+      return lo;
+    }
+    if (_intervalSec <= 0) return 0;
+    final sec = clampedMs / 1000.0;
     return (sec / _intervalSec).round().clamp(0, _totalFrames - 1);
   }
 
@@ -210,8 +359,14 @@ class SeekPreviewService {
     final prev = _memFrames.putIfAbsent(idx, () => res.bytes);
     if (identical(prev, res.bytes)) {
       _memoryBytes += res.bytes.length;
+      _dirtyForSpriteSheet = true;
     }
-    _addDebugLog('libsmb2+AVIO ${res.source} ${res.elapsedMs}ms (${res.bytes.length}B)');
+    _avioExtractedCount++;
+    _lastFrameMs = res.elapsedMs;
+    _activeEngineLabel = res.source == 'disk_l2'
+        ? 'AVIO(L2)'
+        : (res.source == 'trickplay' ? 'Trickplay' : 'libsmb2+AVIO');
+    _addDebugLog('实时 $_activeEngineLabel ${res.elapsedMs}ms (${res.bytes.length}B)');
     return res.bytes;
   }
 
@@ -266,6 +421,7 @@ class SeekPreviewService {
   static Future<void> clearDiskCache() async {
     try {
       await instance.stopAndClear();
+      await instance._diskWriteChain;
       final root = await _rootCacheDir();
       if (await root.exists()) {
         await root.delete(recursive: true);
@@ -288,6 +444,8 @@ class SeekPreviewService {
 
   void _configureSchedule(int durationMs, SeekPreviewQuality quality) {
     _durationMs = durationMs;
+    _usingKeyframeIndex = false;
+    _keyframeTimestampsMs = const [];
     final durSec = durationMs / 1000.0;
     if (durSec <= 0) {
       _totalFrames = 0;
@@ -301,6 +459,101 @@ class SeekPreviewService {
     } else {
       _intervalSec = durSec / maxFrames;
       _totalFrames = maxFrames;
+    }
+  }
+
+  /// 实验性：使用 FFprobe 解析视频自身的关键帧时间戳索引（单位 ms）。
+  /// 遇到不支持的格式、超时、执行失败或有效关键帧少于 2 个时返回 null 以便回退至固定间隔。
+  Future<List<int>?> _probeKeyframeTimestampsMs({
+    required String src,
+    required int durationMs,
+    required int maxFrames,
+    required String itemName,
+    required int sid,
+  }) async {
+    final sw = Stopwatch()..start();
+    try {
+      AppLogger.instance.log(
+        'PREVIEW',
+        'FFprobe 关键帧索引解析开始: $itemName (maxFrames=$maxFrames)',
+      );
+      final args = <String>[
+        '-v', 'error',
+        '-select_streams', 'v:0',
+        '-skip_frame', 'nokey',
+        '-show_entries', 'frame=best_effort_timestamp_time',
+        '-of', 'csv=p=0',
+        src,
+      ];
+      final session = await FFprobeKit.executeWithArguments(args);
+      if (sid != _sessionId || !_running) return null;
+      final rc = await session.getReturnCode();
+      final out = await session.getOutput() ?? '';
+      if (!ReturnCode.isSuccess(rc)) {
+        final logs = await session.getAllLogsAsString() ?? '';
+        AppLogger.instance.log(
+          'PREVIEW',
+          'FFprobe 关键帧索引失败($itemName, rc=$rc, ${sw.elapsedMilliseconds}ms): ${logs.trim()}，回退至固定间隔',
+        );
+        return null;
+      }
+
+      final rawMs = <int>[];
+      final maxAllowedMs = durationMs + 2000;
+      for (final rawLine in const LineSplitter().convert(out)) {
+        final cleaned = rawLine.trim().replaceAll(',', '');
+        if (cleaned.isEmpty || cleaned == 'N/A') continue;
+        final sec = double.tryParse(cleaned);
+        if (sec == null || !sec.isFinite || sec < 0) continue;
+        final ms = (sec * 1000).round();
+        if (ms <= maxAllowedMs) {
+          rawMs.add(ms);
+        }
+      }
+      if (rawMs.length < 2) {
+        AppLogger.instance.log(
+          'PREVIEW',
+          'FFprobe 关键帧数量不足(${rawMs.length}, $itemName, ${sw.elapsedMilliseconds}ms)，回退至固定间隔',
+        );
+        return null;
+      }
+
+      rawMs.sort();
+      final dedup = <int>[];
+      for (final ms in rawMs) {
+        if (dedup.isEmpty || ms - dedup.last >= 200) {
+          dedup.add(ms);
+        }
+      }
+      if (dedup.length < 2) {
+        AppLogger.instance.log(
+          'PREVIEW',
+          'FFprobe 去重后关键帧不足(${dedup.length}, $itemName)，回退至固定间隔',
+        );
+        return null;
+      }
+
+      List<int> sampled;
+      if (dedup.length <= maxFrames) {
+        sampled = dedup;
+      } else {
+        sampled = List<int>.generate(maxFrames, (i) {
+          final pos = (i * (dedup.length - 1) / (maxFrames - 1)).round();
+          return dedup[pos];
+        });
+      }
+
+      AppLogger.instance.log(
+        'PREVIEW',
+        'FFprobe 关键帧索引成功: $itemName, 原始=${dedup.length}, 采样=${sampled.length}, 耗时=${sw.elapsedMilliseconds}ms',
+      );
+      return sampled;
+    } catch (e) {
+      AppLogger.instance.log(
+        'PREVIEW',
+        'FFprobe 关键帧索引异常($itemName, ${sw.elapsedMilliseconds}ms): $e，回退至固定间隔',
+      );
+      return null;
     }
   }
 
@@ -345,17 +598,125 @@ class SeekPreviewService {
 
   int? _parseFrameIndexFromFilename(String filename) {
     final lower = filename.toLowerCase();
-    if (!lower.endsWith('.jpg')) return null;
+    if (!lower.endsWith('.jpg') || lower == _spriteFileName) return null;
     final stem = filename.substring(0, filename.length - 4);
     final sep = stem.indexOf('_');
     final idxPart = sep > 0 ? stem.substring(0, sep) : stem;
     return int.tryParse(idxPart);
   }
 
-  String _frameFileName(int idx) {
-    final tsMs = (idx * _intervalSec * 1000).round();
-    final idxStr = idx.toString().padLeft(4, '0');
-    return '${idxStr}_$tsMs.jpg';
+  Future<void> _deleteLegacyLooseFrames(Directory videoDir) async {
+    try {
+      await for (final entity in videoDir.list(followLinks: false)) {
+        if (entity is File) {
+          final name = p.basename(entity.path);
+          if (_parseFrameIndexFromFilename(name) != null) {
+            await entity.delete().catchError((_) => entity);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// 异步非阻塞将当前内存帧打包为 Sprite Sheet JPEG 并原子替换旧文件。
+  void _scheduleSpriteSheetPersist({
+    required Directory videoDir,
+    required Map<String, dynamic> manifestMeta,
+    required Map<int, Uint8List> framesSnapshot,
+    required String itemName,
+    required String reason,
+  }) {
+    if (framesSnapshot.isEmpty) return;
+    _lastPersistDirPath = videoDir.path;
+    final copiedMeta = Map<String, dynamic>.from(manifestMeta);
+    final isCurrentDir = _activeVideoDir?.path == videoDir.path;
+    if (isCurrentDir) {
+      _spriteStatusText = 'Sprite:保存中(${framesSnapshot.length})';
+      _emitDebugStats();
+    }
+
+    _enqueueDiskWrite(() async {
+      final sw = Stopwatch()..start();
+      try {
+        if (!await videoDir.exists()) {
+          await videoDir.create(recursive: true);
+        }
+        final sortedKeys = framesSnapshot.keys.toList()..sort();
+        final frameBytes = sortedKeys.map((k) => framesSnapshot[k]!).toList();
+        final totalFrames = (copiedMeta['totalFrames'] as num?)?.toInt() ?? 0;
+
+        final encoded = await Isolate.run(
+          () => _encodeSpriteSheetInIsolate({
+            'indices': sortedKeys,
+            'frames': frameBytes,
+            'quality': 82,
+          }),
+        );
+        if (encoded == null) {
+          AppLogger.instance.log(
+            'PREVIEW',
+            'Sprite Sheet 编码为空($itemName, reason=$reason)',
+          );
+          return;
+        }
+
+        final jpegBytes = encoded['jpeg'] as Uint8List;
+        final slots = encoded['slots'] as List<int>;
+        final spriteTmp = File(p.join(videoDir.path, '$_spriteFileName.tmp'));
+        final spriteFinal = File(p.join(videoDir.path, _spriteFileName));
+        final manifestTmp =
+            File(p.join(videoDir.path, '$_manifestFileName.tmp'));
+        final manifestFinal = File(p.join(videoDir.path, _manifestFileName));
+
+        await spriteTmp.writeAsBytes(jpegBytes, flush: true);
+        if (await spriteFinal.exists()) {
+          await spriteFinal.delete().catchError((_) => spriteFinal);
+        }
+        await spriteTmp.rename(spriteFinal.path);
+
+        copiedMeta['sprite'] = {
+          'file': _spriteFileName,
+          'cols': encoded['cols'],
+          'rows': encoded['rows'],
+          'tileW': encoded['tileW'],
+          'tileH': encoded['tileH'],
+          'slots': slots,
+        };
+        copiedMeta['complete'] = totalFrames > 0 && slots.length >= totalFrames;
+        copiedMeta['lastAccessMs'] = DateTime.now().millisecondsSinceEpoch;
+
+        await manifestTmp.writeAsString(jsonEncode(copiedMeta), flush: true);
+        if (await manifestFinal.exists()) {
+          await manifestFinal.delete().catchError((_) => manifestFinal);
+        }
+        await manifestTmp.rename(manifestFinal.path);
+
+        await _deleteLegacyLooseFrames(videoDir);
+
+        final mb = (jpegBytes.length / (1024 * 1024)).toStringAsFixed(2);
+        AppLogger.instance.log(
+          'PREVIEW',
+          'Sprite Sheet 持久化完成($reason): $itemName, ${slots.length}/$totalFrames 帧, ${encoded['cols']}x${encoded['rows']}, ${mb}MB, 耗时=${sw.elapsedMilliseconds}ms',
+        );
+        if (_activeVideoDir?.path == videoDir.path) {
+          _spriteStatusText = 'Sprite:已写盘(${slots.length}/$totalFrames)';
+          _emitDebugStats();
+        }
+      } catch (e) {
+        AppLogger.instance.log(
+          'PREVIEW',
+          'Sprite Sheet 持久化失败($reason, $itemName): $e',
+        );
+        if (_activeVideoDir?.path == videoDir.path) {
+          _spriteStatusText = 'Sprite:写盘失败';
+          _emitDebugStats();
+        }
+      } finally {
+        if (_lastPersistDirPath == videoDir.path) {
+          _lastPersistDirPath = null;
+        }
+      }
+    });
   }
 
   Future<List<int>> _loadOrInitCache({
@@ -363,10 +724,18 @@ class SeekPreviewService {
     required BrowserItem item,
     required int durationMs,
     required SeekPreviewQuality quality,
+    required bool useKeyframeIndex,
+    required String src,
     required int sid,
   }) async {
+    // 若刚才退出的是同一个视频且异步落盘尚未完成，等待它写完避免读写竞态
+    if (_lastPersistDirPath == videoDir.path) {
+      await _diskWriteChain;
+    }
+
     final modifiedMs = item.modified?.millisecondsSinceEpoch ?? 0;
     final manifestFile = File(p.join(videoDir.path, _manifestFileName));
+    final spriteFile = File(p.join(videoDir.path, _spriteFileName));
     final nowMs = DateTime.now().millisecondsSinceEpoch;
 
     if (await manifestFile.exists()) {
@@ -379,11 +748,18 @@ class SeekPreviewService {
         final savedTotal = (jsonMap['totalFrames'] as num?)?.toInt() ?? 0;
         final savedInterval = (jsonMap['intervalSec'] as num?)?.toDouble() ?? 0.0;
         final savedDur = (jsonMap['durationMs'] as num?)?.toInt() ?? 0;
+        final savedKfMode = jsonMap['keyframeMode'] as bool? ?? false;
         final rawOrder = jsonMap['order'] as List<dynamic>?;
+        final rawKfList = jsonMap['keyframeTimestampsMs'] as List<dynamic>?;
+
+        final kfMatches = !useKeyframeIndex
+            ? !savedKfMode
+            : (savedKfMode && rawKfList != null && rawKfList.length == savedTotal);
 
         if (savedMod == modifiedMs &&
             savedSize == item.size &&
             savedQuality == quality.name &&
+            kfMatches &&
             savedTotal > 0 &&
             savedInterval > 0 &&
             rawOrder != null &&
@@ -392,47 +768,98 @@ class SeekPreviewService {
           _durationMs = savedDur > 0 ? savedDur : durationMs;
           _totalFrames = savedTotal;
           _intervalSec = savedInterval;
+          _usingKeyframeIndex = savedKfMode;
+          _keyframeTimestampsMs = savedKfMode && rawKfList != null
+              ? rawKfList.map((e) => (e as num).toInt()).toList()
+              : const [];
 
           jsonMap['lastAccessMs'] = nowMs;
-          _enqueueDiskWrite(() async {
-            await manifestFile.writeAsString(jsonEncode(jsonMap));
-          });
+          _activeManifestMeta = jsonMap;
 
-          final frameFiles = <(int, File)>[];
-          await for (final entity in videoDir.list(followLinks: false)) {
-            if (entity is File) {
-              final idx = _parseFrameIndexFromFilename(p.basename(entity.path));
-              if (idx != null && idx >= 0 && idx < _totalFrames) {
-                frameFiles.add((idx, entity));
-              }
-            }
-          }
-
-          const batchSize = 24;
-          for (int i = 0; i < frameFiles.length; i += batchSize) {
-            if (sid != _sessionId || !_running) return const [];
-            final end = min(i + batchSize, frameFiles.length);
-            final batch = frameFiles.sublist(i, end);
-            await Future.wait(batch.map((pair) async {
-              try {
-                final bytes = await pair.$2.readAsBytes();
-                if (bytes.length > 300 && sid == _sessionId && _running) {
-                  _memFrames[pair.$1] = bytes;
+          // 优先读取 Sprite Sheet，若不存在则兼容读取历史零散 .jpg 并标记需要迁移
+          final spriteMeta = jsonMap['sprite'] as Map<String, dynamic>?;
+          bool loadedFromSprite = false;
+          if (spriteMeta != null && await spriteFile.exists()) {
+            try {
+              final sheetBytes = await spriteFile.readAsBytes();
+              final cols = (spriteMeta['cols'] as num?)?.toInt() ?? 0;
+              final rows = (spriteMeta['rows'] as num?)?.toInt() ?? 0;
+              final tileW = (spriteMeta['tileW'] as num?)?.toInt() ?? 0;
+              final tileH = (spriteMeta['tileH'] as num?)?.toInt() ?? 0;
+              final slots = (spriteMeta['slots'] as List<dynamic>?)
+                      ?.map((e) => (e as num).toInt())
+                      .toList() ??
+                  const <int>[];
+              if (sheetBytes.length > 300 && slots.isNotEmpty) {
+                final decodedMap = await Isolate.run(
+                  () => _decodeSpriteSheetInIsolate({
+                    'bytes': sheetBytes,
+                    'cols': cols,
+                    'rows': rows,
+                    'tileW': tileW,
+                    'tileH': tileH,
+                    'slots': slots,
+                    'totalFrames': _totalFrames,
+                  }),
+                );
+                if (sid != _sessionId || !_running) return const [];
+                decodedMap.forEach((idx, bytes) {
+                  _memFrames[idx] = bytes;
                   _memoryBytes += bytes.length;
                   _diskLoadedCount++;
                   _tryLockFixedScaleFromJpeg(bytes);
+                });
+                loadedFromSprite = true;
+                _spriteStatusText = 'Sprite:命中($_diskLoadedCount/$_totalFrames)';
+              }
+            } catch (e) {
+              AppLogger.instance.log(
+                'PREVIEW',
+                '读取 Sprite Sheet 失败，尝试回退读取零散帧(${item.name}): $e',
+              );
+            }
+          }
+
+          if (!loadedFromSprite) {
+            final frameFiles = <(int, File)>[];
+            await for (final entity in videoDir.list(followLinks: false)) {
+              if (entity is File) {
+                final idx = _parseFrameIndexFromFilename(p.basename(entity.path));
+                if (idx != null && idx >= 0 && idx < _totalFrames) {
+                  frameFiles.add((idx, entity));
                 }
-              } catch (_) {}
-            }));
+              }
+            }
+            const batchSize = 24;
+            for (int i = 0; i < frameFiles.length; i += batchSize) {
+              if (sid != _sessionId || !_running) return const [];
+              final end = min(i + batchSize, frameFiles.length);
+              final batch = frameFiles.sublist(i, end);
+              await Future.wait(batch.map((pair) async {
+                try {
+                  final bytes = await pair.$2.readAsBytes();
+                  if (bytes.length > 300 && sid == _sessionId && _running) {
+                    _memFrames[pair.$1] = bytes;
+                    _memoryBytes += bytes.length;
+                    _diskLoadedCount++;
+                    _tryLockFixedScaleFromJpeg(bytes);
+                  }
+                } catch (_) {}
+              }));
+            }
+            if (_memFrames.isNotEmpty) {
+              _dirtyForSpriteSheet = true;
+              _spriteStatusText = 'Sprite:待迁移($_diskLoadedCount)';
+            }
           }
 
           final remaining =
               order.where((idx) => !_memFrames.containsKey(idx)).toList();
           AppLogger.instance.log(
             'PREVIEW',
-            '命中磁盘缓存: ${item.name}, 已加载 ${_memFrames.length}/$_totalFrames 帧, 剩余待生成 ${remaining.length} 帧',
+            '命中磁盘缓存(${loadedFromSprite ? "SpriteSheet" : "旧版零散帧"}): ${item.name}, 模式=${_usingKeyframeIndex ? "FFprobe关键帧" : "固定间隔"}, 已加载 ${_memFrames.length}/$_totalFrames 帧, 剩余待生成 ${remaining.length} 帧',
           );
-          _addDebugLog('命中磁盘缓存: $_diskLoadedCount/$_totalFrames 帧, 续抽 ${remaining.length} 帧');
+          _addDebugLog('命中缓存(${loadedFromSprite ? "Sprite" : "旧版"}): $_diskLoadedCount/$_totalFrames, 续抽 ${remaining.length}');
           return remaining;
         }
       } catch (e) {
@@ -445,7 +872,33 @@ class SeekPreviewService {
     }
     await videoDir.create(recursive: true);
 
-    _configureSchedule(durationMs, quality);
+    if (useKeyframeIndex) {
+      _statusText = 'FFprobe 解析关键帧索引中';
+      _addDebugLog('调用 FFprobe 解析视频关键帧索引...');
+      final (_, maxFrames) = _qualityParams(quality);
+      final probed = await _probeKeyframeTimestampsMs(
+        src: src,
+        durationMs: durationMs,
+        maxFrames: maxFrames,
+        itemName: item.name,
+        sid: sid,
+      );
+      if (sid != _sessionId || !_running) return const [];
+      if (probed != null && probed.length >= 2) {
+        _durationMs = durationMs;
+        _usingKeyframeIndex = true;
+        _keyframeTimestampsMs = probed;
+        _totalFrames = probed.length;
+        _intervalSec = (durationMs / 1000.0) / max(1, probed.length);
+        _addDebugLog('关键帧索引就绪: $_totalFrames 帧');
+      } else {
+        _configureSchedule(durationMs, quality);
+        _addDebugLog('FFprobe 不可用/失败，回退固定间隔: $_totalFrames 帧');
+      }
+    } else {
+      _configureSchedule(durationMs, quality);
+    }
+
     final order = _buildHierarchicalOrder(_totalFrames);
     final manifest = <String, dynamic>{
       'cacheKey': item.cacheKey,
@@ -456,10 +909,17 @@ class SeekPreviewService {
       'intervalSec': _intervalSec,
       'totalFrames': _totalFrames,
       'order': order,
+      'keyframeMode': _usingKeyframeIndex,
+      if (_usingKeyframeIndex) 'keyframeTimestampsMs': _keyframeTimestampsMs,
+      'complete': false,
       'lastAccessMs': nowMs,
     };
+    _activeManifestMeta = manifest;
+    _spriteStatusText = 'Sprite:待生成';
     await manifestFile.writeAsString(jsonEncode(manifest));
-    _addDebugLog('新建索引表: $_totalFrames 帧, 间隔 ${_intervalSec.toStringAsFixed(2)}s');
+    _addDebugLog(
+      '新建索引表(${_usingKeyframeIndex ? "关键帧" : "固定间隔"}): $_totalFrames 帧, 平均间隔 ${_intervalSec.toStringAsFixed(2)}s',
+    );
     return order;
   }
 
@@ -527,12 +987,15 @@ class SeekPreviewService {
     SeekPreviewEngine engine = SeekPreviewEngine.ffmpeg,
     bool fixedScale = true,
     int maxCacheMb = 1024,
+    bool useKeyframeIndex = false,
   }) async {
     await stopAndClear();
     _currentLevel = level;
     _currentQuality = quality;
     _currentEngine = engine;
     _useFixedScale = fixedScale;
+    _usingKeyframeIndex = false;
+    _keyframeTimestampsMs = const [];
     if (!item.isVideo || level == SeekPreviewLevel.off || durationMs <= 2000) {
       _statusText = level == SeekPreviewLevel.off ? '已关闭' : '无需预览';
       _emitDebugStats();
@@ -541,44 +1004,12 @@ class SeekPreviewService {
 
     final sid = ++_sessionId;
     _running = true;
+    _avioExtractedCount = 0;
+    _activeEngineLabel = Smb2AvioService.instance.isEnabled && item.sourceType == MediaSourceType.smb
+        ? 'libsmb2+AVIO'
+        : engine.name;
     _statusText = '加载索引与缓存中';
     _emitDebugStats();
-
-    final rootDir = await _rootCacheDir();
-    final dirName = CacheKeyUtils.safeFileStem(item.cacheKey);
-    final videoDir = Directory(p.join(rootDir.path, dirName));
-
-    final remainingOrder = await _loadOrInitCache(
-      videoDir: videoDir,
-      item: item,
-      durationMs: durationMs,
-      quality: quality,
-      sid: sid,
-    );
-    if (sid != _sessionId || !_running) return;
-
-    unawaited(_enforceDiskQuota(maxCacheMb, activeDirName: dirName));
-
-    if (remainingOrder.isEmpty) {
-      _running = false;
-      _statusText = '全部已由磁盘命中';
-      _addDebugLog('全部 ${_memFrames.length} 帧均已命中，跳过抽帧');
-      return;
-    }
-
-    final (workers, delayMs, startupDelayMs) = _levelParams(level);
-    _statusText = '等待延迟启动(${startupDelayMs}ms)';
-    _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路 (${engine.name})');
-    AppLogger.instance.log(
-      'PREVIEW',
-      '启动拖动预览(${engine.name}/${quality.name}/${level.name}, $workers路): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
-    );
-
-    await Future.delayed(Duration(milliseconds: startupDelayMs));
-    if (sid != _sessionId || !_running) return;
-
-    _extractStartMs = DateTime.now().millisecondsSinceEpoch;
-    _statusText = _pausedForBuffering ? '缓冲让路暂停中' : '后台抽帧中';
 
     final isLocal = item.sourceType == MediaSourceType.local;
     final String src = isLocal
@@ -591,13 +1022,65 @@ class SeekPreviewService {
             isWebDav: item.sourceType == MediaSourceType.webdav,
           );
 
+    final rootDir = await _rootCacheDir();
+    final dirName = CacheKeyUtils.safeFileStem(item.cacheKey);
+    final videoDir = Directory(p.join(rootDir.path, dirName));
+    _activeVideoDir = videoDir;
+    _activeItemName = item.name;
+    _dirtyForSpriteSheet = false;
+
+    final remainingOrder = await _loadOrInitCache(
+      videoDir: videoDir,
+      item: item,
+      durationMs: durationMs,
+      quality: quality,
+      useKeyframeIndex: useKeyframeIndex,
+      src: src,
+      sid: sid,
+    );
+    if (sid != _sessionId || !_running) return;
+
+    unawaited(_enforceDiskQuota(maxCacheMb, activeDirName: dirName));
+
+    if (remainingOrder.isEmpty) {
+      _running = false;
+      _statusText = '全部已由磁盘命中';
+      _addDebugLog('全部 ${_memFrames.length} 帧均已命中，跳过抽帧');
+      if (_dirtyForSpriteSheet && _activeManifestMeta != null) {
+        _dirtyForSpriteSheet = false;
+        _scheduleSpriteSheetPersist(
+          videoDir: videoDir,
+          manifestMeta: _activeManifestMeta!,
+          framesSnapshot: Map<int, Uint8List>.from(_memFrames),
+          itemName: item.name,
+          reason: 'migrate_complete',
+        );
+      }
+      return;
+    }
+
+    final (workers, delayMs, startupDelayMs) = _levelParams(level);
+    _statusText = '等待延迟启动(${startupDelayMs}ms)';
+    _addDebugLog('延迟 ${startupDelayMs}ms 后启动 $workers 路 (${engine.name})');
+    AppLogger.instance.log(
+      'PREVIEW',
+      '启动拖动预览(${engine.name}/${quality.name}/${level.name}, $workers路, 索引=${_usingKeyframeIndex ? "FFprobe关键帧" : "固定间隔"}): ${item.name}, 总帧数=$_totalFrames, 待生成=${remainingOrder.length}',
+    );
+
+    await Future.delayed(Duration(milliseconds: startupDelayMs));
+    if (sid != _sessionId || !_running) return;
+
+    _extractStartMs = DateTime.now().millisecondsSinceEpoch;
+    _statusText = _pausedForBuffering ? '缓冲让路暂停中' : '后台抽帧中';
+
     final tmp = await getTemporaryDirectory();
     final useNative =
         (engine == SeekPreviewEngine.nativeRetriever ||
             engine == SeekPreviewEngine.nativeHybrid) &&
         Platform.isAndroid;
-    final isHybrid = engine == SeekPreviewEngine.ffmpegHybrid ||
-        engine == SeekPreviewEngine.nativeHybrid;
+    final isHybrid = (engine == SeekPreviewEngine.ffmpegHybrid ||
+            engine == SeekPreviewEngine.nativeHybrid) &&
+        !_usingKeyframeIndex;
 
     if (isHybrid && remainingOrder.length > 24) {
       // 阶段 1：先按分层步长抽取前 24 个全片骨架锚点
@@ -619,9 +1102,9 @@ class SeekPreviewService {
             isLocal: isLocal,
             useNative: useNative,
             tmpDirPath: tmp.path,
-            cacheDirPath: videoDir.path,
             delayMs: delayMs,
             itemName: item.name,
+            item: item,
           ),
         ),
       );
@@ -639,10 +1122,8 @@ class SeekPreviewService {
             sid: sid,
             src: src,
             tmpDirPath: tmp.path,
-            cacheDirPath: videoDir.path,
             targetIndices: stage2Remaining,
           );
-          // 如有流式未覆盖到的个别帧，放入兜底队列单帧补齐
           final missed = stage2Remaining
               .where((idx) => !_memFrames.containsKey(idx))
               .toList();
@@ -660,15 +1141,14 @@ class SeekPreviewService {
                   isLocal: isLocal,
                   useNative: false,
                   tmpDirPath: tmp.path,
-                  cacheDirPath: videoDir.path,
                   delayMs: delayMs,
                   itemName: item.name,
+                  item: item,
                 ),
               ),
             );
           }
         } else {
-          // nativeHybrid 阶段 2：已按时间升序排列，顺着时间轴推进原生硬解（高代理块缓存命中）
           _statusText = '阶段2: 原生顺序硬解';
           _addDebugLog('进入阶段2 原生顺序硬解 (${stage2Remaining.length}帧)');
           _pendingQueue
@@ -684,9 +1164,9 @@ class SeekPreviewService {
                 isLocal: isLocal,
                 useNative: useNative,
                 tmpDirPath: tmp.path,
-                cacheDirPath: videoDir.path,
                 delayMs: delayMs,
                 itemName: item.name,
+                item: item,
               ),
             ),
           );
@@ -707,21 +1187,32 @@ class SeekPreviewService {
             isLocal: isLocal,
             useNative: useNative,
             tmpDirPath: tmp.path,
-            cacheDirPath: videoDir.path,
             delayMs: delayMs,
             itemName: item.name,
+            item: item,
           ),
         ),
       );
     }
 
-    await _diskWriteChain;
-    unawaited(_enforceDiskQuota(maxCacheMb, activeDirName: dirName));
-
     if (sid == _sessionId) {
       _running = false;
       _statusText = '全部生成完成';
-      _addDebugLog('抽帧完成: ${_memFrames.length}/$_totalFrames 帧');
+      _addDebugLog('抽帧完成: ${_memFrames.length}/$_totalFrames 帧，异步合并 Sprite Sheet');
+      if (_dirtyForSpriteSheet &&
+          _memFrames.isNotEmpty &&
+          _activeVideoDir != null &&
+          _activeManifestMeta != null) {
+        _dirtyForSpriteSheet = false;
+        _scheduleSpriteSheetPersist(
+          videoDir: _activeVideoDir!,
+          manifestMeta: _activeManifestMeta!,
+          framesSnapshot: Map<int, Uint8List>.from(_memFrames),
+          itemName: item.name,
+          reason: 'complete',
+        );
+      }
+      unawaited(_enforceDiskQuota(maxCacheMb, activeDirName: dirName));
       if (useNative) {
         unawaited(
           _nativeChannel
@@ -737,12 +1228,11 @@ class SeekPreviewService {
   }
 
   /// 阶段 2（FFmpeg 混合流式批抽）：
-  /// 按连续时间段单次拉流输出 fps=1/interval 序列帧，同时边生成边读入内存并落盘。
+  /// 按连续时间段单次拉流输出 fps=1/interval 序列帧，同时边生成边读入内存（完成后统一打包 Sprite Sheet）。
   Future<void> _runFfmpegStreamStage2({
     required int sid,
     required String src,
     required String tmpDirPath,
-    required String cacheDirPath,
     required List<int> targetIndices,
   }) async {
     if (targetIndices.isEmpty || _intervalSec <= 0) return;
@@ -812,13 +1302,10 @@ class SeekPreviewService {
             _memFrames[mappedIdx] = b;
             _memoryBytes += b.length;
             _generatedCount++;
+            _dirtyForSpriteSheet = true;
             _lastFrameMs = max(1, sw.elapsedMilliseconds ~/ max(1, _generatedCount));
             _totalExtractMs += _lastFrameMs;
             _tryLockFixedScaleFromJpeg(b);
-            final targetFile = File(p.join(cacheDirPath, _frameFileName(mappedIdx)));
-            _enqueueDiskWrite(() async {
-              await targetFile.writeAsBytes(b, flush: false);
-            });
           }
         } catch (_) {}
         await f.delete().catchError((_) => f);
@@ -853,9 +1340,9 @@ class SeekPreviewService {
     required bool isLocal,
     required bool useNative,
     required String tmpDirPath,
-    required String cacheDirPath,
     required int delayMs,
     required String itemName,
+    BrowserItem? item,
   }) async {
     final outPath = p.join(tmpDirPath, '_pxr_seek_preview_w$workerId.jpg');
     final outFile = File(outPath);
@@ -891,17 +1378,40 @@ class SeekPreviewService {
 
         final idx = _pendingQueue.removeFirst();
         if (_memFrames.containsKey(idx)) continue;
-        final sec = idx * _intervalSec;
+        final tsMs = _timestampMsForIndex(idx);
+        final sec = tsMs / 1000.0;
         final sw = Stopwatch()..start();
         Uint8List? bytes;
 
-        if (nativeActive) {
+        // 优先走 libsmb2 (NDK) + FFmpeg 9.1 自定义 AVIO（会话复用、零拷贝分块 LRU、仅解关键帧）
+        if (item != null &&
+            !isLocal &&
+            item.sourceType == MediaSourceType.smb &&
+            Smb2AvioService.instance.isEnabled &&
+            Platform.isAndroid) {
+          final avioRes = await Smb2AvioService.instance.extractKeyframe(
+            item: item,
+            targetMs: tsMs,
+            maxEdge: 240,
+            quality: 75,
+            useBucket: false,
+          );
+          if (avioRes != null && avioRes.bytes.length > 300) {
+            bytes = avioRes.bytes;
+            _avioExtractedCount++;
+            _activeEngineLabel = avioRes.source == 'disk_l2'
+                ? 'AVIO(L2)'
+                : (avioRes.source == 'trickplay' ? 'Trickplay' : 'libsmb2+AVIO');
+          }
+        }
+
+        if (bytes == null && nativeActive) {
           try {
             final res = await _nativeChannel.invokeMethod<Uint8List>(
               'extractFrame',
               {
                 'key': nativeKey,
-                'timeUs': (sec * 1000000).round(),
+                'timeUs': tsMs * 1000,
                 'maxEdge': 240,
                 'quality': 75,
               },
@@ -974,6 +1484,7 @@ class SeekPreviewService {
           _memFrames[idx] = bytes;
           _memoryBytes += bytes.length;
           _generatedCount++;
+          _dirtyForSpriteSheet = true;
           _lastFrameMs = sw.elapsedMilliseconds;
           _totalExtractMs += _lastFrameMs;
           final kb = (bytes.length / 1024).toStringAsFixed(1);
@@ -981,12 +1492,6 @@ class SeekPreviewService {
           _addDebugLog(
             '$tag$workerId #$idx (${sec.toStringAsFixed(1)}s) ${_lastFrameMs}ms ${kb}KB',
           );
-
-          final targetFile = File(p.join(cacheDirPath, _frameFileName(idx)));
-          final bytesToSave = bytes;
-          _enqueueDiskWrite(() async {
-            await targetFile.writeAsBytes(bytesToSave, flush: false);
-          });
         } else {
           _addDebugLog('W$workerId #$idx 失败 (${sw.elapsedMilliseconds}ms)');
         }
@@ -1017,12 +1522,38 @@ class SeekPreviewService {
   Future<void> stopAndClear() async {
     final prevSid = _sessionId;
     final wasRunning = _running;
+
+    // 退出视频时，若内存中有新增/未持久化帧，先拍摄快照再立即清空内存，异步不阻塞写入 Sprite Sheet
+    if (_dirtyForSpriteSheet &&
+        _memFrames.isNotEmpty &&
+        _activeVideoDir != null &&
+        _activeManifestMeta != null) {
+      final dirSnapshot = _activeVideoDir!;
+      final metaSnapshot = Map<String, dynamic>.from(_activeManifestMeta!);
+      final framesSnapshot = Map<int, Uint8List>.from(_memFrames);
+      final nameSnapshot = _activeItemName ?? p.basename(dirSnapshot.path);
+      _dirtyForSpriteSheet = false;
+      _scheduleSpriteSheetPersist(
+        videoDir: dirSnapshot,
+        manifestMeta: metaSnapshot,
+        framesSnapshot: framesSnapshot,
+        itemName: nameSnapshot,
+        reason: 'exit',
+      );
+    }
+
     _sessionId++;
     _running = false;
     _pausedForBuffering = false;
     _fixedScaleFilter = null;
     _pendingQueue.clear();
     _memFrames.clear();
+    _activeVideoDir = null;
+    _activeManifestMeta = null;
+    _activeItemName = null;
+    _dirtyForSpriteSheet = false;
+    _usingKeyframeIndex = false;
+    _keyframeTimestampsMs = const [];
     _totalFrames = 0;
     _diskLoadedCount = 0;
     _generatedCount = 0;
@@ -1033,6 +1564,7 @@ class SeekPreviewService {
     _statusText = '已停止';
     _recentLogs.clear();
     _emitDebugStats();
+
     if (wasRunning) {
       if (Platform.isAndroid) {
         unawaited(
@@ -1042,10 +1574,9 @@ class SeekPreviewService {
         );
       }
       await FFmpegKit.cancel().catchError((_) {});
-      await _diskWriteChain;
       try {
         final tmp = await getTemporaryDirectory();
-        for (int w = 0; w < 3; w++) {
+        for (int w = 0; w < 6; w++) {
           final f = File(p.join(tmp.path, '_pxr_seek_preview_w$w.jpg'));
           if (await f.exists()) {
             await f.delete().catchError((_) => f);
@@ -1056,7 +1587,10 @@ class SeekPreviewService {
           await batchDir.delete(recursive: true).catchError((_) => batchDir);
         }
       } catch (_) {}
-      AppLogger.instance.log('PREVIEW', '已停止后台预览抽帧并释放内存（已抽帧保留在磁盘缓存）');
+      AppLogger.instance.log(
+        'PREVIEW',
+        '已停止后台预览抽帧并释放内存（Sprite Sheet 持久化已异步排队，不阻塞退出）',
+      );
     }
   }
 }

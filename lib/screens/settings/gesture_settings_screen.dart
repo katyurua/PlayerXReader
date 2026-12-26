@@ -228,6 +228,122 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                               _update(_settings.copyWith(horizontalDrag: a)),
                         ),
                       ),
+                      if (_settings.horizontalDrag == GestureAction.seekTimeline) ...[
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.tune_rounded),
+                          title: const Text('左右滑动 Seek 时间上限模式'),
+                          subtitle: Text(
+                            _settings.horizontalSeekLimitMode ==
+                                    HorizontalSeekLimitMode.fixedSeconds
+                                ? '固定秒数上限'
+                                : '按视频总时长百分比（默认 10%）',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final chosen =
+                                await showModalBottomSheet<HorizontalSeekLimitMode>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Padding(
+                                      padding: EdgeInsets.all(16),
+                                      child: Text('左右滑动 Seek 时间上限模式'),
+                                    ),
+                                    const Divider(height: 1),
+                                    ListTile(
+                                      title: const Text('按视频总时长百分比'),
+                                      subtitle: const Text('默认 10%，适配长短不同的视频'),
+                                      trailing: _settings.horizontalSeekLimitMode ==
+                                              HorizontalSeekLimitMode.percentOfDuration
+                                          ? Icon(Icons.check,
+                                              color: Theme.of(context).colorScheme.primary)
+                                          : null,
+                                      onTap: () => Navigator.pop(
+                                          ctx, HorizontalSeekLimitMode.percentOfDuration),
+                                    ),
+                                    ListTile(
+                                      title: const Text('固定秒数上限'),
+                                      subtitle: const Text('无论视频多长，单次横滑最多跳转固定秒数'),
+                                      trailing: _settings.horizontalSeekLimitMode ==
+                                              HorizontalSeekLimitMode.fixedSeconds
+                                          ? Icon(Icons.check,
+                                              color: Theme.of(context).colorScheme.primary)
+                                          : null,
+                                      onTap: () => Navigator.pop(
+                                          ctx, HorizontalSeekLimitMode.fixedSeconds),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(_settings.copyWith(
+                                  horizontalSeekLimitMode: chosen));
+                            }
+                          },
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.timelapse_rounded),
+                          title: Text(
+                            _settings.horizontalSeekLimitMode ==
+                                    HorizontalSeekLimitMode.fixedSeconds
+                                ? '单次横滑最大跳转秒数'
+                                : '单次横滑最大跳转比例',
+                          ),
+                          subtitle: Text(
+                            _settings.horizontalSeekLimitMode ==
+                                    HorizontalSeekLimitMode.fixedSeconds
+                                ? '${_settings.horizontalSeekMaxSeconds} 秒'
+                                : '视频时长的 ${_settings.horizontalSeekMaxPercent}%',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final isFixed = _settings.horizontalSeekLimitMode ==
+                                HorizontalSeekLimitMode.fixedSeconds;
+                            final options = isFixed
+                                ? const [30, 60, 120, 180, 300, 600]
+                                : const [2, 5, 10, 15, 20, 30, 50, 100];
+                            final current = isFixed
+                                ? _settings.horizontalSeekMaxSeconds
+                                : _settings.horizontalSeekMaxPercent;
+                            final unit = isFixed ? '秒' : '%';
+                            final chosen = await showModalBottomSheet<int>(
+                              context: context,
+                              builder: (ctx) => SafeArea(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.all(16),
+                                      child: Text(isFixed ? '单次横滑最大跳转秒数' : '单次横滑最大跳转比例'),
+                                    ),
+                                    const Divider(height: 1),
+                                    ...options.map(
+                                      (v) => ListTile(
+                                        title: Text('$v $unit'),
+                                        trailing: v == current
+                                            ? Icon(Icons.check,
+                                                color: Theme.of(context).colorScheme.primary)
+                                            : null,
+                                        onTap: () => Navigator.pop(ctx, v),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (chosen != null) {
+                              await _update(isFixed
+                                  ? _settings.copyWith(horizontalSeekMaxSeconds: chosen)
+                                  : _settings.copyWith(horizontalSeekMaxPercent: chosen));
+                            }
+                          },
+                        ),
+                      ],
                     ],
                   ),
                 ),

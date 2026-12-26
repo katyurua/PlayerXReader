@@ -20,6 +20,7 @@ import 'settings/comic_settings_screen.dart';
 import 'settings/gesture_settings_screen.dart';
 import 'settings/log_settings_screen.dart';
 import 'settings/playback_settings_screen.dart';
+import 'settings/experimental_settings_screen.dart';
 import 'settings/smb_settings_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -298,6 +299,38 @@ class SettingsScreen extends StatelessWidget {
                     context,
                     MaterialPageRoute(
                       builder: (_) => const SmbSettingsScreen(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.science_rounded, color: Colors.amber),
+                  title: Row(
+                    children: [
+                      Expanded(child: Text(context.l10n.experimentalMenuTitle)),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.amber,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          context.l10n.experimentalBadge,
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  subtitle: Text(context.l10n.experimentalMenuSub),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ExperimentalSettingsScreen(),
                     ),
                   ),
                 ),

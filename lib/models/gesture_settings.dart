@@ -26,6 +26,18 @@ enum GestureAction {
   }
 }
 
+enum HorizontalSeekLimitMode {
+  percentOfDuration,
+  fixedSeconds;
+
+  static HorizontalSeekLimitMode fromName(String? name) {
+    for (final v in HorizontalSeekLimitMode.values) {
+      if (v.name == name) return v;
+    }
+    return HorizontalSeekLimitMode.percentOfDuration;
+  }
+}
+
 class GestureSettings {
   static const _prefsKey = 'gesture_settings_v1';
 
@@ -36,6 +48,9 @@ class GestureSettings {
   final GestureAction leftVerticalDrag;
   final GestureAction rightVerticalDrag;
   final GestureAction horizontalDrag;
+  final HorizontalSeekLimitMode horizontalSeekLimitMode;
+  final int horizontalSeekMaxPercent; // 默认视频时长的 10%
+  final int horizontalSeekMaxSeconds; // 固定秒数上限
 
   const GestureSettings({
     this.singleTap = GestureAction.toggleControls,
@@ -45,6 +60,9 @@ class GestureSettings {
     this.leftVerticalDrag = GestureAction.brightness,
     this.rightVerticalDrag = GestureAction.volume,
     this.horizontalDrag = GestureAction.seekTimeline,
+    this.horizontalSeekLimitMode = HorizontalSeekLimitMode.percentOfDuration,
+    this.horizontalSeekMaxPercent = 10,
+    this.horizontalSeekMaxSeconds = 180,
   });
 
   GestureSettings copyWith({
@@ -55,6 +73,9 @@ class GestureSettings {
     GestureAction? leftVerticalDrag,
     GestureAction? rightVerticalDrag,
     GestureAction? horizontalDrag,
+    HorizontalSeekLimitMode? horizontalSeekLimitMode,
+    int? horizontalSeekMaxPercent,
+    int? horizontalSeekMaxSeconds,
   }) {
     return GestureSettings(
       singleTap: singleTap ?? this.singleTap,
@@ -64,6 +85,12 @@ class GestureSettings {
       leftVerticalDrag: leftVerticalDrag ?? this.leftVerticalDrag,
       rightVerticalDrag: rightVerticalDrag ?? this.rightVerticalDrag,
       horizontalDrag: horizontalDrag ?? this.horizontalDrag,
+      horizontalSeekLimitMode:
+          horizontalSeekLimitMode ?? this.horizontalSeekLimitMode,
+      horizontalSeekMaxPercent:
+          (horizontalSeekMaxPercent ?? this.horizontalSeekMaxPercent).clamp(1, 100),
+      horizontalSeekMaxSeconds:
+          (horizontalSeekMaxSeconds ?? this.horizontalSeekMaxSeconds).clamp(10, 3600),
     );
   }
 
@@ -75,6 +102,9 @@ class GestureSettings {
         'leftVerticalDrag': leftVerticalDrag.name,
         'rightVerticalDrag': rightVerticalDrag.name,
         'horizontalDrag': horizontalDrag.name,
+        'horizontalSeekLimitMode': horizontalSeekLimitMode.name,
+        'horizontalSeekMaxPercent': horizontalSeekMaxPercent,
+        'horizontalSeekMaxSeconds': horizontalSeekMaxSeconds,
       };
 
   factory GestureSettings.fromJson(Map<String, dynamic> json) {
@@ -93,6 +123,12 @@ class GestureSettings {
           json['rightVerticalDrag'] as String?, GestureAction.volume),
       horizontalDrag: GestureAction.fromName(
           json['horizontalDrag'] as String?, GestureAction.seekTimeline),
+      horizontalSeekLimitMode: HorizontalSeekLimitMode.fromName(
+          json['horizontalSeekLimitMode'] as String?),
+      horizontalSeekMaxPercent:
+          ((json['horizontalSeekMaxPercent'] as num?)?.toInt() ?? 10).clamp(1, 100),
+      horizontalSeekMaxSeconds:
+          ((json['horizontalSeekMaxSeconds'] as num?)?.toInt() ?? 180).clamp(10, 3600),
     );
   }
 

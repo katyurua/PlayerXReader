@@ -923,6 +923,20 @@
   "downscaleNativeEngineSub": "Uses native ImageDecoder & libjpeg-turbo for Nearest/Bilinear (10-30x faster); auto-falls back to Dart for Bicubic/Lanczos or errors",
   "downscaleZeroReencodeTitle": "Experimental: Zero-Reencode Direct Decode (Native Reader)",
   "downscaleZeroReencodeSub": "Skips byte re-encoding in native single/double/strip modes and decodes directly to target size (WebView webtoon still encodes bytes)",
+  "experimentalMenuTitle": "Experimental Features",
+  "experimentalMenuSub": "All experimental options grouped by category with automatic prerequisite linking",
+  "expCatVideoPreview": "Video Thumbnails & Seek Preview",
+  "expCatNetworkProxy": "Network & Proxy Transport",
+  "expCatComicReader": "Comic Reader & Extraction",
+  "expAutoLinkedBadge": "AUTO-LINKED",
+  "expRequiresLabel": "Requires: {name}",
+  "@expRequiresLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "experimentalSectionTitle": "Experimental Performance (Off by Default)",
   "experimentalBadge": "EXPERIMENTAL",
   "expSharpenAccelTitle": "Experimental: Native Comic Sharpen Acceleration",
@@ -991,5 +1005,7 @@
         "type": "String"
       }
     }
-  }
+  },
+  "expSeekPreviewKeyframeIndexTitle": "Use keyframe index for seek preview (FFprobe)",
+  "expSeekPreviewKeyframeIndexSub": "Use FFprobe to extract seek preview frames at the video's native keyframe timestamps. Automatically falls back to fixed-interval extraction if unsupported or failed."
 }

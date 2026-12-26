@@ -20,7 +20,12 @@ class ThumbnailDebugOverlay extends StatelessWidget {
             child: ValueListenableBuilder<ThumbnailDebugStats>(
               valueListenable: ThumbnailService.instance.debugStats,
               builder: (_, s, __) {
-                final engineTag = s.nativeEngine ? 'Native+FFmpeg' : 'FFmpeg';
+                final parts = <String>[
+                  if (s.avioEnabled) 'libsmb2+AVIO',
+                  if (s.nativeEngine) 'Native',
+                  'FFmpeg',
+                ];
+                final engineTag = parts.join('->');
                 return Container(
                   constraints: const BoxConstraints(maxWidth: 360),
                   padding: const EdgeInsets.all(10),
@@ -54,12 +59,9 @@ class ThumbnailDebugOverlay extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          l.thumbDebugLine2(
-                            s.nativeExtracted,
-                            s.ffmpegExtracted,
-                            s.failedCount,
-                          ),
+                          '${l.thumbDebugLine2(s.nativeExtracted, s.ffmpegExtracted, s.failedCount)} | AVIO:${s.avioExtracted}',
                         ),
+                        Text('最近实际引擎: ${s.lastEngineLabel}'),
                         Text(
                           l.thumbDebugLine3(
                             s.avgExtractMs.toStringAsFixed(0),

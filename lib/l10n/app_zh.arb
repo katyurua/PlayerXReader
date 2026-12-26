@@ -924,6 +924,20 @@
   "downscaleNativeEngineSub": "开启后邻近/双线性缩放改走原生 ImageDecoder 与 libjpeg-turbo，速度提升 10~30 倍；高阶算法或异常时自动回退 Dart",
   "downscaleZeroReencodeTitle": "实验性：原生阅读免重编码一步解码",
   "downscaleZeroReencodeSub": "在原生单页/双页/原生条漫模式下跳过重编码，直接读取图头并由引擎按目标尺寸一步解码（WebView 条漫仍走常规压缩）",
+  "experimentalMenuTitle": "实验性功能",
+  "experimentalMenuSub": "集中管理所有实验性加速与预览选项（按类型分区，支持前置依赖自动联动）",
+  "expCatVideoPreview": "视频缩略图与拖动预览",
+  "expCatNetworkProxy": "网络与代理传输",
+  "expCatComicReader": "漫画阅读与解压",
+  "expAutoLinkedBadge": "联动开启",
+  "expRequiresLabel": "前置依赖：{name}",
+  "@expRequiresLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "experimentalSectionTitle": "实验性性能优化（默认关闭）",
   "experimentalBadge": "实验性",
   "expSharpenAccelTitle": "实验性：漫画锐化原生加速",
@@ -992,5 +1006,7 @@
         "type": "String"
       }
     }
-  }
+  },
+  "expSeekPreviewKeyframeIndexTitle": "拖动预览图使用关键帧索引 (FFprobe)",
+  "expSeekPreviewKeyframeIndexSub": "优先通过 FFprobe 解析视频自身关键帧时间戳抽帧；遇到不支持的格式或失败时自动回退至固定间隔抽帧。"
 }

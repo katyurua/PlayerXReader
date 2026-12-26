@@ -27,11 +27,14 @@ import 'streaming_zip_reader.dart';
 class ThumbnailDebugStats {
   final String status;
   final bool nativeEngine;
+  final bool avioEnabled;
+  final String lastEngineLabel;
   final int maxWorkers;
   final int activeWorkers;
   final int queuedTasks;
   final int memoryHits;
   final int diskHits;
+  final int avioExtracted;
   final int nativeExtracted;
   final int ffmpegExtracted;
   final int failedCount;
@@ -42,11 +45,14 @@ class ThumbnailDebugStats {
   const ThumbnailDebugStats({
     this.status = '空闲',
     this.nativeEngine = false,
+    this.avioEnabled = false,
+    this.lastEngineLabel = '-',
     this.maxWorkers = 1,
     this.activeWorkers = 0,
     this.queuedTasks = 0,
     this.memoryHits = 0,
     this.diskHits = 0,
+    this.avioExtracted = 0,
     this.nativeExtracted = 0,
     this.ffmpegExtracted = 0,
     this.failedCount = 0,
@@ -104,8 +110,10 @@ class ThumbnailService {
   final Set<String> _canceledProxyPaths = {};
   int _memHits = 0;
   int _diskHits = 0;
+  int _avioExtracted = 0;
   int _nativeExtracted = 0;
   int _ffmpegExtracted = 0;
+  String _lastEngineLabel = '-';
   int _failedCount = 0;
   int _totalExtractMs = 0;
   int _lastExtractMs = 0;
@@ -140,7 +148,7 @@ class ThumbnailService {
   }
 
   void _emitDebugStats() {
-    final totalDone = _nativeExtracted + _ffmpegExtracted;
+    final totalDone = _avioExtracted + _nativeExtracted + _ffmpegExtracted;
     final avg = totalDone > 0 ? _totalExtractMs / totalDone : 0.0;
     final st = _pausedForPlayback
         ? '播放暂停'
@@ -148,11 +156,14 @@ class ThumbnailService {
     debugStats.value = ThumbnailDebugStats(
       status: st,
       nativeEngine: _useNativeEngine,
+      avioEnabled: Smb2AvioService.instance.isEnabled,
+      lastEngineLabel: _lastEngineLabel,
       maxWorkers: _maxWorkers,
       activeWorkers: _activeWorkers,
       queuedTasks: _taskQueue.length,
       memoryHits: _memHits,
       diskHits: _diskHits,
+      avioExtracted: _avioExtracted,
       nativeExtracted: _nativeExtracted,
       ffmpegExtracted: _ffmpegExtracted,
       failedCount: _failedCount,
@@ -752,8 +763,41 @@ class ThumbnailService {
       final posMs = task.forceAtMs ?? progress.positionMs;
 
       Uint8List? bytes;
+      String actualEngine = 'FFmpeg';
+      bool usedAvio = false;
       bool usedNative = false;
-      if (_useNativeEngine && Platform.isAndroid && !task.isFallback) {
+
+      // 优先独立走 libsmb2 (NDK) + FFmpeg 9.1 自定义 AVIO（不再依赖 _useNativeEngine 开关）
+      if (item.sourceType == MediaSourceType.smb &&
+          Smb2AvioService.instance.isEnabled &&
+          Platform.isAndroid &&
+          !task.isFallback) {
+        final targetMs = posMs > 0
+            ? posMs
+            : (_expThumbFastHead
+                ? 2000
+                : (progress.durationMs > 6000 ? (progress.durationMs * 0.5).round() : 3000));
+        final avioRes = await Smb2AvioService.instance.extractKeyframe(
+          item: item,
+          targetMs: targetMs,
+          maxEdge: 320,
+          quality: 80,
+        );
+        if (avioRes != null && avioRes.bytes.length > 500) {
+          bytes = avioRes.bytes;
+          usedAvio = true;
+          actualEngine = avioRes.source == 'disk_l2'
+              ? 'AVIO(L2)'
+              : (avioRes.source == 'trickplay' ? 'Trickplay' : 'libsmb2+AVIO');
+          if (avioRes.durationMs > 0 && progress.durationMs <= 0) {
+            unawaited(MediaHistoryService.instance.saveDuration(key, avioRes.durationMs));
+          }
+        } else {
+          _addDebugLog('libsmb2+AVIO未命中->回退: ${item.name}');
+        }
+      }
+
+      if (bytes == null && _useNativeEngine && Platform.isAndroid && !task.isFallback) {
         bytes = await _extractWithNative(
           item,
           targetGen,
@@ -762,18 +806,22 @@ class ThumbnailService {
         );
         if (bytes != null && bytes.length > 500) {
           usedNative = true;
+          actualEngine = 'Native';
         } else {
           _addDebugLog('Native失败->FFmpeg兜底: ${item.name}');
         }
       }
 
-      bytes ??= await _extractWithFfmpeg(
-        item,
-        targetGen,
-        atMs: posMs,
-        knownDurationMs: progress.durationMs,
-        isFallback: task.isFallback,
-      );
+      if (bytes == null) {
+        bytes = await _extractWithFfmpeg(
+          item,
+          targetGen,
+          atMs: posMs,
+          knownDurationMs: progress.durationMs,
+          isFallback: task.isFallback,
+        );
+        actualEngine = task.isFallback ? 'FFmpeg(兜底)' : 'FFmpeg';
+      }
 
       if (bytes != null && bytes.length > 500) {
         _failedKeys.remove(key);
@@ -782,17 +830,20 @@ class ThumbnailService {
         final costMs = task.stopwatch.elapsedMilliseconds;
         _lastExtractMs = costMs;
         _totalExtractMs += costMs;
-        if (usedNative) {
+        _lastEngineLabel = actualEngine;
+        if (usedAvio) {
+          _avioExtracted++;
+        } else if (usedNative) {
           _nativeExtracted++;
         } else {
           _ffmpegExtracted++;
         }
         _addDebugLog(
-          '${usedNative ? "Native" : (task.isFallback ? "FFmpeg(兜底)" : "FFmpeg")} ${costMs}ms ${bytes.length ~/ 1024}KB ${item.name}',
+          '$actualEngine ${costMs}ms ${bytes.length ~/ 1024}KB ${item.name}',
         );
         AppLogger.instance.log(
           'THUMB',
-          '${usedNative ? "Native" : "FFmpeg"}${task.isFallback ? "(Fallback)" : ""} 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${costMs}ms)',
+          '$actualEngine 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${costMs}ms)',
         );
         if (!task.completer.isCompleted) task.completer.complete(bytes);
       } else if (!task.isFallback &&
@@ -894,26 +945,6 @@ class ThumbnailService {
             isThumbnail: true,
             isWebDav: item.sourceType == MediaSourceType.webdav,
           );
-    final isSmb = item.sourceType == MediaSourceType.smb;
-    if (!isLocal && isSmb && Smb2AvioService.instance.isEnabled) {
-      final targetMs = atMs > 0
-          ? atMs
-          : (_expThumbFastHead
-              ? 2000
-              : (knownDurationMs > 6000 ? (knownDurationMs * 0.5).round() : 3000));
-      final avioRes = await Smb2AvioService.instance.extractKeyframe(
-        item: item,
-        targetMs: targetMs,
-        maxEdge: 320,
-        quality: 80,
-      );
-      if (avioRes != null && avioRes.bytes.length > 500) {
-        if (avioRes.durationMs > 0 && knownDurationMs <= 0) {
-          unawaited(MediaHistoryService.instance.saveDuration(item.cacheKey, avioRes.durationMs));
-        }
-        return avioRes.bytes;
-      }
-    }
     try {
       final res = await _nativeChannel.invokeMapMethod<String, dynamic>(
         'extractSingleFrameUnified',
