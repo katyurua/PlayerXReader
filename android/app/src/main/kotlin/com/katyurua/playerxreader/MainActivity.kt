@@ -28,7 +28,10 @@ class MainActivity : FlutterActivity() {
         )
         seekPreviewHandler = SeekPreviewRetrieverHandler(flutterEngine.dartExecutor.binaryMessenger)
         comicDownscaleHandler = ComicDownscaleHandler(flutterEngine.dartExecutor.binaryMessenger)
-        nativeHttpProxyHandler = NativeHttpProxyHandler(flutterEngine.dartExecutor.binaryMessenger)
+        nativeHttpProxyHandler = NativeHttpProxyHandler(
+            flutterEngine.dartExecutor.binaryMessenger,
+            nativeSmbAvioHandler!!,
+        )
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
 

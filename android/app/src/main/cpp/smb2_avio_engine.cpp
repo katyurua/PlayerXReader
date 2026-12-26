@@ -1,4 +1,5 @@
 #include "smb2_avio_engine.h"
+#include "smb2_range_reader.h"
 
 #include <android/log.h>
 #include <algorithm>
@@ -369,21 +370,40 @@ EngineOptions Smb2AvioEngine::get_options() const {
 
 void Smb2AvioEngine::upsert_server_config(const SmbServerConfig& cfg) {
     if (cfg.id.empty()) return;
-    std::lock_guard<std::mutex> lock(config_mu_);
-    server_configs_[cfg.id] = cfg;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(cfg.id);
+        if (it != server_configs_.end()) {
+            const auto& old = it->second;
+            changed = old.host != cfg.host || old.port != cfg.port || old.share != cfg.share ||
+                      old.username != cfg.username || old.password != cfg.password ||
+                      old.domain != cfg.domain || old.timeout_sec != cfg.timeout_sec;
+        } else {
+            changed = true;
+        }
+        server_configs_[cfg.id] = cfg;
+    }
+    if (changed) Smb2RangeReaderManager::instance().invalidate_server(cfg.id);
     LOGD("Synced SMB2 server config id=%s host=%s:%d share=%s user=%s timeout=%ds",
          cfg.id.c_str(), cfg.host.c_str(), cfg.port, cfg.share.c_str(),
          cfg.username.c_str(), cfg.timeout_sec);
 }
 
 void Smb2AvioEngine::remove_server_config(const std::string& server_id) {
-    std::lock_guard<std::mutex> lock(config_mu_);
-    server_configs_.erase(server_id);
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        server_configs_.erase(server_id);
+    }
+    Smb2RangeReaderManager::instance().invalidate_server(server_id);
 }
 
 void Smb2AvioEngine::clear_server_configs() {
-    std::lock_guard<std::mutex> lock(config_mu_);
-    server_configs_.clear();
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        server_configs_.clear();
+    }
+    Smb2RangeReaderManager::instance().clear();
 }
 
 void Smb2AvioEngine::cancel_session(const std::string& session_key) {
@@ -1096,6 +1116,90 @@ static void close_fs_context(struct smb2_context* ctx) {
 
 } // namespace
 #endif
+
+SmbRangeOpenResult Smb2AvioEngine::open_range_file(
+    const std::string& server_id, const std::string& smb_path) {
+    SmbRangeOpenResult res;
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)server_id; (void)smb_path;
+    res.error = "libsmb2 prebuilt library not bundled";
+    return res;
+#else
+    SmbServerConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            res.error = "SMB server config not synced: " + server_id;
+            return res;
+        }
+        cfg = it->second;
+    }
+    return Smb2RangeReaderManager::instance().open_file(cfg, smb_path);
+#endif
+}
+
+SmbRangeReadResult Smb2AvioEngine::read_range(
+    const std::string& server_id, const std::string& smb_path,
+    int64_t offset, int length) {
+    SmbRangeReadResult res;
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)server_id; (void)smb_path; (void)offset; (void)length;
+    res.error = "libsmb2 prebuilt library not bundled";
+    return res;
+#else
+    SmbServerConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            res.error = "SMB server config not synced: " + server_id;
+            return res;
+        }
+        cfg = it->second;
+    }
+    return Smb2RangeReaderManager::instance().read_file(cfg, smb_path, offset, length);
+#endif
+}
+
+SmbRangeReadResult Smb2AvioEngine::read_zip_entry(
+    const std::string& server_id, const std::string& smb_path,
+    int64_t local_header_offset, int64_t compressed_size,
+    int64_t uncompressed_size, int compression_method) {
+    SmbRangeReadResult res;
+#if !(defined(HAVE_LIBSMB2_FFMPEG) && HAVE_LIBSMB2_FFMPEG)
+    (void)server_id; (void)smb_path; (void)local_header_offset;
+    (void)compressed_size; (void)uncompressed_size; (void)compression_method;
+    res.error = "libsmb2 prebuilt library not bundled";
+    return res;
+#else
+    SmbServerConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) {
+            res.error = "SMB server config not synced: " + server_id;
+            return res;
+        }
+        cfg = it->second;
+    }
+    return Smb2RangeReaderManager::instance().read_zip_entry(
+        cfg, smb_path, local_header_offset, compressed_size,
+        uncompressed_size, compression_method);
+#endif
+}
+
+void Smb2AvioEngine::release_range_file(
+    const std::string& server_id, const std::string& smb_path) {
+    SmbServerConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(config_mu_);
+        auto it = server_configs_.find(server_id);
+        if (it == server_configs_.end()) return;
+        cfg = it->second;
+    }
+    Smb2RangeReaderManager::instance().release_file(server_id, cfg.share, smb_path);
+}
 
 SmbShareListResult Smb2AvioEngine::list_shares(const std::string& server_id) {
     SmbShareListResult res;

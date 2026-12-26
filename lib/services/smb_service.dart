@@ -12,6 +12,10 @@ class SmbService {
   final Map<String, SmbServerConfig> _configs = {};
 
   Future<Smb2Pool> getPool(SmbServerConfig config) async {
+    _configs[config.id] = config;
+    // Keep the native backend credentials/config in sync even when Phase 1
+    // directory browsing is disabled and the Dart SMB client is used as fallback.
+    await Smb2AvioService.instance.syncServerConfig(config);
     final existing = _pools[config.id];
     if (existing != null) return existing;
 

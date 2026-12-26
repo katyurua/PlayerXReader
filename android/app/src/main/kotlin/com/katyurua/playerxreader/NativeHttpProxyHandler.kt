@@ -3,6 +3,7 @@ package com.katyurua.playerxreader
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -32,10 +33,12 @@ import kotlin.math.min
 /**
  * Android 原生后台 HTTP Range 代理（方案 B）：
  * - WebDAV 流直接由 Kotlin 线程池通过 HttpURLConnection 透传，完全绕过 Dart VM；
- * - SMB / 漫画分页等通过 MethodChannel 向 Dart 拉取块或分页字节，Socket 读写与背压全部在原生线程完成。
+ * - SMB Range 可直接通过 JNI 调用 libsmb2；ZIP 漫画页可由 native 层读取并解压；
+ * - 未启用或 native 读取失败时保留原有 Dart 回退链路。
  */
 class NativeHttpProxyHandler(
     messenger: BinaryMessenger,
+    private val nativeSmbAvioHandler: NativeSmbAvioHandler,
 ) : MethodChannel.MethodCallHandler {
     companion object {
         private const val CHANNEL = "com.katyurua.playerxreader/native_proxy"
@@ -174,6 +177,22 @@ class NativeHttpProxyHandler(
                 val query = if (qIdx >= 0) parseQuery(rawTarget.substring(qIdx + 1)) else emptyMap()
 
                 if (path == "/comic_view" || path == "/comic_page") {
+                    if (path == "/comic_page") {
+                        val token = query["token"] ?: ""
+                        val pageIndex = query["idx"]?.toIntOrNull() ?: -1
+                        if (token.isNotEmpty() && pageIndex >= 0) {
+                            val nativePage = nativeSmbAvioHandler.readNativeZipPage(token, pageIndex)
+                            if (nativePage?.ok == true && nativePage.bytes.isNotEmpty()) {
+                                writeSimpleResponse(out, 200, detectImageMime(nativePage.bytes), nativePage.bytes, keepAlive)
+                                if (!keepAlive) break
+                                continue
+                            } else if (nativePage != null) {
+                                Log.w("PXR_NATIVE_PROXY", "Native ZIP page fallback token=$token page=$pageIndex err=${nativePage.error}")
+                            }
+                        }
+                    }
+                    // Non-SMB sources, transformed pages, or native read failures retain
+                    // the original Dart page renderer as a compatibility fallback.
                     val res = invokeDartFetch(mapOf("type" to path, "query" to query))
                     if (res == null) {
                         writeSimpleResponse(out, 502, "text/plain", "Native proxy fetch failed".toByteArray(), false)
@@ -196,8 +215,19 @@ class NativeHttpProxyHandler(
                 val proto = query["proto"] ?: "smb"
                 val serverId = query["serverId"] ?: ""
                 val smbPath = query["path"] ?: ""
-                val totalSize = query["size"]?.toLongOrNull() ?: 0L
+                var totalSize = query["size"]?.toLongOrNull() ?: 0L
                 val isThumb = query["thumb"] == "1"
+                var nativeSmbActive = false
+                if (proto == "smb" && query["nativeSmb"] == "1" && serverId.isNotEmpty() && smbPath.isNotEmpty()) {
+                    val opened = nativeSmbAvioHandler.openSmbRangeFile(serverId, smbPath)
+                    if (opened.ok && opened.fileSize > 0L) {
+                        nativeSmbActive = true
+                        totalSize = opened.fileSize
+                        Log.i("PXR_NATIVE_PROXY", "SMB Range JNI enabled server=$serverId size=$totalSize path=$smbPath")
+                    } else {
+                        Log.w("PXR_NATIVE_PROXY", "SMB Range JNI unavailable; fallback to Dart server=$serverId path=$smbPath err=${opened.error}")
+                    }
+                }
 
                 // WebDAV 原生直通转发（完全绕过 Dart VM）
                 val davCfg = if (proto == "webdav") webDavConfigs[serverId] else null
@@ -223,16 +253,24 @@ class NativeHttpProxyHandler(
                 if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
                     isRange = true
                     val spec = rangeHeader.substring(6).split(",").first().trim()
-                    val rp = spec.split("-")
-                    if (rp[0].isNotEmpty()) {
-                        start = rp[0].toLongOrNull() ?: 0L
-                    }
-                    if (rp.size > 1 && rp[1].isNotEmpty()) {
-                        end = rp[1].toLongOrNull() ?: (totalSize - 1)
-                    } else if (rp[0].isEmpty() && rp.size > 1) {
-                        val suffix = rp[1].toLongOrNull() ?: 0L
-                        start = max(0L, totalSize - suffix)
-                        end = totalSize - 1
+                    val dash = spec.indexOf('-')
+                    if (dash < 0) {
+                        start = totalSize // malformed Range -> 416 below
+                    } else {
+                        val left = spec.substring(0, dash).trim()
+                        val right = spec.substring(dash + 1).trim()
+                        if (left.isEmpty()) {
+                            val suffix = right.toLongOrNull() ?: 0L
+                            if (suffix <= 0L) {
+                                start = totalSize // invalid zero/negative suffix -> 416
+                            } else {
+                                start = max(0L, totalSize - suffix)
+                            }
+                            end = totalSize - 1
+                        } else {
+                            start = left.toLongOrNull() ?: totalSize
+                            end = if (right.isEmpty()) totalSize - 1 else (right.toLongOrNull() ?: -1L)
+                        }
                     }
                     if (end >= totalSize) end = totalSize - 1
                 }
@@ -274,19 +312,34 @@ class NativeHttpProxyHandler(
                 var completed = true
                 while (offset <= end) {
                     val len = min(chunkSize, end - offset + 1).toInt()
-                    val res = invokeDartFetch(
-                        mapOf(
-                            "type" to "/stream_slice",
-                            "serverId" to serverId,
-                            "path" to smbPath,
-                            "proto" to proto,
-                            "size" to totalSize,
-                            "offset" to offset,
-                            "length" to len,
+                    var bytes: ByteArray? = null
+                    if (nativeSmbActive) {
+                        val nativeRead = nativeSmbAvioHandler.readSmbRange(serverId, smbPath, offset, len)
+                        if (nativeRead.ok && nativeRead.bytes.size == len) {
+                            bytes = nativeRead.bytes
+                        } else {
+                            // The HTTP headers have already been sent. Fall back
+                            // per chunk so an intermittent SMB/native read error
+                            // does not terminate an otherwise recoverable stream.
+                            Log.w("PXR_NATIVE_PROXY", "SMB JNI Range fallback offset=$offset length=$len err=${nativeRead.error}")
+                            nativeSmbActive = false
+                        }
+                    }
+                    if (bytes == null) {
+                        val res = invokeDartFetch(
+                            mapOf(
+                                "type" to "/stream_slice",
+                                "serverId" to serverId,
+                                "path" to smbPath,
+                                "proto" to proto,
+                                "size" to totalSize,
+                                "offset" to offset,
+                                "length" to len,
+                            )
                         )
-                    )
-                    val bytes = res?.get("bytes") as? ByteArray
-                    if (bytes == null || bytes.isEmpty()) {
+                        bytes = res?.get("bytes") as? ByteArray
+                    }
+                    if (bytes == null || bytes.isEmpty() || bytes.size > len) {
                         completed = false
                         break
                     }
@@ -385,6 +438,23 @@ class NativeHttpProxyHandler(
         } finally {
             conn?.disconnect()
         }
+    }
+
+    private fun detectImageMime(bytes: ByteArray): String {
+        if (bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()) return "image/png"
+        if (bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() &&
+            bytes[2] == 0xFF.toByte()) return "image/jpeg"
+        if (bytes.size >= 6) {
+            val sig = String(bytes, 0, 6, Charsets.US_ASCII)
+            if (sig == "GIF87a" || sig == "GIF89a") return "image/gif"
+        }
+        if (bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP") return "image/webp"
+        if (bytes.size >= 12 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" &&
+            String(bytes, 8, 4, Charsets.US_ASCII).startsWith("avi")) return "image/avif"
+        if (bytes.size >= 2 && bytes[0] == 0x42.toByte() && bytes[1] == 0x4D.toByte()) return "image/bmp"
+        return "application/octet-stream"
     }
 
     private fun buildWebDavUrl(base: String, path: String): String {

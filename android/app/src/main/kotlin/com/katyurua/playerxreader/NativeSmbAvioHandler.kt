@@ -25,6 +25,32 @@ import java.util.concurrent.atomic.AtomicLong
  * 4. 核心技术点④：Latest-Wins 合并取消 + interrupt_callback 瞬时中断旧读取 + 时间戳量化 (Bucket)；
  * 5. 进阶技巧：avio_alloc_context 缓冲调优 (64~256KB) + fileHash+keyframePts 磁盘二级 WebP 缓存 + 服务端 Trickplay/BIF 优先入口。
  */
+internal data class NativeSmbRangeOpenResult(
+    val ok: Boolean,
+    val fileSize: Long = 0L,
+    val error: String = "",
+)
+
+internal data class NativeSmbRangeReadResult(
+    val ok: Boolean,
+    val bytes: ByteArray = ByteArray(0),
+    val error: String = "",
+)
+
+private data class NativeZipPageEntry(
+    val name: String,
+    val localHeaderOffset: Long,
+    val compressedSize: Long,
+    val uncompressedSize: Long,
+    val compressionMethod: Int,
+)
+
+private data class NativeZipPageSource(
+    val serverId: String,
+    val smbPath: String,
+    val entries: List<NativeZipPageEntry>,
+)
+
 class NativeSmbAvioHandler(
     private val context: Context,
     messenger: BinaryMessenger,
@@ -82,6 +108,17 @@ class NativeSmbAvioHandler(
     private external fun nativeListShares(serverId: String): Array<Any?>
     private external fun nativeListDirectory(serverId: String, relativePath: String): Array<Any?>
     private external fun nativeDownloadToFile(serverId: String, smbPath: String, destPath: String): Array<Any?>
+    private external fun nativeOpenRangeFile(serverId: String, smbPath: String): Array<Any?>
+    private external fun nativeReadRange(serverId: String, smbPath: String, offset: Long, length: Int): Array<Any?>
+    private external fun nativeReadZipEntry(
+        serverId: String,
+        smbPath: String,
+        localHeaderOffset: Long,
+        compressedSize: Long,
+        uncompressedSize: Long,
+        compressionMethod: Int,
+    ): Array<Any?>
+    private external fun nativeReleaseRangeFile(serverId: String, smbPath: String)
     private external fun nativeGetKeyframeIndex(
         sessionKey: String,
         serverId: String,
@@ -102,6 +139,7 @@ class NativeSmbAvioHandler(
     private val decodePool = Executors.newFixedThreadPool(2)
     private val diskPool = Executors.newSingleThreadExecutor()
     private val sessionGenerations = ConcurrentHashMap<String, AtomicLong>()
+    private val nativeZipSources = ConcurrentHashMap<String, NativeZipPageSource>()
 
     @Volatile
     private var enabled = false
@@ -127,6 +165,67 @@ class NativeSmbAvioHandler(
         } catch (t: Throwable) {
             Log.w(TAG, "nativeIsAvailable check failed: ${t.message}")
             false
+        }
+    }
+
+    /** Direct JNI entry points used by NativeHttpProxyHandler worker threads. */
+    internal fun openSmbRangeFile(serverId: String, smbPath: String): NativeSmbRangeOpenResult {
+        if (!checkBackendAvailable()) {
+            return NativeSmbRangeOpenResult(false, error = nativeLoadError ?: "native_backend_unavailable")
+        }
+        return try {
+            val arr = nativeOpenRangeFile(serverId, smbPath)
+            NativeSmbRangeOpenResult(
+                ok = arr.getOrNull(0) as? Boolean ?: false,
+                fileSize = (arr.getOrNull(1) as? Number)?.toLong() ?: 0L,
+                error = arr.getOrNull(2) as? String ?: "",
+            )
+        } catch (t: Throwable) {
+            NativeSmbRangeOpenResult(false, error = t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    internal fun readSmbRange(
+        serverId: String,
+        smbPath: String,
+        offset: Long,
+        length: Int,
+    ): NativeSmbRangeReadResult {
+        if (!checkBackendAvailable()) {
+            return NativeSmbRangeReadResult(false, error = nativeLoadError ?: "native_backend_unavailable")
+        }
+        return try {
+            val arr = nativeReadRange(serverId, smbPath, offset, length)
+            NativeSmbRangeReadResult(
+                ok = arr.getOrNull(0) as? Boolean ?: false,
+                bytes = arr.getOrNull(1) as? ByteArray ?: ByteArray(0),
+                error = arr.getOrNull(2) as? String ?: "",
+            )
+        } catch (t: Throwable) {
+            NativeSmbRangeReadResult(false, error = t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    internal fun readNativeZipPage(token: String, index: Int): NativeSmbRangeReadResult? {
+        val source = nativeZipSources[token] ?: return null
+        val entry = source.entries.getOrNull(index) ?: return null
+        if (!checkBackendAvailable()) return NativeSmbRangeReadResult(false, error = "native_backend_unavailable")
+        return try {
+            val arr = nativeReadZipEntry(
+                source.serverId,
+                source.smbPath,
+                entry.localHeaderOffset,
+                entry.compressedSize,
+                entry.uncompressedSize,
+                entry.compressionMethod,
+            )
+            NativeSmbRangeReadResult(
+                ok = arr.getOrNull(0) as? Boolean ?: false,
+                bytes = arr.getOrNull(1) as? ByteArray ?: ByteArray(0),
+                error = arr.getOrNull(2) as? String ?: "",
+            )
+        } catch (t: Throwable) {
+            NativeSmbRangeReadResult(false, error = t.message ?: t.javaClass.simpleName)
         }
     }
 
@@ -497,6 +596,124 @@ class NativeSmbAvioHandler(
                     }
                 }
             }
+            "openRangeFile" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                if (serverId.isEmpty() || smbPath.isEmpty() || !checkBackendAvailable()) {
+                    result.success(mapOf("ok" to false, "error" to "invalid_args_or_native_backend_unavailable"))
+                    return
+                }
+                decodePool.execute {
+                    val opened = openSmbRangeFile(serverId, smbPath)
+                    mainHandler.post {
+                        result.success(mapOf("ok" to opened.ok, "fileSize" to opened.fileSize, "error" to opened.error))
+                    }
+                }
+            }
+            "readRange" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                val offset = (call.argument<Number>("offset")?.toLong() ?: -1L)
+                val length = (call.argument<Number>("length")?.toInt() ?: 0)
+                if (serverId.isEmpty() || smbPath.isEmpty() || offset < 0 || length <= 0 || length > 4 * 1024 * 1024 || !checkBackendAvailable()) {
+                    result.success(mapOf("ok" to false, "error" to "invalid_args_or_native_backend_unavailable"))
+                    return
+                }
+                decodePool.execute {
+                    val read = readSmbRange(serverId, smbPath, offset, length)
+                    mainHandler.post {
+                        result.success(mapOf("ok" to read.ok, "bytes" to read.bytes, "error" to read.error))
+                    }
+                }
+            }
+            "releaseRangeFile" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                if (serverId.isEmpty() || smbPath.isEmpty() || !checkBackendAvailable()) {
+                    result.success(null)
+                    return
+                }
+                decodePool.execute {
+                    try {
+                        nativeReleaseRangeFile(serverId, smbPath)
+                    } catch (t: Throwable) {
+                        Log.d(TAG, "release native range reader failed: ${t.message}")
+                    }
+                    mainHandler.post { result.success(null) }
+                }
+            }
+            "readZipEntry" -> {
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                val localHeaderOffset = call.argument<Number>("localHeaderOffset")?.toLong() ?: -1L
+                val compressedSize = call.argument<Number>("compressedSize")?.toLong() ?: -1L
+                val uncompressedSize = call.argument<Number>("uncompressedSize")?.toLong() ?: -1L
+                val compressionMethod = call.argument<Number>("compressionMethod")?.toInt() ?: -1
+                if (serverId.isEmpty() || smbPath.isEmpty() || localHeaderOffset < 0 ||
+                    compressedSize < 0 || compressedSize > 64L * 1024 * 1024 ||
+                    uncompressedSize < 0 || uncompressedSize > 64L * 1024 * 1024 ||
+                    (compressionMethod != 0 && compressionMethod != 8) || !checkBackendAvailable()) {
+                    result.success(mapOf("ok" to false, "error" to "invalid_zip_entry_or_native_backend_unavailable"))
+                    return
+                }
+                decodePool.execute {
+                    val arr = try {
+                        nativeReadZipEntry(
+                            serverId, smbPath, localHeaderOffset, compressedSize,
+                            uncompressedSize, compressionMethod,
+                        )
+                    } catch (t: Throwable) {
+                        arrayOf<Any?>(false, null, t.message ?: t.javaClass.simpleName)
+                    }
+                    val ok = arr.getOrNull(0) as? Boolean ?: false
+                    val bytes = arr.getOrNull(1) as? ByteArray ?: ByteArray(0)
+                    val error = arr.getOrNull(2) as? String ?: ""
+                    mainHandler.post {
+                        result.success(mapOf("ok" to ok, "bytes" to bytes, "error" to error))
+                    }
+                }
+            }
+            "registerNativeZipSource" -> {
+                val token = call.argument<String>("token") ?: ""
+                val serverId = call.argument<String>("serverId") ?: ""
+                val smbPath = call.argument<String>("smbPath") ?: ""
+                val rawEntries = call.argument<List<Map<String, Any?>>>("entries") ?: emptyList()
+                if (token.isEmpty() || serverId.isEmpty() || smbPath.isEmpty() || rawEntries.isEmpty() || rawEntries.size > 100000) {
+                    result.success(mapOf("ok" to false, "error" to "invalid_zip_source"))
+                    return
+                }
+                val entries = rawEntries.mapNotNull { row ->
+                    val offset = (row["localHeaderOffset"] as? Number)?.toLong() ?: return@mapNotNull null
+                    val compressed = (row["compressedSize"] as? Number)?.toLong() ?: return@mapNotNull null
+                    val uncompressed = (row["uncompressedSize"] as? Number)?.toLong() ?: return@mapNotNull null
+                    val method = (row["compressionMethod"] as? Number)?.toInt() ?: return@mapNotNull null
+                    if (offset < 0 || compressed < 0 || compressed > 64L * 1024 * 1024 ||
+                        uncompressed < 0 || uncompressed > 64L * 1024 * 1024 ||
+                        (method != 0 && method != 8)) return@mapNotNull null
+                    val name = row["name"] as? String ?: ""
+                    NativeZipPageEntry(name, offset, compressed, uncompressed, method)
+                }
+                if (entries.size != rawEntries.size) {
+                    result.success(mapOf("ok" to false, "error" to "invalid_zip_entry_metadata"))
+                    return
+                }
+                nativeZipSources[token] = NativeZipPageSource(serverId, smbPath, entries)
+                result.success(mapOf("ok" to true, "pageCount" to entries.size))
+            }
+            "unregisterNativeZipSource" -> {
+                val token = call.argument<String>("token") ?: ""
+                val source = nativeZipSources.remove(token)
+                if (source != null && checkBackendAvailable()) {
+                    decodePool.execute {
+                        try {
+                            nativeReleaseRangeFile(source.serverId, source.smbPath)
+                        } catch (t: Throwable) {
+                            Log.d(TAG, "release native ZIP reader failed: ${t.message}")
+                        }
+                    }
+                }
+                result.success(null)
+            }
             "getStats" -> {
                 val stats = if (nativeLibLoaded) {
                     try {
@@ -576,6 +793,14 @@ class NativeSmbAvioHandler(
 
     fun dispose() {
         channel.setMethodCallHandler(null)
+        if (nativeLibLoaded) {
+            nativeZipSources.values.forEach { source ->
+                try {
+                    nativeReleaseRangeFile(source.serverId, source.smbPath)
+                } catch (_: Throwable) {}
+            }
+        }
+        nativeZipSources.clear()
         if (nativeLibLoaded) {
             try {
                 nativeReleaseAllSessions()

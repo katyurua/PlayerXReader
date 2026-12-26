@@ -13,6 +13,7 @@ import '../utils/cache_key_utils.dart';
 import 'app_database.dart';
 import 'comic_downscale_service.dart';
 import 'remote_server_repository.dart';
+import 'smb2_avio_service.dart';
 import 'smb_service.dart';
 
 class ZipImageEntry {
@@ -79,6 +80,29 @@ class StreamingZipReader implements ComicPageSource {
   RandomAccessFile? _raf;
   List<ZipImageEntry> entries = [];
   bool isValidComic = true;
+
+  /// Native WebView transport can read and inflate these ZIP members directly
+  /// from the SMB archive. Downscale/re-encode is left on the Dart path.
+  bool get canUseNativePageTransport =>
+      item.sourceType == MediaSourceType.smb &&
+      item.smbServerId != null &&
+      item.smbServerId!.isNotEmpty &&
+      !_settings.autoDownscale &&
+      entries.isNotEmpty &&
+      entries.every((e) =>
+          (e.compressionMethod == 0 || e.compressionMethod == 8) &&
+          e.compressedSize <= 64 * 1024 * 1024 &&
+          e.uncompressedSize <= 64 * 1024 * 1024);
+
+  List<Map<String, dynamic>> get nativePageDescriptors => entries
+      .map((e) => {
+            'name': e.name,
+            'compressionMethod': e.compressionMethod,
+            'compressedSize': e.compressedSize,
+            'uncompressedSize': e.uncompressedSize,
+            'localHeaderOffset': e.localHeaderOffset,
+          })
+      .toList(growable: false);
   static final Set<String> knownNonComicKeys = {};
 
   final _memCache = LinkedHashMap<int, Uint8List>();
@@ -174,6 +198,17 @@ class StreamingZipReader implements ComicPageSource {
     if (item.sourceType == MediaSourceType.local) {
       await _raf!.setPosition(offset);
       return await _raf!.read(toRead);
+    }
+    if (item.sourceType == MediaSourceType.smb &&
+        item.smbServerId != null &&
+        Smb2AvioService.instance.isRangeStreamEnabled) {
+      final nativeBytes = await Smb2AvioService.instance.readRangeNative(
+        serverId: item.smbServerId!,
+        smbPath: item.path,
+        offset: offset,
+        length: toRead,
+      );
+      if (nativeBytes != null && nativeBytes.isNotEmpty) return nativeBytes;
     }
     return RemoteServerRepository.instance.readRemoteRange(
       item,
@@ -593,67 +628,89 @@ class StreamingZipReader implements ComicPageSource {
           }
         }
 
-        // 2. Stream single entry with merged local-header + payload read (1 RTT)
+        // 2. Prefer native libsmb2 ZIP-member read/inflate for SMB archives.
+        // The WebView path can stream the resulting image directly from the
+        // native proxy; Flutter widgets receive only the decoded image bytes.
         final entry = entries[index];
-        final estNameLen = utf8.encode(entry.name).length;
-        const extraGuess = 64;
-        final mergedLen = 30 + estNameLen + extraGuess + entry.compressedSize;
-        final merged = await _readRange(entry.localHeaderOffset, mergedLen);
-        if (merged.length < 30) {
-          return (bytes: null, error: 'ZIP 本地文件头读取不完整 (${merged.length}/30 B)');
+        Uint8List? nativeDecoded;
+        if (item.sourceType == MediaSourceType.smb &&
+            item.smbServerId != null &&
+            Smb2AvioService.instance.isRangeStreamEnabled) {
+          nativeDecoded = await Smb2AvioService.instance.readZipEntryNative(
+            serverId: item.smbServerId!,
+            smbPath: item.path,
+            localHeaderOffset: entry.localHeaderOffset,
+            compressedSize: entry.compressedSize,
+            uncompressedSize: entry.uncompressedSize,
+            compressionMethod: entry.compressionMethod,
+          );
         }
-        final bd = ByteData.sublistView(merged, 0, 30);
-        final nameLen = bd.getUint16(26, Endian.little);
-        final extraLen = bd.getUint16(28, Endian.little);
-        final relDataStart = 30 + nameLen + extraLen;
-        final relDataEnd = relDataStart + entry.compressedSize;
 
-        final Uint8List compData;
-        if (relDataEnd <= merged.length) {
-          compData = Uint8List.sublistView(merged, relDataStart, relDataEnd);
-        } else {
-          final dataOffset = entry.localHeaderOffset + relDataStart;
-          compData = await _readRange(dataOffset, entry.compressedSize);
-        }
-        if (compData.isEmpty && entry.compressedSize > 0) {
-          return (bytes: null, error: '远程读取返回空数据 (${entry.name})');
-        }
         Uint8List decoded;
-        if (entry.compressionMethod == 0) {
-          decoded = compData;
-        } else if (entry.compressionMethod == 8) {
-          Uint8List? fastBytes;
-          final useExp = _settings.expZipInflateAccel;
-          if (useExp &&
-              _settings.expZipInflateMode == ExpZipInflateMode.androidInflater &&
-              Platform.isAndroid) {
-            fastBytes = await ComicDownscaleService.instance.inflateRawAndroid(
-              compData,
-              entry.uncompressedSize,
-            );
+        if (nativeDecoded != null && nativeDecoded.isNotEmpty) {
+          decoded = nativeDecoded;
+        } else {
+          // Compatibility path for non-SMB sources, oversized/encrypted ZIP
+          // members, unsupported compression methods, or native read failures.
+          final estNameLen = utf8.encode(entry.name).length;
+          const extraGuess = 64;
+          final mergedLen = 30 + estNameLen + extraGuess + entry.compressedSize;
+          final merged = await _readRange(entry.localHeaderOffset, mergedLen);
+          if (merged.length < 30) {
+            return (bytes: null, error: 'ZIP 本地文件头读取不完整 (${merged.length}/30 B)');
           }
-          if (fastBytes != null && fastBytes.isNotEmpty) {
-            decoded = fastBytes;
+          final bd = ByteData.sublistView(merged, 0, 30);
+          final nameLen = bd.getUint16(26, Endian.little);
+          final extraLen = bd.getUint16(28, Endian.little);
+          final relDataStart = 30 + nameLen + extraLen;
+          final relDataEnd = relDataStart + entry.compressedSize;
+
+          final Uint8List compData;
+          if (relDataEnd <= merged.length) {
+            compData = Uint8List.sublistView(merged, relDataStart, relDataEnd);
           } else {
-            final useDartIo = useExp &&
-                _settings.expZipInflateMode == ExpZipInflateMode.dartIoZlib;
-            if (compData.length > 64 * 1024) {
-              decoded = await _inflateRawInIsolate(compData, useDartIoZlib: useDartIo);
-            } else if (useDartIo) {
-              try {
-                final raw = ZLibCodec(raw: true).decoder.convert(compData);
-                decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
-              } catch (_) {
+            final dataOffset = entry.localHeaderOffset + relDataStart;
+            compData = await _readRange(dataOffset, entry.compressedSize);
+          }
+          if (compData.isEmpty && entry.compressedSize > 0) {
+            return (bytes: null, error: '远程读取返回空数据 (${entry.name})');
+          }
+          if (entry.compressionMethod == 0) {
+            decoded = compData;
+          } else if (entry.compressionMethod == 8) {
+            Uint8List? fastBytes;
+            final useExp = _settings.expZipInflateAccel;
+            if (useExp &&
+                _settings.expZipInflateMode == ExpZipInflateMode.androidInflater &&
+                Platform.isAndroid) {
+              fastBytes = await ComicDownscaleService.instance.inflateRawAndroid(
+                compData,
+                entry.uncompressedSize,
+              );
+            }
+            if (fastBytes != null && fastBytes.isNotEmpty) {
+              decoded = fastBytes;
+            } else {
+              final useDartIo = useExp &&
+                  _settings.expZipInflateMode == ExpZipInflateMode.dartIoZlib;
+              if (compData.length > 64 * 1024) {
+                decoded = await _inflateRawInIsolate(compData, useDartIoZlib: useDartIo);
+              } else if (useDartIo) {
+                try {
+                  final raw = ZLibCodec(raw: true).decoder.convert(compData);
+                  decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
+                } catch (_) {
+                  final raw = ZLibDecoder(raw: true).convert(compData);
+                  decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
+                }
+              } else {
                 final raw = ZLibDecoder(raw: true).convert(compData);
                 decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
               }
-            } else {
-              final raw = ZLibDecoder(raw: true).convert(compData);
-              decoded = raw is Uint8List ? raw : Uint8List.fromList(raw);
             }
+          } else {
+            return (bytes: null, error: '不支持的 ZIP 压缩方式: ${entry.compressionMethod}');
           }
-        } else {
-          return (bytes: null, error: '不支持的 ZIP 压缩方式: ${entry.compressionMethod}');
         }
 
         if (decoded.isEmpty) {

@@ -295,6 +295,82 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeListDirectory(
 }
 
 JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeOpenRangeFile(
+    JNIEnv* env, jobject, jstring serverId, jstring smbPath
+) {
+    auto res = pxr_smb2_avio::Smb2AvioEngine::instance().open_range_file(
+        jstr_to_std(env, serverId), jstr_to_std(env, smbPath));
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(3, objCls, nullptr);
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jclass longCls = env->FindClass("java/lang/Long");
+    jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
+    env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.file_size)));
+    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(res.error.c_str()));
+    return arr;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeReadRange(
+    JNIEnv* env, jobject, jstring serverId, jstring smbPath, jlong offset, jint length
+) {
+    auto res = pxr_smb2_avio::Smb2AvioEngine::instance().read_range(
+        jstr_to_std(env, serverId), jstr_to_std(env, smbPath),
+        static_cast<int64_t>(offset), static_cast<int>(length));
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(3, objCls, nullptr);
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
+    if (!res.bytes.empty()) {
+        jbyteArray bytes = env->NewByteArray(static_cast<jsize>(res.bytes.size()));
+        if (bytes) {
+            env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(res.bytes.size()),
+                                    reinterpret_cast<const jbyte*>(res.bytes.data()));
+            env->SetObjectArrayElement(arr, 1, bytes);
+        }
+    }
+    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(res.error.c_str()));
+    return arr;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeReadZipEntry(
+    JNIEnv* env, jobject, jstring serverId, jstring smbPath,
+    jlong localHeaderOffset, jlong compressedSize, jlong uncompressedSize, jint compressionMethod
+) {
+    auto res = pxr_smb2_avio::Smb2AvioEngine::instance().read_zip_entry(
+        jstr_to_std(env, serverId), jstr_to_std(env, smbPath),
+        static_cast<int64_t>(localHeaderOffset), static_cast<int64_t>(compressedSize),
+        static_cast<int64_t>(uncompressedSize), static_cast<int>(compressionMethod));
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(3, objCls, nullptr);
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
+    if (!res.bytes.empty()) {
+        jbyteArray bytes = env->NewByteArray(static_cast<jsize>(res.bytes.size()));
+        if (bytes) {
+            env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(res.bytes.size()),
+                                    reinterpret_cast<const jbyte*>(res.bytes.data()));
+            env->SetObjectArrayElement(arr, 1, bytes);
+        }
+    }
+    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(res.error.c_str()));
+    return arr;
+}
+
+JNIEXPORT void JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeReleaseRangeFile(
+    JNIEnv* env, jobject, jstring serverId, jstring smbPath
+) {
+    pxr_smb2_avio::Smb2AvioEngine::instance().release_range_file(
+        jstr_to_std(env, serverId), jstr_to_std(env, smbPath));
+}
+
+JNIEXPORT jobjectArray JNICALL
 Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeDownloadToFile(
     JNIEnv* env,
     jobject,

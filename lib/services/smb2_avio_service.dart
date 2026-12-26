@@ -57,12 +57,14 @@ class Smb2AvioService {
 
   bool _enabled = true;
   bool _fsEnabled = true;
+  bool _rangeStreamEnabled = false;
   bool? _cachedAvailable;
   int _bucketMs = 1000;
   TrickplayFrameProvider? trickplayProvider;
 
   bool get isEnabled => _enabled && Platform.isAndroid;
   bool get isFsEnabled => _fsEnabled && Platform.isAndroid;
+  bool get isRangeStreamEnabled => _rangeStreamEnabled && Platform.isAndroid;
 
   Future<bool> isAvailable({bool forceRefresh = false}) async {
     if (!Platform.isAndroid) return false;
@@ -83,6 +85,7 @@ class Smb2AvioService {
     final s = await SmbSettings.load();
     _enabled = s.expLibsmb2AvioEnabled;
     _fsEnabled = s.expLibsmb2FsEnabled;
+    _rangeStreamEnabled = s.expLibsmb2StreamEnabled;
     _bucketMs = s.expLibsmb2AvioBucketMs;
     if (!Platform.isAndroid) return;
     try {
@@ -108,7 +111,7 @@ class Smb2AvioService {
   }
 
   Future<void> syncServerConfig(SmbServerConfig srv) async {
-    if (!Platform.isAndroid || (!_enabled && !_fsEnabled)) return;
+    if (!Platform.isAndroid || (!_enabled && !_fsEnabled && !_rangeStreamEnabled)) return;
     try {
       await _channel.invokeMethod('syncSmbConfigs', {
         'configs': [
@@ -127,6 +130,136 @@ class Smb2AvioService {
     } catch (e) {
       AppLogger.instance.log('SMB2_AVIO', '同步服务器配置失败(${srv.id}): $e');
     }
+  }
+
+  /// SMB ZIP/WebView comic and random-access consumers can use native libsmb2
+  /// reads while retaining Dart ZIP metadata/decode transforms as a fallback.
+  Future<Uint8List?> readRangeNative({
+    required String serverId,
+    required String smbPath,
+    required int offset,
+    required int length,
+  }) async {
+    if (!isRangeStreamEnabled || serverId.isEmpty || smbPath.isEmpty ||
+        offset < 0 || length <= 0 || length > 4 * 1024 * 1024) {
+      return null;
+    }
+    final cfg = SmbService.instance.getConfig(serverId);
+    if (cfg == null) return null;
+    await syncServerConfig(cfg);
+    try {
+      // readRange itself opens/looks up the persistent native reader; avoid
+      // a second MethodChannel/JNI round-trip for every ZIP directory chunk.
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'readRange',
+        {
+          'serverId': serverId,
+          'smbPath': smbPath,
+          'offset': offset,
+          'length': length,
+        },
+      );
+      if (res == null || res['ok'] != true) return null;
+      final bytes = res['bytes'] as Uint8List?;
+      return bytes == null || bytes.isEmpty ? null : bytes;
+    } catch (e) {
+      AppLogger.instance.log('SMB2_RANGE', 'native range read fallback: $e');
+      return null;
+    }
+  }
+
+  /// Releases the persistent native Range reader when a playback session ends.
+  Future<void> releaseRangeFileNative({
+    required String serverId,
+    required String smbPath,
+  }) async {
+    if (!Platform.isAndroid || serverId.isEmpty || smbPath.isEmpty) return;
+    try {
+      await _channel.invokeMethod('releaseRangeFile', {
+        'serverId': serverId,
+        'smbPath': smbPath,
+      });
+    } catch (e) {
+      AppLogger.instance.log('SMB2_RANGE', 'release native range reader failed: $e');
+    }
+  }
+
+  /// Reads one SMB ZIP member through C++ libsmb2 and inflates it natively.
+  /// The decoded page is returned to Dart for Flutter image rendering; WebView
+  /// pages use the native HTTP proxy path and do not cross the Dart channel.
+  Future<Uint8List?> readZipEntryNative({
+    required String serverId,
+    required String smbPath,
+    required int localHeaderOffset,
+    required int compressedSize,
+    required int uncompressedSize,
+    required int compressionMethod,
+  }) async {
+    if (!isRangeStreamEnabled || serverId.isEmpty || smbPath.isEmpty ||
+        localHeaderOffset < 0 || compressedSize < 0 ||
+        compressedSize > 64 * 1024 * 1024 || uncompressedSize < 0 ||
+        uncompressedSize > 64 * 1024 * 1024 ||
+        (compressionMethod != 0 && compressionMethod != 8)) {
+      return null;
+    }
+    final cfg = SmbService.instance.getConfig(serverId);
+    if (cfg == null) return null;
+    await syncServerConfig(cfg);
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'readZipEntry',
+        {
+          'serverId': serverId,
+          'smbPath': smbPath,
+          'localHeaderOffset': localHeaderOffset,
+          'compressedSize': compressedSize,
+          'uncompressedSize': uncompressedSize,
+          'compressionMethod': compressionMethod,
+        },
+      );
+      if (res == null || res['ok'] != true) return null;
+      final bytes = res['bytes'] as Uint8List?;
+      return bytes == null || bytes.isEmpty ? null : bytes;
+    } catch (e) {
+      AppLogger.instance.log('SMB2_RANGE', 'native ZIP inflate fallback: $e');
+      return null;
+    }
+  }
+
+  Future<bool> registerNativeZipSource({
+    required String token,
+    required String serverId,
+    required String smbPath,
+    required List<Map<String, dynamic>> entries,
+  }) async {
+    if (!isRangeStreamEnabled || !Platform.isAndroid || entries.isEmpty) return false;
+    final cfg = SmbService.instance.getConfig(serverId);
+    if (cfg == null) return false;
+    await syncServerConfig(cfg);
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'registerNativeZipSource',
+        {
+          'token': token,
+          'serverId': serverId,
+          'smbPath': smbPath,
+          'entries': entries,
+        },
+      );
+      final ok = res?['ok'] == true;
+      AppLogger.instance.log('SMB2_RANGE', 'register ZIP source token=$token pages=${entries.length} ok=$ok');
+      return ok;
+    } catch (e) {
+      AppLogger.instance.log('SMB2_RANGE', 'register ZIP source failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> unregisterNativeZipSource(String token) async {
+    if (!Platform.isAndroid || token.isEmpty) return;
+    try {
+      await _channel.invokeMethod('unregisterNativeZipSource', {'token': token});
+    } catch (_) {}
   }
 
   /// 高速获取指定 SMB 视频目标时间点附近的关键帧预览图。

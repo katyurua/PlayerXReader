@@ -62,6 +62,18 @@ struct SmbDownloadResult {
     int64_t elapsed_ms = 0;
 };
 
+struct SmbRangeOpenResult {
+    bool ok = false;
+    std::string error;
+    int64_t file_size = 0;
+};
+
+struct SmbRangeReadResult {
+    bool ok = false;
+    std::string error;
+    std::vector<uint8_t> bytes;
+};
+
 struct KeyframeIndexResult {
     bool ok = false;
     std::string error;
@@ -157,6 +169,18 @@ public:
         const std::string& smb_path,
         int max_frames
     );
+
+    // 阶段 2：供 Android 原生 HTTP Range 代理与 ZIP 漫画页读取使用。
+    SmbRangeOpenResult open_range_file(const std::string& server_id, const std::string& smb_path);
+    SmbRangeReadResult read_range(
+        const std::string& server_id, const std::string& smb_path, int64_t offset, int length
+    );
+    SmbRangeReadResult read_zip_entry(
+        const std::string& server_id, const std::string& smb_path,
+        int64_t local_header_offset, int64_t compressed_size,
+        int64_t uncompressed_size, int compression_method
+    );
+    void release_range_file(const std::string& server_id, const std::string& smb_path);
 
     // 阶段 1：通过 libsmb2 直接执行共享列表、目录浏览与文件下载
     SmbShareListResult list_shares(const std::string& server_id);

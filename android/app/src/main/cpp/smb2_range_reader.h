@@ -1,0 +1,52 @@
+#pragma once
+
+#include "smb2_avio_engine.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace pxr_smb2_avio {
+
+/**
+ * Persistent SMB range reader used by the Android HTTP proxy and the ZIP comic
+ * page fast path. Each file owns a bounded pool of independent libsmb2 contexts;
+ * a fixed-size block ring deduplicates concurrent pread and schedules forward
+ * read-ahead on a background worker.
+ */
+class Smb2RangeReaderManager {
+public:
+    static Smb2RangeReaderManager& instance();
+
+    SmbRangeOpenResult open_file(const SmbServerConfig& cfg, const std::string& smb_path);
+    SmbRangeReadResult read_file(
+        const SmbServerConfig& cfg,
+        const std::string& smb_path,
+        int64_t offset,
+        int length
+    );
+    SmbRangeReadResult read_zip_entry(
+        const SmbServerConfig& cfg,
+        const std::string& smb_path,
+        int64_t local_header_offset,
+        int64_t compressed_size,
+        int64_t uncompressed_size,
+        int compression_method
+    );
+    void release_file(const std::string& server_id, const std::string& share, const std::string& smb_path);
+    void invalidate_server(const std::string& server_id);
+    void clear();
+    size_t active_readers() const;
+
+private:
+    Smb2RangeReaderManager();
+    ~Smb2RangeReaderManager();
+    Smb2RangeReaderManager(const Smb2RangeReaderManager&) = delete;
+    Smb2RangeReaderManager& operator=(const Smb2RangeReaderManager&) = delete;
+
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace pxr_smb2_avio

@@ -1007,5 +1007,7 @@
     }
   },
   "expLibsmb2FsTitle": "libsmb2 browse & download (Phase 1, Recommended)",
-  "expLibsmb2FsSub": "Use NDK libsmb2 for share listing, directory browsing, and file downloads with automatic fallback to dart_smb2."
+  "expLibsmb2FsSub": "Use NDK libsmb2 for share listing, directory browsing, and file downloads with automatic fallback to dart_smb2.",
+  "expLibsmb2StreamTitle": "Experimental: Native libsmb2 Range Streaming (Phase 2)",
+  "expLibsmb2StreamSub": "The Android HTTP proxy calls C++ libsmb2 pread directly, using a multi-connection pool and 512 KB ring read-ahead buffer. Supports video Range requests and SMB ZIP comic pages when downscale processing is off. Active only with the native proxy; falls back to Dart on failure."
 }

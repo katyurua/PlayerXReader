@@ -317,6 +317,17 @@ class _ExperimentalSettingsScreenState
                           _smb.copyWith(expLibsmb2FsEnabled: v),
                         ),
                       ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.speed_rounded,
+                            color: Colors.amber),
+                        title: Text(l.expLibsmb2StreamTitle),
+                        subtitle: Text(l.expLibsmb2StreamSub),
+                        value: _smb.expLibsmb2StreamEnabled,
+                        onChanged: (v) => _updateSmb(
+                          _smb.copyWith(expLibsmb2StreamEnabled: v),
+                        ),
+                      ),
                       if (_smb.expLibsmb2AvioEnabled) ...[
                         const Divider(height: 1),
                         ListTile(

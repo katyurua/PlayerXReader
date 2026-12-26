@@ -36,6 +36,7 @@ endif()
 
 add_library(smb2_ffmpeg_avio SHARED
     smb2_avio_engine.cpp
+    smb2_range_reader.cpp
     smb2_avio_jni.cpp
 )
 

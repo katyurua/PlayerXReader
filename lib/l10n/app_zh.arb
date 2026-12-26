@@ -1008,5 +1008,7 @@
     }
   },
   "expLibsmb2FsTitle": "libsmb2 目录浏览与下载（阶段 1，建议开启）",
-  "expLibsmb2FsSub": "优先使用 NDK libsmb2 列出共享、浏览目录与下载文件，失败时自动回退 dart_smb2。"
+  "expLibsmb2FsSub": "优先使用 NDK libsmb2 列出共享、浏览目录与下载文件，失败时自动回退 dart_smb2。",
+  "expLibsmb2StreamTitle": "实验性：libsmb2 原生 Range 流（阶段 2）",
+  "expLibsmb2StreamSub": "Android 原生 HTTP 代理直接调用 C++ libsmb2 pread，使用多连接池与 512 KB 环形预读缓存；支持视频 Range 和未启用缩放处理的 SMB ZIP 漫画页。仅在原生代理模式下生效，失败自动回退 Dart。"
 }

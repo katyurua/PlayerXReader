@@ -25,6 +25,7 @@ class SmbSettings {
   final ExpProxyMode expProxyMode;
   final bool expLibsmb2AvioEnabled;
   final bool expLibsmb2FsEnabled;
+  final bool expLibsmb2StreamEnabled;
   final int expLibsmb2AvioBlockKb;
   final int expLibsmb2AvioBufferKb;
   final int expLibsmb2AvioBucketMs;
@@ -40,6 +41,7 @@ class SmbSettings {
     this.expProxyMode = ExpProxyMode.nativeProxy,
     this.expLibsmb2AvioEnabled = true,
     this.expLibsmb2FsEnabled = true,
+    this.expLibsmb2StreamEnabled = false,
     this.expLibsmb2AvioBlockKb = 512,
     this.expLibsmb2AvioBufferKb = 128,
     this.expLibsmb2AvioBucketMs = 1000,
@@ -56,6 +58,7 @@ class SmbSettings {
     ExpProxyMode? expProxyMode,
     bool? expLibsmb2AvioEnabled,
     bool? expLibsmb2FsEnabled,
+    bool? expLibsmb2StreamEnabled,
     int? expLibsmb2AvioBlockKb,
     int? expLibsmb2AvioBufferKb,
     int? expLibsmb2AvioBucketMs,
@@ -72,6 +75,8 @@ class SmbSettings {
       expLibsmb2AvioEnabled:
           expLibsmb2AvioEnabled ?? this.expLibsmb2AvioEnabled,
       expLibsmb2FsEnabled: expLibsmb2FsEnabled ?? this.expLibsmb2FsEnabled,
+      expLibsmb2StreamEnabled:
+          expLibsmb2StreamEnabled ?? this.expLibsmb2StreamEnabled,
       expLibsmb2AvioBlockKb:
           (expLibsmb2AvioBlockKb ?? this.expLibsmb2AvioBlockKb).clamp(256, 1024),
       expLibsmb2AvioBufferKb:
@@ -93,6 +98,7 @@ class SmbSettings {
         'expProxyMode': expProxyMode.name,
         'expLibsmb2AvioEnabled': expLibsmb2AvioEnabled,
         'expLibsmb2FsEnabled': expLibsmb2FsEnabled,
+        'expLibsmb2StreamEnabled': expLibsmb2StreamEnabled,
         'expLibsmb2AvioBlockKb': expLibsmb2AvioBlockKb,
         'expLibsmb2AvioBufferKb': expLibsmb2AvioBufferKb,
         'expLibsmb2AvioBucketMs': expLibsmb2AvioBucketMs,
@@ -110,6 +116,7 @@ class SmbSettings {
       expProxyMode: ExpProxyMode.fromName(json['expProxyMode'] as String?),
       expLibsmb2AvioEnabled: json['expLibsmb2AvioEnabled'] as bool? ?? true,
       expLibsmb2FsEnabled: json['expLibsmb2FsEnabled'] as bool? ?? true,
+      expLibsmb2StreamEnabled: json['expLibsmb2StreamEnabled'] as bool? ?? false,
       expLibsmb2AvioBlockKb:
           ((json['expLibsmb2AvioBlockKb'] as num?)?.toInt() ?? 512).clamp(256, 1024),
       expLibsmb2AvioBufferKb:

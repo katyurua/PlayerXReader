@@ -51,10 +51,19 @@ class SmbStreamProxy {
   int _cachedBytes = 0;
   final _inFlightBlocks = <String, Future<Uint8List>>{};
   int _playbackGeneration = 0;
+  final Map<String, ({String serverId, String smbPath})> _nativeRangeFiles = {};
 
   void cancelPlaybackStreams() {
     _playbackGeneration++;
-    AppLogger.instance.log('PROXY', '已终止活跃播放流与预读任务 (gen=$_playbackGeneration)');
+    final files = _nativeRangeFiles.values.toList(growable: false);
+    _nativeRangeFiles.clear();
+    for (final file in files) {
+      unawaited(Smb2AvioService.instance.releaseRangeFileNative(
+        serverId: file.serverId,
+        smbPath: file.smbPath,
+      ));
+    }
+    AppLogger.instance.log('PROXY', '已终止活跃播放流与预读任务 (gen=$_playbackGeneration, nativeReadersReleased=${files.length})');
   }
 
   Future<void> start() async {
@@ -138,6 +147,7 @@ class SmbStreamProxy {
 
   void unregisterComicSource(String token) {
     _comicSources.remove(token);
+    unawaited(Smb2AvioService.instance.unregisterNativeZipSource(token));
   }
 
   String buildComicViewUrl({
@@ -162,6 +172,23 @@ class SmbStreamProxy {
     final thumbParam = isThumbnail ? '&thumb=1' : '';
     final previewParam = isPreview ? '&preview=1' : '';
     final protoParam = isWebDav ? '&proto=webdav' : '';
+    final nativeSmb = !isWebDav &&
+        Platform.isAndroid &&
+        Smb2AvioService.instance.isRangeStreamEnabled &&
+        _expProxyOptEnabled &&
+        _expProxyMode == ExpProxyMode.nativeProxy &&
+        _nativeProxyPort > 0;
+    final nativeSmbParam = nativeSmb ? '&nativeSmb=1' : '';
+    if (nativeSmb) {
+      final cfg = SmbService.instance.getConfig(serverId);
+      if (cfg != null) unawaited(Smb2AvioService.instance.syncServerConfig(cfg));
+      if (!isThumbnail && !isPreview) {
+        _nativeRangeFiles['$serverId\u0000$smbPath'] = (
+          serverId: serverId,
+          smbPath: smbPath,
+        );
+      }
+    }
     if (isWebDav && _expProxyOptEnabled && _expProxyMode == ExpProxyMode.nativeProxy && Platform.isAndroid) {
       final cfg = WebDavService.instance.getConfig(serverId);
       if (cfg != null) {
@@ -178,7 +205,7 @@ class SmbStreamProxy {
         }).catchError((_) {}));
       }
     }
-    return 'http://127.0.0.1:$activePort/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$previewParam$protoParam';
+    return 'http://127.0.0.1:$activePort/stream?serverId=$encodedId&path=$encodedPath&size=$size$thumbParam$previewParam$protoParam$nativeSmbParam';
   }
 
   Future<Uint8List> _readBlock(
@@ -776,6 +803,21 @@ class SmbStreamProxy {
       final source = token != null ? _comicSources[token] : null;
       if (source == null) {
         return {'status': 404, 'contentType': 'text/plain', 'bytes': Uint8List(0)};
+      }
+      if (_nativeProxyPort > 0 &&
+          _expProxyOptEnabled &&
+          _expProxyMode == ExpProxyMode.nativeProxy &&
+          Smb2AvioService.instance.isRangeStreamEnabled &&
+          source is StreamingZipReader) {
+        final zip = source;
+        if (zip.canUseNativePageTransport) {
+          await Smb2AvioService.instance.registerNativeZipSource(
+            token: token!,
+            serverId: zip.item.smbServerId!,
+            smbPath: zip.item.path,
+            entries: zip.nativePageDescriptors,
+          );
+        }
       }
       final html = _renderComicViewHtml(token!, source, start, div);
       return {
