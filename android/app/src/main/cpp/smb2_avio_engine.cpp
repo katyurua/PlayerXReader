@@ -883,6 +883,59 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
 
     int key_pkts_seen = 0;
     int last_read_ret = 0;
+    int blank_skipped = 0;
+    const int max_blank_skips = 4;
+    auto is_blank_or_transparent_frame = [&](AVFrame* f) -> const char* {
+        if (!f || !f->data[0] || f->linesize[0] == 0) return "empty_plane";
+        const int w = f->width;
+        const int h = f->height;
+        if (w <= 0 || h <= 0) return "empty_size";
+        // For planar YUV (8/10-bit), sample 64 points directly on the Y plane (<0.01ms, zero sws_scale cost).
+        const AVPixelFormat fmt = static_cast<AVPixelFormat>(f->format);
+        const bool is_yuv8 =
+            fmt == AV_PIX_FMT_YUV420P || fmt == AV_PIX_FMT_YUVJ420P ||
+            fmt == AV_PIX_FMT_YUV422P || fmt == AV_PIX_FMT_YUVJ422P ||
+            fmt == AV_PIX_FMT_YUV444P || fmt == AV_PIX_FMT_YUVJ444P ||
+            fmt == AV_PIX_FMT_NV12 || fmt == AV_PIX_FMT_NV21;
+        if (is_yuv8) {
+            const int step_y = std::max(1, h / 8);
+            const int step_x = std::max(1, w / 8);
+            int min_y = 255;
+            int max_y = 0;
+            for (int y = step_y / 2; y < h; y += step_y) {
+                const uint8_t* row = f->data[0] + static_cast<size_t>(y) * f->linesize[0];
+                for (int x = step_x / 2; x < w; x += step_x) {
+                    const int v = row[x];
+                    if (v < min_y) min_y = v;
+                    if (v > max_y) max_y = v;
+                }
+            }
+            const int high_thresh = (fmt == AV_PIX_FMT_YUVJ420P || fmt == AV_PIX_FMT_YUVJ422P || fmt == AV_PIX_FMT_YUVJ444P) ? 248 : 230;
+            if (min_y >= high_thresh && (max_y - min_y) <= 4) {
+                return "blank_white";
+            }
+        } else if (fmt == AV_PIX_FMT_YUV420P10LE || fmt == AV_PIX_FMT_YUV422P10LE || fmt == AV_PIX_FMT_YUV444P10LE) {
+            const int step_y = std::max(1, h / 8);
+            const int step_x = std::max(1, w / 8);
+            int min_y = 1023;
+            int max_y = 0;
+            for (int y = step_y / 2; y < h; y += step_y) {
+                const uint16_t* row = reinterpret_cast<const uint16_t*>(
+                    f->data[0] + static_cast<size_t>(y) * f->linesize[0]
+                );
+                for (int x = step_x / 2; x < w; x += step_x) {
+                    const int v = row[x];
+                    if (v < min_y) min_y = v;
+                    if (v > max_y) max_y = v;
+                }
+            }
+            if (min_y >= 920 && (max_y - min_y) <= 16) {
+                return "blank_white";
+            }
+        }
+        return nullptr;
+    };
+
     while (seek_ret >= 0 && !s->cancel_flag.load(std::memory_order_relaxed)) {
         const int r = av_read_frame(s->fmt_ctx, pkt);
         if (r < 0) {
@@ -904,10 +957,7 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
                 int fr = avcodec_receive_frame(s->codec_ctx, frame);
                 if (fr == 0) {
                     got_frame = true;
-                    av_packet_unref(pkt);
-                    break;
-                }
-                if (fr == AVERROR(EAGAIN)) {
+                } else if (fr == AVERROR(EAGAIN)) {
                     // H.264/HEVC/AV1 等含重排缓冲的解码器首帧常返回 EAGAIN，立即 flush 拉出已解码 I 帧
                     avcodec_send_packet(s->codec_ctx, nullptr);
                     while (true) {
@@ -919,10 +969,22 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
                         if (fr != AVERROR(EAGAIN)) break;
                     }
                     avcodec_flush_buffers(s->codec_ctx);
-                    if (got_frame) {
+                }
+                if (got_frame) {
+                    const char* blank_reason = is_blank_or_transparent_frame(frame);
+                    if (blank_reason != nullptr && blank_skipped < max_blank_skips) {
+                        blank_skipped++;
+                        LOGW("Skipping %s keyframe (%d/%d) session=%s reqMs=%lld fmt=%d %dx%d",
+                             blank_reason, blank_skipped, max_blank_skips,
+                             session_key.c_str(), static_cast<long long>(clamped_ms),
+                             frame->format, frame->width, frame->height);
+                        got_frame = false;
+                        av_frame_unref(frame);
                         av_packet_unref(pkt);
-                        break;
+                        continue;
                     }
+                    av_packet_unref(pkt);
+                    break;
                 }
             }
         }
@@ -1036,7 +1098,7 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
                          frame->format, frame->width, frame->height);
                     res.rgba_pixels.clear();
                     res.error = "Decoded frame buffer is fully transparent";
-                } else if (min_luma >= 248 && (max_luma - min_luma) <= 4) {
+                } else if (min_luma >= 248 && (max_luma - min_luma) <= 4 && blank_skipped < max_blank_skips) {
                     LOGW("Rejected blank white frame session=%s reqMs=%lld keyMs=%lld luma=[%d,%d] %dx%d",
                          session_key.c_str(),
                          static_cast<long long>(clamped_ms),

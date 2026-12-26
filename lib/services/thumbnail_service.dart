@@ -1155,7 +1155,7 @@ class ThumbnailService {
   // every SMB video thumbnail is regenerated through FFmpeg AVIO. Local and
   // WebDAV retain their midpoint-v2 cache because their extractor is unchanged.
   String _videoDiskCacheKey(BrowserItem item) => item.sourceType == MediaSourceType.smb
-      ? 'video-smb-avio-v3|${item.cacheKey}'
+      ? 'video-smb-avio-v4|${item.cacheKey}'
       : 'video-midpoint-v2|${item.cacheKey}';
 
   Future<Uint8List?> _readFromDisk(String key) async {

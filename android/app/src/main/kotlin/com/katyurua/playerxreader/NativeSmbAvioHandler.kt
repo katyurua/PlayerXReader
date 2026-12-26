@@ -347,10 +347,10 @@ class NativeSmbAvioHandler(
                     targetMs
                 }
 
-                // 进阶技巧：磁盘二级缓存 (fileHash + quantizedMs) 优先秒出
-                // v2 invalidates frames produced by the old seek path, which
-                // could cache a file-head frame under a midpoint timestamp.
-                val diskFile = File(diskCacheDir, "v2_${safeStem(fileHash)}_${quantizedMs}.webp")
+                // 进阶技巧：磁盘二级缓存 (完整 serverId|smbPath SHA-256 + quantizedMs) 优先秒出
+                // v3 修复了 v2 对 Base64URL 前缀 take(48) 截断导致的同目录剧集/电影缓存碰撞。
+                val cacheKeyHash = sha256Hex16("$serverId|$smbPath")
+                val diskFile = File(diskCacheDir, "v3_${cacheKeyHash}_${quantizedMs}.webp")
                 if (diskFile.exists() && diskFile.length() > 100L) {
                     try {
                         val cachedBytes = diskFile.readBytes()
@@ -779,6 +779,12 @@ class NativeSmbAvioHandler(
         val md = MessageDigest.getInstance("SHA-256")
         val digest = md.digest(input.toByteArray())
         return digest.take(10).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha256Hex16(input: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val digest = md.digest(input.toByteArray())
+        return digest.take(16).joinToString("") { "%02x".format(it) }
     }
 
     private fun safeStem(raw: String): String {
