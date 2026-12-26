@@ -1000,17 +1000,58 @@ KeyframeResult Smb2AvioEngine::extract_keyframe(
             s->last_sws_dst_h = dst_h;
         }
 
-        if (s->sws_ctx) {
-            res.rgba_pixels.resize(static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * 4);
+        if (!frame->data[0] || frame->linesize[0] == 0) {
+            res.error = "Decoded frame has empty plane data";
+        } else if (s->sws_ctx) {
+            const size_t total_px = static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h);
+            res.rgba_pixels.resize(total_px * 4);
             uint8_t* dst_data[4] = {res.rgba_pixels.data(), nullptr, nullptr, nullptr};
             int dst_linesize[4] = {dst_w * 4, 0, 0, 0};
-            sws_scale(s->sws_ctx, frame->data, frame->linesize, 0, frame->height, dst_data, dst_linesize);
-
-            res.keyframe_pts_ms = selected_frame_ms;
-            res.duration_ms = s->duration_ms;
-            res.width = dst_w;
-            res.height = dst_h;
-            res.ok = true;
+            const int scaled_h = sws_scale(
+                s->sws_ctx, frame->data, frame->linesize, 0, frame->height, dst_data, dst_linesize
+            );
+            if (scaled_h <= 0) {
+                res.rgba_pixels.clear();
+                res.error = "sws_scale failed (ret=" + std::to_string(scaled_h) + ")";
+            } else {
+                // O(1) 64-sample sanity check (<0.01ms): reject fully transparent
+                // buffers or pure-white blank frames that compress to <1KB (0KB in logs).
+                const size_t samples = std::min<size_t>(64, total_px);
+                const size_t step = std::max<size_t>(1, total_px / samples);
+                uint8_t max_a = 0;
+                int min_luma = 255;
+                int max_luma = 0;
+                for (size_t i = 0; i < total_px; i += step) {
+                    const uint8_t* px = res.rgba_pixels.data() + i * 4;
+                    const int luma = (px[0] * 77 + px[1] * 150 + px[2] * 29) >> 8;
+                    if (px[3] > max_a) max_a = px[3];
+                    if (luma < min_luma) min_luma = luma;
+                    if (luma > max_luma) max_luma = luma;
+                }
+                if (max_a == 0) {
+                    LOGW("Rejected fully transparent frame session=%s reqMs=%lld keyMs=%lld fmt=%d %dx%d",
+                         session_key.c_str(),
+                         static_cast<long long>(clamped_ms),
+                         static_cast<long long>(selected_frame_ms),
+                         frame->format, frame->width, frame->height);
+                    res.rgba_pixels.clear();
+                    res.error = "Decoded frame buffer is fully transparent";
+                } else if (min_luma >= 248 && (max_luma - min_luma) <= 4) {
+                    LOGW("Rejected blank white frame session=%s reqMs=%lld keyMs=%lld luma=[%d,%d] %dx%d",
+                         session_key.c_str(),
+                         static_cast<long long>(clamped_ms),
+                         static_cast<long long>(selected_frame_ms),
+                         min_luma, max_luma, frame->width, frame->height);
+                    res.rgba_pixels.clear();
+                    res.error = "Decoded frame is blank white";
+                } else {
+                    res.keyframe_pts_ms = selected_frame_ms;
+                    res.duration_ms = s->duration_ms;
+                    res.width = dst_w;
+                    res.height = dst_h;
+                    res.ok = true;
+                }
+            }
         } else {
             res.error = "sws_getContext failed";
         }

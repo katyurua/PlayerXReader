@@ -717,10 +717,15 @@ class NativeSmbAvioHandler(
     }
 
     private fun encodeRgbaToWebp(rgba: ByteArray, width: Int, height: Int, quality: Int): ByteArray? {
+        val expectedBytes = width * height * 4
+        if (width <= 0 || height <= 0 || rgba.size < expectedBytes) {
+            Log.w(TAG, "encodeRgbaToWebp invalid buffer: ${width}x${height} len=${rgba.size} expected=$expectedBytes")
+            return null
+        }
         var bmp: Bitmap? = null
         return try {
             bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba, 0, expectedBytes))
             val baos = ByteArrayOutputStream(16 * 1024)
             val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 Bitmap.CompressFormat.WEBP_LOSSY
@@ -728,7 +733,10 @@ class NativeSmbAvioHandler(
                 @Suppress("DEPRECATION")
                 Bitmap.CompressFormat.WEBP
             }
-            bmp.compress(fmt, quality, baos)
+            if (!bmp.compress(fmt, quality, baos) || baos.size() == 0) {
+                Log.w(TAG, "encodeRgbaToWebp compress failed or empty: ${width}x${height}")
+                return null
+            }
             baos.toByteArray()
         } catch (t: Throwable) {
             Log.w(TAG, "encodeRgbaToWebp error: ${t.message}")

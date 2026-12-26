@@ -839,12 +839,15 @@ class ThumbnailService {
         } else {
           _ffmpegExtracted++;
         }
+        final sizeLabel = bytes.length >= 1024
+            ? '${bytes.length ~/ 1024}KB'
+            : '${bytes.length}B';
         _addDebugLog(
-          '$actualEngine ${costMs}ms ${bytes.length ~/ 1024}KB ${item.name}',
+          '$actualEngine ${costMs}ms $sizeLabel ${item.name}',
         );
         AppLogger.instance.log(
           'THUMB',
-          '$actualEngine 生成成功: ${item.name} (${bytes.length ~/ 1024}KB, 耗时 ${costMs}ms)',
+          '$actualEngine 生成成功: ${item.name} ($sizeLabel, 耗时 ${costMs}ms)',
         );
         if (!task.completer.isCompleted) task.completer.complete(bytes);
       } else if (!isSmbAndroid &&
