@@ -55,7 +55,7 @@ jobs:
             ls -lh "${dir}"/*.a
           done
       - run: flutter pub get
-      - run: flutter build apk --release --split-per-abi --android-skip-build-dependency-validation
+      - run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 --android-skip-build-dependency-validation
       - name: Prepare Release Metadata & Rename APKs
         id: meta
         run: |
