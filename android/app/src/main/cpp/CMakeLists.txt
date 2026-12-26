@@ -24,6 +24,7 @@ if(EXISTS "${SMB2_INCLUDE_DIR}/smb2/libsmb2.h"
     set(AVCODEC_LIB "${SMB2_LIB_DIR}/libavcodec.a")
     set(AVUTIL_LIB "${SMB2_LIB_DIR}/libavutil.a")
     set(SWSCALE_LIB "${SMB2_LIB_DIR}/libswscale.a")
+    set(SWRESAMPLE_LIB "${SMB2_LIB_DIR}/libswresample.a")
     if(EXISTS "${SMB2_LIB}"
        AND EXISTS "${AVFORMAT_LIB}"
        AND EXISTS "${AVCODEC_LIB}"
@@ -55,10 +56,16 @@ if(HAVE_PREBUILT_DEPS)
         "-Wl,--exclude-libs,ALL"
     )
     # 静态库依赖顺序：avformat -> avcodec -> swscale -> avutil -> smb2 -> z/m/log/android
+    set(EXTRA_FFMPEG_LIBS "")
+    if(EXISTS "${SWRESAMPLE_LIB}")
+        list(APPEND EXTRA_FFMPEG_LIBS "${SWRESAMPLE_LIB}")
+    endif()
+    # 静态库依赖顺序：avformat -> avcodec -> swscale -> swresample -> avutil -> smb2 -> z/m/log/android
     target_link_libraries(smb2_ffmpeg_avio
         ${AVFORMAT_LIB}
         ${AVCODEC_LIB}
         ${SWSCALE_LIB}
+        ${EXTRA_FFMPEG_LIBS}
         ${AVUTIL_LIB}
         ${SMB2_LIB}
         ${LOG_LIB}
