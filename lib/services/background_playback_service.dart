@@ -36,7 +36,7 @@ class BackgroundPlaybackService {
       _pollTimer?.cancel();
       _pollTimer = null;
     } else if (Platform.isAndroid && _pollTimer == null) {
-      _pollTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
+      _pollTimer = Timer.periodic(const Duration(milliseconds: 1000), (_) {
         _pollPending();
       });
     }

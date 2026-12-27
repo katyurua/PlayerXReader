@@ -16,6 +16,7 @@ import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -86,6 +87,7 @@ class PlaybackForegroundService : Service() {
 
     private var mediaSession: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var currentTitle: String = "PlayerXReader"
@@ -104,6 +106,19 @@ class PlaybackForegroundService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PlayerXReader::BgPlayback")
         wakeLock?.setReferenceCounted(false)
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val wifiMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm.createWifiLock(wifiMode, "PlayerXReader::BgWifi")
+            wifiLock?.setReferenceCounted(false)
+        } catch (t: Throwable) {
+            enqueueLog("WifiLock init failed: ${t.message}")
+        }
     }
 
     private fun createNotificationChannel() {
@@ -155,7 +170,7 @@ class PlaybackForegroundService : Service() {
             override fun onSeekTo(pos: Long) {
                 enqueueLog("MediaSession.onSeekTo: $pos")
                 positionMs = pos.coerceAtLeast(0L)
-                updateMediaSessionState()
+                updatePlaybackState()
                 enqueueCommand("seek:$pos")
             }
 
@@ -219,10 +234,14 @@ class PlaybackForegroundService : Service() {
                 if (intent.hasExtra(EXTRA_POSITION_MS)) {
                     positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs).coerceAtLeast(0L)
                 }
+                val prevDur = durationMs
                 if (intent.hasExtra(EXTRA_DURATION_MS)) {
                     durationMs = intent.getLongExtra(EXTRA_DURATION_MS, durationMs).coerceAtLeast(0L)
                 }
-                updateMediaSessionState()
+                updatePlaybackState()
+                if (durationMs != prevDur && durationMs > 0L) {
+                    updateMediaMetadata()
+                }
                 return START_NOT_STICKY
             }
             ACTION_UPDATE, null -> {
@@ -247,7 +266,8 @@ class PlaybackForegroundService : Service() {
                 }
                 updateWakeLock()
                 updateAudioFocus(isPlaying)
-                updateMediaSessionState()
+                updatePlaybackState()
+                updateMediaMetadata()
                 val notification = buildNotification()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
@@ -269,16 +289,22 @@ class PlaybackForegroundService : Service() {
                 if (wakeLock?.isHeld == false) {
                     wakeLock?.acquire(4 * 60 * 60 * 1000L)
                 }
+                if (wifiLock?.isHeld == false) {
+                    wifiLock?.acquire()
+                }
             } else {
                 if (wakeLock?.isHeld == true) {
                     wakeLock?.release()
+                }
+                if (wifiLock?.isHeld == true) {
+                    wifiLock?.release()
                 }
             }
         } catch (_: Throwable) {
         }
     }
 
-    private fun updateMediaSessionState() {
+    private fun updatePlaybackState() {
         val session = mediaSession ?: return
         val actions = PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_PLAY or
@@ -297,7 +323,10 @@ class PlaybackForegroundService : Service() {
             )
             .build()
         session.setPlaybackState(state)
+    }
 
+    private fun updateMediaMetadata() {
+        val session = mediaSession ?: return
         val metaBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, currentSubtitle)
@@ -409,6 +438,12 @@ class PlaybackForegroundService : Service() {
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
             }
         } catch (_: Throwable) {
         }

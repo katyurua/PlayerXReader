@@ -850,7 +850,107 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
+  QuickAccessRecord? _buildQuickAccessRecord(BrowserItem folder) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (widget.sourceType == MediaSourceType.local) {
+      final key = 'local:::${folder.path}';
+      return QuickAccessRecord(
+        accessKey: key,
+        title: folder.name,
+        sourceType: 'local',
+        dirPath: folder.path,
+        addedAt: now,
+      );
+    }
+    final srv = _activeSmbServer;
+    if (srv == null) return null;
+    if (widget.sourceType == MediaSourceType.webdav) {
+      final key = 'webdav:${srv.id}:${srv.share}:${folder.path}';
+      return QuickAccessRecord(
+        accessKey: key,
+        title: folder.name,
+        sourceType: 'webdav',
+        smbServerId: srv.id,
+        smbShare: srv.share,
+        dirPath: folder.path,
+        addedAt: now,
+      );
+    }
+    // SMB：在服务器根目录时，folder 代表一个共享目录（share）
+    if (srv.share.isEmpty) {
+      final targetServerId = '${srv.id}_${folder.name}';
+      final key = 'smb:$targetServerId:${folder.name}:';
+      return QuickAccessRecord(
+        accessKey: key,
+        title: folder.name,
+        sourceType: 'smb',
+        smbServerId: targetServerId,
+        smbShare: folder.name,
+        dirPath: '',
+        addedAt: now,
+      );
+    }
+    final key = 'smb:${srv.id}:${srv.share}:${folder.path}';
+    return QuickAccessRecord(
+      accessKey: key,
+      title: folder.name,
+      sourceType: 'smb',
+      smbServerId: srv.id,
+      smbShare: srv.share,
+      dirPath: folder.path,
+      addedAt: now,
+    );
+  }
+
   Future<void> _onItemLongPress(BrowserItem item) async {
+    if (item.isDirectory) {
+      final record = _buildQuickAccessRecord(item);
+      if (record == null) return;
+      final exists = await AppDatabase.instance.hasQuickAccess(record.accessKey);
+      if (!mounted) return;
+      final action = await showModalBottomSheet<String>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(
+                  exists
+                      ? Icons.bookmark_remove_outlined
+                      : Icons.bookmark_add_outlined,
+                ),
+                title: Text(exists ? '从快速访问移除' : '添加到快速访问'),
+                subtitle: Text(
+                  item.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(ctx, exists ? 'remove' : 'add'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (action == null || !mounted) return;
+      if (action == 'add') {
+        await AppDatabase.instance.addQuickAccess(record);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已添加到快速访问：${item.name}')),
+          );
+        }
+      } else {
+        await AppDatabase.instance.deleteQuickAccess(record.accessKey);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已从快速访问移除：${item.name}')),
+          );
+        }
+      }
+      return;
+    }
     if (!item.isComic && !item.isVideo) return;
     final isComic = item.isComic;
     final action = await showModalBottomSheet<String>(

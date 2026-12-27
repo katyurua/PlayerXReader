@@ -331,6 +331,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         _wasPlayingBeforeBackground = false;
         _player.play();
       }
+      if (mounted) setState(() {});
     }
   }
 
@@ -393,6 +394,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
       await native.setProperty('hr-seek', 'no');
       await native.setProperty('hwdec', useHw ? _kHwdecZeroCopyOrder : 'no');
+      // Larger audio output buffer (1.0s) to prevent underrun/stuttering under Android 10 background throttling.
+      await native.setProperty('audio-buffer', '1.0');
       if (ps.bufferSizeMb == 0) {
         await native.setProperty('cache', 'no');
         await native.setProperty('demuxer-max-bytes', '0');
@@ -461,12 +464,15 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   void _bindStreams() {
     _subs.add(_player.stream.position.listen((p) {
       if (mounted && !_isDraggingSeek) {
-        setState(() => _position = p);
-        if (_isInBackground &&
-            _isPlaying &&
-            _bgPlaybackEnabled &&
-            DateTime.now().difference(_lastBgProgressSync).inSeconds >= 2) {
-          _syncBackgroundNotification(progressOnly: true);
+        if (_isInBackground) {
+          _position = p;
+          if (_isPlaying &&
+              _bgPlaybackEnabled &&
+              DateTime.now().difference(_lastBgProgressSync).inSeconds >= 2) {
+            _syncBackgroundNotification(progressOnly: true);
+          }
+        } else {
+          setState(() => _position = p);
         }
       }
     }));
@@ -1650,8 +1656,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(SeekPreviewService.instance.stopAndClear());
-    BackgroundPlaybackService.instance.setCommandHandler(null);
-    unawaited(BackgroundPlaybackService.instance.stop());
+    if (!_handedOffToMini) {
+      BackgroundPlaybackService.instance.setCommandHandler(null);
+      unawaited(BackgroundPlaybackService.instance.stop());
+    }
     _hideTimer?.cancel();
     _saveTimer?.cancel();
     _statsTimer?.cancel();

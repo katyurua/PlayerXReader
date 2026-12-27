@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -56,6 +57,26 @@ class RecentVisitRecord {
   });
 }
 
+class QuickAccessRecord {
+  final String accessKey;
+  final String title;
+  final String sourceType;
+  final String? smbServerId;
+  final String? smbShare;
+  final String dirPath;
+  final int addedAt;
+
+  const QuickAccessRecord({
+    required this.accessKey,
+    required this.title,
+    required this.sourceType,
+    this.smbServerId,
+    this.smbShare,
+    required this.dirPath,
+    required this.addedAt,
+  });
+}
+
 /// 统一管理第 3 类「App 普通结构化数据」的 SQLite 数据库：
 /// - media_history：视频/音频播放进度、总时长、最近播放时间、音轨与字幕记忆及文件路径元数据
 /// - recent_visits：最近访问过的本地与 SMB 目录路径
@@ -66,9 +87,10 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _dbVersion = 4;
+  static const int _dbVersion = 5;
   Database? _db;
   Future<Database>? _opening;
+  final ValueNotifier<int> quickAccessVersion = ValueNotifier<int>(0);
 
   Future<Database> get database {
     final existing = _db;
@@ -163,6 +185,20 @@ class AppDatabase {
         await db.execute(
           'CREATE INDEX idx_audio_loudness_album ON audio_loudness(album_key)',
         );
+        await db.execute('''
+          CREATE TABLE quick_access (
+            access_key TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            source_type TEXT NOT NULL,
+            smb_server_id TEXT,
+            smb_share TEXT,
+            dir_path TEXT NOT NULL,
+            added_at INTEGER NOT NULL DEFAULT 0
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX idx_quick_access_at ON quick_access(added_at DESC)',
+        );
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -214,6 +250,22 @@ class AppDatabase {
           ''');
           await db.execute(
             'CREATE INDEX IF NOT EXISTS idx_audio_loudness_album ON audio_loudness(album_key)',
+          );
+        }
+        if (oldVersion < 5) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS quick_access (
+              access_key TEXT PRIMARY KEY,
+              title TEXT NOT NULL,
+              source_type TEXT NOT NULL,
+              smb_server_id TEXT,
+              smb_share TEXT,
+              dir_path TEXT NOT NULL,
+              added_at INTEGER NOT NULL DEFAULT 0
+            )
+          ''');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_quick_access_at ON quick_access(added_at DESC)',
           );
         }
       },
@@ -499,5 +551,68 @@ class AppDatabase {
   Future<void> clearAudioLoudness() async {
     final db = await database;
     await db.delete('audio_loudness');
+  }
+
+  // ---- Quick Access (pinned directories on Network Storage home) ----
+
+  Future<void> addQuickAccess(QuickAccessRecord record) async {
+    final db = await database;
+    await db.insert(
+      'quick_access',
+      {
+        'access_key': record.accessKey,
+        'title': record.title,
+        'source_type': record.sourceType,
+        'smb_server_id': record.smbServerId,
+        'smb_share': record.smbShare,
+        'dir_path': record.dirPath,
+        'added_at': record.addedAt,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    quickAccessVersion.value++;
+  }
+
+  Future<List<QuickAccessRecord>> getQuickAccessItems() async {
+    final db = await database;
+    final rows = await db.query(
+      'quick_access',
+      orderBy: 'added_at DESC',
+    );
+    return rows
+        .map(
+          (r) => QuickAccessRecord(
+            accessKey: r['access_key'] as String,
+            title: r['title'] as String? ?? '',
+            sourceType: r['source_type'] as String? ?? 'local',
+            smbServerId: r['smb_server_id'] as String?,
+            smbShare: r['smb_share'] as String?,
+            dirPath: r['dir_path'] as String? ?? '',
+            addedAt: (r['added_at'] as num?)?.toInt() ?? 0,
+          ),
+        )
+        .toList();
+  }
+
+  Future<bool> hasQuickAccess(String accessKey) async {
+    final db = await database;
+    final rows = await db.query(
+      'quick_access',
+      columns: ['access_key'],
+      where: 'access_key = ?',
+      whereArgs: [accessKey],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<void> deleteQuickAccess(String accessKey) async {
+    final db = await database;
+    await db.delete(
+      'quick_access',
+      where: 'access_key = ?',
+      whereArgs: [accessKey],
+    );
+    quickAccessVersion.value++;
   }
 }

@@ -161,6 +161,7 @@ class MiniAudioPlayerService {
     _subs.add(player.stream.playing.listen((playing) {
       final cur = state.value;
       if (cur == null) return;
+      if (cur.isPlaying == playing) return;
       state.value = cur.copyWith(isPlaying: playing);
       _syncNotification(includeArtwork: false);
     }));
@@ -181,15 +182,35 @@ class MiniAudioPlayerService {
     }));
 
     BackgroundPlaybackService.instance.setCommandHandler((action) {
+      AppLogger.instance.log('MINI_AUDIO', '收到通知栏控制指令: $action');
+      if (action.startsWith('seek:')) {
+        final posMs = int.tryParse(action.substring(5));
+        final p = _player;
+        if (posMs != null && p != null) {
+          unawaited(p.seek(Duration(milliseconds: posMs)));
+        }
+        return;
+      }
       switch (action) {
+        case 'playPause':
         case 'play_pause':
           unawaited(togglePlayPause());
+          break;
+        case 'play':
+          unawaited(_player?.play() ?? Future.value());
+          break;
+        case 'pause':
+          unawaited(_player?.pause() ?? Future.value());
           break;
         case 'next':
           unawaited(playNext());
           break;
+        case 'previous':
         case 'prev':
           unawaited(playPrevious());
+          break;
+        case 'stop':
+          unawaited(stopAndDispose());
           break;
         default:
           break;

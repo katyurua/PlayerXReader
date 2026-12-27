@@ -613,13 +613,6 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
       ),
     );
 
-    final listBtn = IconButton(
-      onPressed: widget.onOpenPlaylist,
-      icon: const Icon(Icons.format_list_bulleted_rounded, color: Colors.white),
-      iconSize: 22,
-      tooltip: '播放列表',
-    );
-
     final pickLyricsBtn = widget.onPickLyrics != null
         ? IconButton(
             onPressed: widget.onPickLyrics,
@@ -645,7 +638,6 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
           toggleBtn,
           if (pickLyricsBtn != null) pickLyricsBtn,
           if (settingsBtn != null) settingsBtn,
-          listBtn,
         ],
       );
     }
@@ -661,8 +653,6 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
           const SizedBox(width: 4),
           settingsBtn,
         ],
-        const SizedBox(width: 4),
-        listBtn,
       ],
     );
   }

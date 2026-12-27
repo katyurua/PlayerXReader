@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../models/browser_item.dart';
 import '../l10n/l10n_ext.dart';
 import '../models/smb_server.dart';
+import '../services/app_database.dart';
 import '../services/remote_server_repository.dart';
 import '../widgets/server_edit_dialog.dart';
 import 'browser_screen.dart';
@@ -114,22 +115,89 @@ class _NetworkStorageTab extends StatefulWidget {
 
 class _NetworkStorageTabState extends State<_NetworkStorageTab> {
   List<SmbServerConfig> _servers = [];
+  List<QuickAccessRecord> _quickAccess = [];
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
+    AppDatabase.instance.quickAccessVersion.addListener(_loadQuickAccess);
     _loadServers();
+  }
+
+  @override
+  void dispose() {
+    AppDatabase.instance.quickAccessVersion.removeListener(_loadQuickAccess);
+    super.dispose();
   }
 
   Future<void> _loadServers() async {
     final loaded = await RemoteServerRepository.instance.loadServers();
+    final quick = await AppDatabase.instance.getQuickAccessItems();
     if (mounted) {
       setState(() {
         _servers = loaded;
+        _quickAccess = quick;
         _loading = false;
       });
     }
+  }
+
+  Future<void> _loadQuickAccess() async {
+    final quick = await AppDatabase.instance.getQuickAccessItems();
+    if (mounted) {
+      setState(() => _quickAccess = quick);
+    }
+  }
+
+  Future<void> _openQuickAccess(QuickAccessRecord r) async {
+    if (r.sourceType == 'local') {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => BrowserScreen(
+            title: r.title.isEmpty ? '本地存储' : r.title,
+            sourceType: MediaSourceType.local,
+            initialPath: r.dirPath.isEmpty ? '/storage/emulated/0' : r.dirPath,
+          ),
+        ),
+      );
+      return;
+    }
+
+    final server = await RemoteServerRepository.instance.resolveServer(
+      r.smbServerId,
+      r.smbShare,
+    );
+    if (!mounted) return;
+    if (server == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.serverNotFound)),
+      );
+      return;
+    }
+    RemoteServerRepository.instance.prepareForUse(server);
+    final hasShare = server.share.trim().isNotEmpty;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BrowserScreen(
+          title: r.title.isNotEmpty
+              ? r.title
+              : (server.isWebDav || !hasShare
+                  ? server.name
+                  : '${server.name} (${server.share})'),
+          sourceType:
+              server.isWebDav ? MediaSourceType.webdav : MediaSourceType.smb,
+          initialPath: r.dirPath,
+          smbServer: server,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _removeQuickAccess(QuickAccessRecord r) async {
+    await AppDatabase.instance.deleteQuickAccess(r.accessKey);
   }
 
   Future<void> _saveServers() async {
@@ -181,13 +249,6 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
     return Scaffold(
       appBar: AppBar(
         title: Text('PlayerXReader · ${context.l10n.navNetwork}'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add_rounded),
-            tooltip: context.l10n.addServer,
-            onPressed: () => _showServerDialog(),
-          ),
-        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -285,6 +346,122 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                       ),
                     ),
                   ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Text(
+                      '快速访问',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const Spacer(),
+                    if (_quickAccess.isNotEmpty)
+                      Text(
+                        '${_quickAccess.length}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context).colorScheme.outline,
+                            ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_quickAccess.isEmpty)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 20,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.bookmark_border_rounded,
+                            size: 24,
+                            color: Theme.of(context).colorScheme.outline,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              '在文件浏览器中长按文件夹，点击“添加到快速访问”即可固定在此处',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color:
+                                        Theme.of(context).colorScheme.outline,
+                                  ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  ..._quickAccess.map((q) {
+                    final isSmb = q.sourceType == 'smb';
+                    final isWebDav = q.sourceType == 'webdav';
+                    final displayPath = isWebDav
+                        ? (q.dirPath.isEmpty ? '/' : '/${q.dirPath}')
+                        : isSmb
+                            ? '/${q.smbShare ?? ''}${q.dirPath.isEmpty ? '' : '/${q.dirPath}'}'
+                            : q.dirPath;
+                    final sourceLabel =
+                        isWebDav ? 'WebDAV' : (isSmb ? 'SMB' : '本地');
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: const Color(0xFFFFC857)
+                              .withValues(alpha: 0.16),
+                          child: Icon(
+                            isWebDav
+                                ? Icons.cloud_outlined
+                                : isSmb
+                                    ? Icons.folder_shared_rounded
+                                    : Icons.folder_rounded,
+                            color: const Color(0xFFFFC857),
+                          ),
+                        ),
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                q.title.isEmpty ? displayPath : q.title,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .secondaryContainer,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                sourceLabel,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
+                          ],
+                        ),
+                        subtitle: Text(
+                          displayPath,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () => _openQuickAccess(q),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                          tooltip: '从快速访问移除',
+                          onPressed: () => _removeQuickAccess(q),
+                        ),
+                      ),
+                    );
+                  }),
               ],
             ),
     );
