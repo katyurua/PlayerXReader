@@ -151,6 +151,13 @@ class LyricsService {
     _cache.remove(cacheKey);
   }
 
+  void putCache(String cacheKey, LyricsDocument doc) {
+    if (_cache.length >= _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[cacheKey] = doc;
+  }
+
   Future<void> setOverride(BrowserItem item, String? value) async {
     _cache.remove(item.cacheKey);
     if (value == null || value.isEmpty) {

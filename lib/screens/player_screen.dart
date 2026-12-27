@@ -573,17 +573,31 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             : null,
       );
       if (saved != null && !_isExiting && mounted && _currentItem.cacheKey == key) {
-        final reloaded = await LyricsService.instance.loadFor(
-          item,
-          siblingItems: widget.directoryItems,
-          forceReload: true,
-        );
+        final rawText = saved.rawLrc ??
+            await NeteaseLyricService.instance.readCachedLrc(item);
+        LyricsDocument? doc;
+        if (rawText != null && rawText.trim().isNotEmpty) {
+          doc = LyricsService.parseLrc(rawText, source: 'netease:lrc');
+          if (doc != null && doc.lines.isNotEmpty) {
+            LyricsService.instance.putCache(key, doc);
+          }
+        }
         if (mounted && _currentItem.cacheKey == key) {
-          setState(() => _lyrics = reloaded);
+          setState(() {
+            _lyrics = doc;
+            _lyricsAutoDownloading = false;
+          });
+          AppLogger.instance.log(
+            'LYRICS',
+            '自动下载完成并即时刷新界面: ${item.name} (${doc?.lines.length ?? 0} 行)',
+          );
+          return;
         }
       }
+    } catch (e) {
+      AppLogger.instance.log('LYRICS', '自动下载歌词流程异常(${item.name}): $e');
     } finally {
-      if (mounted && _currentItem.cacheKey == key) {
+      if (mounted && _lyricsAutoDownloading) {
         setState(() => _lyricsAutoDownloading = false);
       }
     }
@@ -1018,6 +1032,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       setState(() {
         _audioCoverBytes = null;
         _lyrics = null;
+        _lyricsAutoDownloading = false;
         _externalSubtitles = matchedExtSubs;
         _activeExternalSubKey = null;
       });

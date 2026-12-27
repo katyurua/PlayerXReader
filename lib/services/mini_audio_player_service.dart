@@ -149,9 +149,9 @@ class MiniAudioPlayerService {
 
     state.value = MiniAudioState(
       item: item,
-      title: lyrics?.title?.trim().isNotEmpty == true
-          ? lyrics!.title!.trim()
-          : item.name,
+      title: item.name.trim().isNotEmpty
+          ? item.name
+          : (lyrics?.title?.trim() ?? item.name),
       artist: lyrics?.artist?.trim().isNotEmpty == true
           ? lyrics!.artist!.trim()
           : null,
@@ -389,9 +389,9 @@ class MiniAudioPlayerService {
       );
       state.value = MiniAudioState(
         item: item,
-        title: lyrics?.title?.trim().isNotEmpty == true
-            ? lyrics!.title!.trim()
-            : item.name,
+        title: item.name.trim().isNotEmpty
+            ? item.name
+            : (lyrics?.title?.trim() ?? item.name),
         artist: lyrics?.artist?.trim().isNotEmpty == true
             ? lyrics!.artist!.trim()
             : null,

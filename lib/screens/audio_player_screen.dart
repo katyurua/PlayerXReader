@@ -285,6 +285,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       setState(() {
         _coverBytes = null;
         _lyrics = null;
+        _lyricsAutoDownloading = false;
         _position = Duration.zero;
         _duration = Duration.zero;
       });
@@ -366,17 +367,31 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
             : null,
       );
       if (saved != null && !_isExiting && mounted && _currentItem.cacheKey == key) {
-        final reloaded = await LyricsService.instance.loadFor(
-          item,
-          siblingItems: widget.directoryItems,
-          forceReload: true,
-        );
+        final rawText = saved.rawLrc ??
+            await NeteaseLyricService.instance.readCachedLrc(item);
+        LyricsDocument? doc;
+        if (rawText != null && rawText.trim().isNotEmpty) {
+          doc = LyricsService.parseLrc(rawText, source: 'netease:lrc');
+          if (doc != null && doc.lines.isNotEmpty) {
+            LyricsService.instance.putCache(key, doc);
+          }
+        }
         if (mounted && _currentItem.cacheKey == key) {
-          setState(() => _lyrics = reloaded);
+          setState(() {
+            _lyrics = doc;
+            _lyricsAutoDownloading = false;
+          });
+          AppLogger.instance.log(
+            'LYRICS',
+            '自动下载完成并即时刷新界面: ${item.name} (${doc?.lines.length ?? 0} 行)',
+          );
+          return;
         }
       }
+    } catch (e) {
+      AppLogger.instance.log('LYRICS', '自动下载歌词流程异常(${item.name}): $e');
     } finally {
-      if (mounted && _currentItem.cacheKey == key) {
+      if (mounted && _lyricsAutoDownloading) {
         setState(() => _lyricsAutoDownloading = false);
       }
     }
@@ -400,9 +415,9 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       return;
     }
     final item = _currentItem;
-    final title = _lyrics?.title?.trim().isNotEmpty == true
-        ? _lyrics!.title!.trim()
-        : item.name;
+    final title = item.name.trim().isNotEmpty
+        ? item.name
+        : (_lyrics?.title?.trim() ?? item.name);
     final subtitle = _lyrics?.artist?.trim().isNotEmpty == true
         ? _lyrics!.artist!.trim()
         : (_isPlaying ? '正在后台播放音频 (Media3)' : '音频已暂停');

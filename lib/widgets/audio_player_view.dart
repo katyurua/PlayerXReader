@@ -127,6 +127,8 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
   }
 
   String _displayTitle() {
+    final localTitle = widget.title.trim();
+    if (localTitle.isNotEmpty) return localTitle;
     final lTitle = widget.lyrics?.title?.trim();
     if (lTitle != null && lTitle.isNotEmpty) return lTitle;
     return widget.title;
@@ -834,12 +836,31 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
       _lineKeys.putIfAbsent(index, () => GlobalKey());
 
   @override
+  void initState() {
+    super.initState();
+    final active = widget.lyrics?.activeLineIndexAt(widget.position) ?? -1;
+    if (active >= 0) {
+      _lastActiveIndex = active;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToLine(active, animated: false),
+      );
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant _LyricsScrollPane oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.lyrics != widget.lyrics) {
       _lineKeys.clear();
-      _lastActiveIndex = -1;
-      if (_scrollController.hasClients) {
+      _userScrolling = false;
+      _resumeTimer?.cancel();
+      final active = widget.lyrics?.activeLineIndexAt(widget.position) ?? -1;
+      _lastActiveIndex = active;
+      if (active >= 0) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _scrollToLine(active, animated: false),
+        );
+      } else if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
       }
       return;
@@ -853,15 +874,45 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
     }
   }
 
-  void _scrollToLine(int index) {
+  void _scrollToLine(
+    int index, {
+    bool animated = true,
+    int attempts = 0,
+  }) {
     if (!mounted || !_scrollController.hasClients) return;
+    final doc = widget.lyrics;
+    if (doc == null || index < 0 || index >= doc.lines.length) return;
+
     final ctx = _lineKeys[index]?.currentContext;
-    if (ctx == null) return;
-    Scrollable.ensureVisible(
-      ctx,
-      alignment: 0.28,
-      duration: const Duration(milliseconds: 360),
-      curve: Curves.easeOutCubic,
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.28,
+        duration: animated ? const Duration(milliseconds: 360) : Duration.zero,
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+
+    // 目标歌词行尚未被 ListView.builder 挂载到视口时，先按比例估算偏移 jumpTo 促使其挂载，
+    // 再于下一帧通过 ensureVisible 精确对齐到视口目标位置。
+    if (attempts >= 3) return;
+    final pos = _scrollController.position;
+    if (pos.maxScrollExtent <= 0) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToLine(index, animated: animated, attempts: attempts + 1),
+      );
+      return;
+    }
+    final total = doc.lines.length;
+    final ratio = total <= 1 ? 0.0 : index / (total - 1);
+    final viewportOffset = pos.viewportDimension * 0.28;
+    final approxItemOffset = pos.maxScrollExtent * ratio;
+    final target = (approxItemOffset - (attempts == 0 ? 0.0 : viewportOffset * 0.2))
+        .clamp(0.0, pos.maxScrollExtent);
+    _scrollController.jumpTo(target);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _scrollToLine(index, animated: animated, attempts: attempts + 1),
     );
   }
 
@@ -967,7 +1018,11 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
             return GestureDetector(
               key: _keyFor(index),
               behavior: HitTestBehavior.opaque,
-              onTap: () => widget.onSeek(line.time),
+              onTap: () {
+                _userScrolling = false;
+                _resumeTimer?.cancel();
+                widget.onSeek(line.time);
+              },
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: widget.lineSpacing),
                 child: AnimatedScale(

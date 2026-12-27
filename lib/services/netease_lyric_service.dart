@@ -64,6 +64,9 @@ class SavedOnlineLyricMeta {
   final String savedPath;
   final int updatedAtMs;
 
+  /// 内存瞬态字段：刚下载完成时直接透传 LRC 文本，避免播放器立即回读磁盘或重探 SMB/Tag。
+  final String? rawLrc;
+
   const SavedOnlineLyricMeta({
     required this.songId,
     required this.title,
@@ -73,6 +76,7 @@ class SavedOnlineLyricMeta {
     required this.score,
     required this.savedPath,
     required this.updatedAtMs,
+    this.rawLrc,
   });
 
   int get matchPercent => (score.clamp(0.0, 1.0) * 100).round();
@@ -459,6 +463,13 @@ class NeteaseLyricService {
     }
     await tmp.rename(target.path);
 
+    final parsed = LyricsService.parseLrc(formatted, source: 'netease:lrc');
+    if (parsed != null && parsed.lines.isNotEmpty) {
+      LyricsService.instance.putCache(item.cacheKey, parsed);
+    } else {
+      LyricsService.instance.invalidateCache(item.cacheKey);
+    }
+
     final meta = SavedOnlineLyricMeta(
       songId: candidate.id,
       title: candidate.name,
@@ -468,12 +479,16 @@ class NeteaseLyricService {
       score: candidate.matchScore,
       savedPath: target.path,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+      rawLrc: formatted,
     );
-    await AppDatabase.instance.setKv(
-      _metaKvKey(item.cacheKey),
-      jsonEncode(meta.toJson()),
-    );
-    LyricsService.instance.invalidateCache(item.cacheKey);
+    try {
+      await AppDatabase.instance.setKv(
+        _metaKvKey(item.cacheKey),
+        jsonEncode(meta.toJson()),
+      );
+    } catch (e) {
+      AppLogger.instance.log('LYRICS', '保存网易云歌词元信息到数据库失败(${item.name}): $e');
+    }
     return meta;
   }
 
