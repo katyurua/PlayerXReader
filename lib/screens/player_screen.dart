@@ -152,9 +152,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _duration = resume.duration;
       _isPlaying = resume.player!.state.playing;
     } else {
-      if (MiniAudioPlayerService.instance.hasActiveSession) {
-        unawaited(MiniAudioPlayerService.instance.stopAndDispose());
-      }
       _player = Player(
         configuration: const PlayerConfiguration(
           bufferSize: 32 * 1024 * 1024,
@@ -230,7 +227,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           BackgroundPlaybackService.instance.stop();
           break;
       }
-    });
+    }, owner: this);
   }
 
   void _syncBackgroundNotification({
@@ -367,6 +364,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   Future<void> _initAndOpen() async {
+    if (MiniAudioPlayerService.instance.hasActiveSession) {
+      await MiniAudioPlayerService.instance.stopAndDispose();
+    }
+    if (_isExiting || !mounted) return;
     ThumbnailService.instance.setPlaybackPaused(true);
     final gs = await GestureSettings.load();
     final ps = await PlaybackSettings.load(forceRefresh: true);
@@ -1632,7 +1633,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
 
     if (!_handedOffToMini) {
-      BackgroundPlaybackService.instance.setCommandHandler(null);
+      BackgroundPlaybackService.instance.clearCommandHandler(this);
       unawaited(BackgroundPlaybackService.instance.stop());
     }
     SmbStreamProxy.instance.cancelPlaybackStreams();
@@ -1661,7 +1662,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     unawaited(SeekPreviewService.instance.stopAndClear());
     if (!_handedOffToMini) {
-      BackgroundPlaybackService.instance.setCommandHandler(null);
+      BackgroundPlaybackService.instance.clearCommandHandler(this);
       unawaited(BackgroundPlaybackService.instance.stop());
     }
     _hideTimer?.cancel();

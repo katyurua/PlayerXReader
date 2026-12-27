@@ -259,7 +259,7 @@ class MiniAudioPlayerService {
         default:
           break;
       }
-    });
+    }, owner: this);
     _syncNotification(includeArtwork: true);
     AppLogger.instance.log(
       'MINI_AUDIO',
@@ -283,6 +283,7 @@ class MiniAudioPlayerService {
       durationMs: cur.duration.inMilliseconds,
       artwork: cur.coverBytes,
       includeArtwork: includeArtwork,
+      manageAudioFocus: !_useMedia3,
     );
   }
 
@@ -293,7 +294,7 @@ class MiniAudioPlayerService {
     final wasMedia3 = _useMedia3;
     final player = _player;
     _cancelSubs();
-    BackgroundPlaybackService.instance.setCommandHandler(null);
+    BackgroundPlaybackService.instance.clearCommandHandler(this);
     _useMedia3 = false;
     _player = null;
     _playlistCtrl = null;
@@ -415,8 +416,13 @@ class MiniAudioPlayerService {
     }
   }
 
-  /// 完全停止并释放音频播放会话（关闭控制栏按钮调用）。
-  Future<void> stopAndDispose() async {
+  /// 完全停止并释放音频播放会话（关闭控制栏按钮或切换新会话前调用）。
+  /// [cancelProxyStreams] 与 [stopForegroundService] 在“立即切换新曲目”场景可置为 false，
+  /// 避免异步销毁误杀新曲目的流或前台服务。
+  Future<void> stopAndDispose({
+    bool cancelProxyStreams = true,
+    bool stopForegroundService = true,
+  }) async {
     if (!_useMedia3 && _player == null && state.value == null) return;
     _cancelSubs();
     final wasMedia3 = _useMedia3;
@@ -426,9 +432,13 @@ class MiniAudioPlayerService {
     _player = null;
     _playlistCtrl = null;
     state.value = null;
-    BackgroundPlaybackService.instance.setCommandHandler(null);
-    unawaited(BackgroundPlaybackService.instance.stop());
-    SmbStreamProxy.instance.cancelPlaybackStreams();
+    BackgroundPlaybackService.instance.clearCommandHandler(this);
+    if (stopForegroundService) {
+      await BackgroundPlaybackService.instance.stop();
+    }
+    if (cancelProxyStreams) {
+      SmbStreamProxy.instance.cancelPlaybackStreams();
+    }
     if (wasMedia3) {
       try {
         await Media3AudioService.instance.stop();

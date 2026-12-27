@@ -46,6 +46,7 @@ class PlaybackForegroundService : Service() {
         const val EXTRA_POSITION_MS = "positionMs"
         const val EXTRA_DURATION_MS = "durationMs"
         const val EXTRA_ARTWORK = "artwork"
+        const val EXTRA_MANAGE_AUDIO_FOCUS = "manageAudioFocus"
 
         private val mainHandler = Handler(Looper.getMainLooper())
         private val seqGen = AtomicInteger(0)
@@ -209,6 +210,18 @@ class PlaybackForegroundService : Service() {
         }
     }
 
+    private fun abandonServiceAudioFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let {
+                    audioManager?.abandonAudioFocusRequest(it)
+                    audioFocusRequest = null
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PLAY_PAUSE -> {
@@ -245,10 +258,12 @@ class PlaybackForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_UPDATE, null -> {
+                var manageAudioFocus = true
                 if (intent != null) {
                     currentTitle = intent.getStringExtra(EXTRA_TITLE) ?: currentTitle
                     currentSubtitle = intent.getStringExtra(EXTRA_SUBTITLE) ?: currentSubtitle
                     isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, isPlaying)
+                    manageAudioFocus = intent.getBooleanExtra(EXTRA_MANAGE_AUDIO_FOCUS, true)
                     if (intent.hasExtra(EXTRA_POSITION_MS)) {
                         positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs).coerceAtLeast(0L)
                     }
@@ -265,7 +280,11 @@ class PlaybackForegroundService : Service() {
                     }
                 }
                 updateWakeLock()
-                updateAudioFocus(isPlaying)
+                if (manageAudioFocus) {
+                    updateAudioFocus(isPlaying)
+                } else {
+                    abandonServiceAudioFocus()
+                }
                 updatePlaybackState()
                 updateMediaMetadata()
                 val notification = buildNotification()

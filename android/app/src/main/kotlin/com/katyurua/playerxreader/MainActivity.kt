@@ -61,6 +61,7 @@ class MainActivity : FlutterActivity() {
                     val durationMs = (args?.get("durationMs") as? Number)?.toLong() ?: 0L
                     val hasArtwork = args?.containsKey("artwork") == true
                     val artwork = args?.get("artwork") as? ByteArray
+                    val manageAudioFocus = args?.get("manageAudioFocus") as? Boolean ?: true
 
                     val intent = Intent(this, PlaybackForegroundService::class.java).apply {
                         action = PlaybackForegroundService.ACTION_UPDATE
@@ -69,6 +70,7 @@ class MainActivity : FlutterActivity() {
                         putExtra(PlaybackForegroundService.EXTRA_IS_PLAYING, isPlaying)
                         putExtra(PlaybackForegroundService.EXTRA_POSITION_MS, positionMs)
                         putExtra(PlaybackForegroundService.EXTRA_DURATION_MS, durationMs)
+                        putExtra(PlaybackForegroundService.EXTRA_MANAGE_AUDIO_FOCUS, manageAudioFocus)
                         if (hasArtwork) {
                             putExtra(PlaybackForegroundService.EXTRA_ARTWORK, artwork)
                         }

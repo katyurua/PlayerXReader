@@ -109,13 +109,17 @@ class Media3AudioHandler(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                logMsg("onIsPlayingChanged: isPlaying=$isPlaying pos=${exo.currentPosition}")
+                logMsg("onIsPlayingChanged: isPlaying=$isPlaying playWhenReady=${exo.playWhenReady} suppression=${exo.playbackSuppressionReason} pos=${exo.currentPosition}")
                 emitState(exo)
                 if (isPlaying) {
                     startPositionTicker()
                 } else {
                     stopPositionTicker()
                 }
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                logMsg("onPlaybackSuppressionReasonChanged: reason=$playbackSuppressionReason")
             }
 
             override fun onPlayerError(error: PlaybackException) {

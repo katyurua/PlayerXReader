@@ -83,8 +83,6 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       _position = _audio.position;
       _duration = _audio.duration;
       _isPlaying = _audio.isPlaying;
-    } else if (MiniAudioPlayerService.instance.hasActiveSession) {
-      unawaited(MiniAudioPlayerService.instance.stopAndDispose());
     }
 
     _bindBackgroundCommands();
@@ -123,7 +121,16 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
   }
 
   Future<void> _initAndOpen() async {
+    // 顺序等待旧的迷你会话释放（不杀共享代理与前台服务），杜绝与新曲目 open() 竞态
+    if (MiniAudioPlayerService.instance.hasActiveSession) {
+      await MiniAudioPlayerService.instance.stopAndDispose(
+        cancelProxyStreams: false,
+        stopForegroundService: false,
+      );
+    }
+    if (_isExiting || !mounted) return;
     final ps = await PlaybackSettings.load(forceRefresh: true);
+    if (_isExiting || !mounted) return;
     final savedLoop = await AppDatabase.instance.getKv('player_loop_mode_v1');
     PlayLoopMode initLoop = PlayLoopMode.listLoop;
     if (savedLoop != null) {
@@ -180,7 +187,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
           unawaited(BackgroundPlaybackService.instance.stop());
           break;
       }
-    });
+    }, owner: this);
   }
 
   void _bindStreams() {
@@ -279,6 +286,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
     }
     try {
       final saved = await MediaHistoryService.instance.getProgress(item.cacheKey);
+      if (_isExiting || !mounted || _currentItem.cacheKey != item.cacheKey) return;
       final startPos = (saved != null &&
               saved.durationMs > 0 &&
               saved.positionMs > 1500 &&
@@ -292,6 +300,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
         startPosition: startPos,
         playWhenReady: true,
       );
+      if (_isExiting || !mounted || _currentItem.cacheKey != item.cacheKey) return;
       unawaited(_loadCover(item));
       unawaited(_loadLyrics(item));
       _syncBackgroundNotification(includeArtwork: true);
@@ -358,6 +367,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
         durationMs: _duration.inMilliseconds,
         artwork: _coverBytes,
         includeArtwork: includeArtwork,
+        manageAudioFocus: false,
       ),
     );
   }
@@ -448,7 +458,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       s.cancel();
     }
     if (!_handedOffToMini) {
-      BackgroundPlaybackService.instance.setCommandHandler(null);
+      BackgroundPlaybackService.instance.clearCommandHandler(this);
       unawaited(BackgroundPlaybackService.instance.stop());
       unawaited(_audio.stop());
     }

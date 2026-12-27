@@ -28,10 +28,15 @@ class BackgroundPlaybackService {
   Timer? _pollTimer;
 
   void Function(String command)? _commandHandler;
+  Object? _commandOwner;
 
-  void setCommandHandler(void Function(String command)? handler) {
+  void setCommandHandler(
+    void Function(String command)? handler, {
+    Object? owner,
+  }) {
     _ensureInit();
     _commandHandler = handler;
+    _commandOwner = handler == null ? null : owner;
     if (handler == null) {
       _pollTimer?.cancel();
       _pollTimer = null;
@@ -39,6 +44,13 @@ class BackgroundPlaybackService {
       _pollTimer = Timer.periodic(const Duration(milliseconds: 1000), (_) {
         _pollPending();
       });
+    }
+  }
+
+  /// 仅当当前 handler 仍属于 [owner] 时才清空，避免页面销毁顺序导致误清其他播放页的回调。
+  void clearCommandHandler(Object owner) {
+    if (identical(_commandOwner, owner)) {
+      setCommandHandler(null);
     }
   }
 
@@ -133,6 +145,7 @@ class BackgroundPlaybackService {
     required int durationMs,
     Uint8List? artwork,
     bool includeArtwork = true,
+    bool manageAudioFocus = true,
   }) async {
     if (!Platform.isAndroid) return;
     _ensureInit();
@@ -143,6 +156,7 @@ class BackgroundPlaybackService {
       'isPlaying': isPlaying,
       'positionMs': positionMs,
       'durationMs': durationMs,
+      'manageAudioFocus': manageAudioFocus,
     };
     if (includeArtwork) {
       args['artwork'] = await _prepareNotificationArtwork(artwork);
