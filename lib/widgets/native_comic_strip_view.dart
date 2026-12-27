@@ -50,7 +50,9 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
   double _viewportHeight = 0.0;
   double _dpr = 2.0;
 
+  final GlobalKey _scrollViewKey = GlobalKey();
   bool _programmaticScroll = false;
+  int _jumpToken = 0;
   DateTime _lastTrackTime = DateTime.fromMillisecondsSinceEpoch(0);
   Offset? _pointerDownPos;
   bool _pointerMoved = false;
@@ -154,28 +156,15 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
     return viewportWidth / ratio;
   }
 
-  void scrollToPage(int page, {bool animate = false}) {
-    final count = widget.reader.pageCount;
-    if (count <= 0 || !_scrollCtrl.hasClients) return;
-    final target = page.clamp(0, count - 1);
-    _currentPage = target;
+  double _getStripOriginY() {
+    final svCtx = _scrollViewKey.currentContext;
+    if (svCtx == null) return 0.0;
+    final svBox = svCtx.findRenderObject() as RenderBox?;
+    if (svBox == null || !svBox.hasSize) return 0.0;
+    return svBox.localToGlobal(Offset.zero).dy;
+  }
 
-    final ctx = _visibleKeys[target]?.currentContext;
-    if (ctx != null) {
-      _programmaticScroll = true;
-      Scrollable.ensureVisible(
-        ctx,
-        duration: animate ? const Duration(milliseconds: 160) : Duration.zero,
-        alignment: 0.0,
-      ).whenComplete(() {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _programmaticScroll = false;
-          _prewarmDirectional(target);
-        });
-      });
-      return;
-    }
-
+  double _estimateOffsetForPage(int target) {
     final viewportWidth = _viewportWidth > 0
         ? _viewportWidth
         : MediaQuery.of(context).size.width;
@@ -184,30 +173,133 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
     for (int i = 0; i < target; i++) {
       targetOffset += _estimatedPageHeight(viewportWidth, i) + div;
     }
-    final maxExt = _scrollCtrl.position.maxScrollExtent;
-    final clamped = targetOffset.clamp(0.0, maxExt > 0 ? maxExt : targetOffset);
+    return targetOffset;
+  }
 
+  /// 精准对齐跳转：
+  /// 1. 使用 _jumpToken 取消过期的连续拖动跳转；
+  /// 2. 目标页已挂载时直接按 RenderBox 实测 dy 偏移对齐视口顶部（避免 ensureVisible 在大图/长页失效导致要点两次）；
+  /// 3. 目标页未挂载时按估算偏移 jumpTo 后在后续帧迭代校正（最多 8 帧），消除进度条同位置落点不一致问题。
+  void scrollToPage(int page, {bool animate = false}) {
+    final count = widget.reader.pageCount;
+    if (count <= 0 || !_scrollCtrl.hasClients) return;
+    final target = page.clamp(0, count - 1);
+    final token = ++_jumpToken;
+    _currentPage = target;
     _programmaticScroll = true;
-    if (animate) {
-      _scrollCtrl
-          .animateTo(
-            clamped,
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-          )
-          .whenComplete(() {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _programmaticScroll = false;
-          _prewarmDirectional(target);
-        });
-      });
-    } else {
-      _scrollCtrl.jumpTo(clamped);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _programmaticScroll = false;
-        _prewarmDirectional(target);
-      });
+
+    void finish() {
+      if (token != _jumpToken || !mounted) return;
+      _programmaticScroll = false;
+      _lastScrollOffset = _scrollCtrl.hasClients ? _scrollCtrl.offset : 0.0;
+      _prewarmDirectional(target);
     }
+
+    void alignStep(int attempt) {
+      if (token != _jumpToken || !mounted || !_scrollCtrl.hasClients) return;
+
+      final pos = _scrollCtrl.position;
+      final maxExt = pos.maxScrollExtent;
+      final originY = _getStripOriginY();
+      final targetCtx = _visibleKeys[target]?.currentContext;
+
+      if (targetCtx != null) {
+        final box = targetCtx.findRenderObject() as RenderBox?;
+        if (box != null && box.hasSize) {
+          _measuredHeights[target] = box.size.height;
+          final dy = box.localToGlobal(Offset.zero).dy - originY;
+          if (dy.abs() <= 2.0 || attempt >= 8) {
+            finish();
+            return;
+          }
+          final nextOffset = (_scrollCtrl.offset + dy).clamp(0.0, maxExt);
+          if ((nextOffset - _scrollCtrl.offset).abs() <= 1.0) {
+            finish();
+            return;
+          }
+          _scrollCtrl.jumpTo(nextOffset);
+          WidgetsBinding.instance.addPostFrameCallback((_) => alignStep(attempt + 1));
+          return;
+        }
+      }
+
+      if (attempt >= 8) {
+        finish();
+        return;
+      }
+
+      // 目标页尚未挂载：优先利用已知的任意最近挂载页偏移推算，否则用全局估算偏移
+      int? nearestIdx;
+      double nearestDist = double.infinity;
+      double nearestTopY = 0.0;
+      for (final entry in _visibleKeys.entries) {
+        final c = entry.value.currentContext;
+        if (c == null) continue;
+        final b = c.findRenderObject() as RenderBox?;
+        if (b == null || !b.hasSize) continue;
+        _measuredHeights[entry.key] = b.size.height;
+        final d = (entry.key - target).abs().toDouble();
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestIdx = entry.key;
+          nearestTopY = b.localToGlobal(Offset.zero).dy - originY;
+        }
+      }
+
+      double desiredOffset;
+      if (nearestIdx != null) {
+        final viewportWidth = _viewportWidth > 0
+            ? _viewportWidth
+            : MediaQuery.of(context).size.width;
+        final div = widget.settings.verticalDividerPx.toDouble();
+        double delta = 0.0;
+        if (target > nearestIdx) {
+          for (int i = nearestIdx; i < target; i++) {
+            delta += _estimatedPageHeight(viewportWidth, i) + div;
+          }
+        } else {
+          for (int i = target; i < nearestIdx; i++) {
+            delta -= _estimatedPageHeight(viewportWidth, i) + div;
+          }
+        }
+        desiredOffset = _scrollCtrl.offset + nearestTopY + delta;
+      } else {
+        desiredOffset = _estimateOffsetForPage(target);
+      }
+
+      final clamped = desiredOffset.clamp(0.0, maxExt > 0 ? maxExt : desiredOffset);
+      if ((clamped - _scrollCtrl.offset).abs() <= 1.0 && attempt > 0) {
+        finish();
+        return;
+      }
+      _scrollCtrl.jumpTo(clamped);
+      WidgetsBinding.instance.addPostFrameCallback((_) => alignStep(attempt + 1));
+    }
+
+    // 首次同步对齐（已挂载且需要动画时保留短动画）
+    final ctx = _visibleKeys[target]?.currentContext;
+    if (animate && ctx != null) {
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        final originY = _getStripOriginY();
+        final dy = box.localToGlobal(Offset.zero).dy - originY;
+        final nextOffset = (_scrollCtrl.offset + dy).clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+        if ((nextOffset - _scrollCtrl.offset).abs() > 1.0) {
+          _scrollCtrl
+              .animateTo(
+                nextOffset,
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+              )
+              .whenComplete(() {
+            WidgetsBinding.instance.addPostFrameCallback((_) => alignStep(1));
+          });
+          return;
+        }
+      }
+    }
+
+    alignStep(0);
   }
 
   void _onScroll() {
@@ -386,12 +478,13 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
             scaleEnabled: true,
             child: NotificationListener<ScrollEndNotification>(
               onNotification: (_) {
+                if (_programmaticScroll) return false;
                 _updateVisibleCurrentPage();
                 _prewarmDirectional(_currentPage);
                 return false;
               },
               child: CustomScrollView(
-                key: PageStorageKey<String>('native_strip_${widget.reader.sourceKey}'),
+                key: _scrollViewKey,
                 controller: _scrollCtrl,
                 cacheExtent: screenSize.height * 4.5,
                 physics: zoomed
