@@ -797,10 +797,12 @@ class SmbStreamProxy {
     buf.writeln('      }');
     buf.writeln('      return res.blob();');
     buf.writeln('    }).then(function(blob) {');
-    buf.writeln('      if (ctrl && ctrl.signal.aborted) return;');
+    buf.writeln('      if ((ctrl && ctrl.signal.aborted) || (ctrl && controllers[idx] !== ctrl)) return;');
     buf.writeln('      var objUrl = URL.createObjectURL(blob);');
     buf.writeln('      img.onload = function() {');
     buf.writeln('        var markReady = function() {');
+    buf.writeln('          URL.revokeObjectURL(objUrl);');
+    buf.writeln('          if (ctrl && controllers[idx] && controllers[idx] !== ctrl) return;');
     buf.writeln('          states[idx] = 2;');
     buf.writeln('          box.classList.add("loaded");');
     buf.writeln('          box.style.aspectRatio = "";');
@@ -810,10 +812,12 @@ class SmbStreamProxy {
     buf.writeln('      };');
     buf.writeln('      img.onerror = function() {');
     buf.writeln('        URL.revokeObjectURL(objUrl);');
+    buf.writeln('        if (ctrl && controllers[idx] !== ctrl) return;');
     buf.writeln('        showError(idx, "图片解码失败（格式不支持或文件损坏）");');
     buf.writeln('      };');
     buf.writeln('      img.src = objUrl;');
     buf.writeln('    }).catch(function(e) {');
+    buf.writeln('      if (ctrl && controllers[idx] !== ctrl) return;');
     buf.writeln('      if ((e && e.name === "AbortError") || (ctrl && ctrl.signal.aborted)) {');
     buf.writeln('        if (states[idx] === 1) states[idx] = 0;');
     buf.writeln('        return;');

@@ -15,6 +15,7 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
@@ -529,9 +530,15 @@ class NativeSmbAvioHandler(
                         }
                         if (encodedBytes != null && encodedBytes.isNotEmpty()) {
                             // 进阶技巧：异步写入磁盘二级缓存（同时按量化时间与真实关键帧时间索引）
-                            diskPool.execute {
-                                writeDiskCache(diskFile, encodedBytes)
-                                enforceDiskQuota()
+                            if (!diskPool.isShutdown) {
+                                try {
+                                    diskPool.execute {
+                                        writeDiskCache(diskFile, encodedBytes)
+                                        enforceDiskQuota()
+                                    }
+                                } catch (t: RejectedExecutionException) {
+                                    Log.w(TAG, "diskPool rejected cache write during shutdown: ${t.message}")
+                                }
                             }
                             Log.d(TAG, "extractKeyframe OK session=$sessionKey req=${quantizedMs}ms key=${keyPtsMs}ms ${width}x${height} out=${encodedBytes.size}B smbRead=${smbBytesRead}B hits=$cacheHits misses=$cacheMisses elapsed=${elapsedMs}ms")
                             mainHandler.post {
@@ -591,11 +598,13 @@ class NativeSmbAvioHandler(
             }
             "clearDiskCache" -> {
                 diskPool.execute {
-                    try {
-                        diskCacheDir.listFiles()?.forEach { it.delete() }
-                        Log.i(TAG, "Cleared SMB2 AVIO L2 disk cache")
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "clearDiskCache error: ${t.message}")
+                    synchronized(diskQuotaLock) {
+                        try {
+                            diskCacheDir.listFiles()?.forEach { it.delete() }
+                            Log.i(TAG, "Cleared SMB2 AVIO L2 disk cache")
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "clearDiskCache error: ${t.message}")
+                        }
                     }
                     mainHandler.post { result.success(null) }
                 }
