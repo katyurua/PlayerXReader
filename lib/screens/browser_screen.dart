@@ -284,9 +284,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
     }
     if (_browserSettings.autoAlbumByFilesEnabled) {
+      final hasSubDir = loaded.any((e) => e.isDirectory);
       final hasAudio = loaded.any((e) => e.isAudio);
       final hasVideo = loaded.any((e) => e.isVideo);
-      if (hasAudio && !hasVideo) {
+      if (!hasSubDir && hasAudio && !hasVideo) {
         return _ViewMode.album;
       }
     }

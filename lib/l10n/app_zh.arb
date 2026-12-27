@@ -810,7 +810,7 @@
   "albumKeywordsLabel": "关键词列表（每行一个，不区分大小写）",
   "albumSyntaxHelp": "语法说明",
   "albumMode2Title": "模式 2：文件判断模式",
-  "albumMode2Sub": "打开文件夹时，若含有音频文件且不含视频文件，则判定为专辑文件夹",
+  "albumMode2Sub": "打开文件夹时，若不含子文件夹、含有音频文件且不含视频文件，则判定为专辑文件夹",
   "coreLibsSection": "核心功能开源库（置顶）",
   "viewAllLicensesBtn": "查看全部依赖完整开源许可",
   "aboutVersion": "版本：{version}",

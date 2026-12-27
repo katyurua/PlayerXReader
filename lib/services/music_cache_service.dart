@@ -211,8 +211,10 @@ class MusicCacheService {
     await getRootPath();
   }
 
-  /// 复用专辑文件夹识别模式 2：含有音频文件且不含视频文件。
+  /// 复用专辑文件夹识别模式 2：不含子文件夹、含有音频文件且不含视频文件。
   bool isAlbumFolderMode2(List<BrowserItem> items) {
+    final hasSubDir = items.any((e) => e.isDirectory);
+    if (hasSubDir) return false;
     final hasAudio = items.any((e) => e.isAudio);
     final hasVideo = items.any((e) => e.isVideo);
     return hasAudio && !hasVideo;
@@ -290,7 +292,7 @@ class MusicCacheService {
       final match = isAlbumFolderMode2(items);
       AppLogger.instance.log(
         'MUSIC_CACHE',
-        '模式2检测 "${folder.name}": items=${items.length} audio=${items.where((e) => e.isAudio).length} video=${items.where((e) => e.isVideo).length} cue=${items.where((e) => !e.isDirectory && e.extension == '.cue').length} => $match',
+        '模式2检测 "${folder.name}": items=${items.length} dirs=${items.where((e) => e.isDirectory).length} audio=${items.where((e) => e.isAudio).length} video=${items.where((e) => e.isVideo).length} cue=${items.where((e) => !e.isDirectory && e.extension == '.cue').length} => $match',
       );
       return match;
     } catch (e) {
@@ -677,7 +679,7 @@ class MusicCacheService {
       await Directory(tmpWorkDirPath).create(recursive: true);
       final items = await listFolderItems(folder, server: server);
       if (!isAlbumFolderMode2(items)) {
-        throw StateError('该目录不符合专辑文件夹识别模式 2（需含音频且不含视频）');
+        throw StateError('该目录不符合专辑文件夹识别模式 2（需不含子文件夹、含音频且不含视频）');
       }
 
       final cueItems = items

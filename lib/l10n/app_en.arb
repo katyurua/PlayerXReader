@@ -809,7 +809,7 @@
   "albumKeywordsLabel": "Keyword rules (one per line, case-insensitive)",
   "albumSyntaxHelp": "Syntax Help",
   "albumMode2Title": "Mode 2: Audio-Only Folder",
-  "albumMode2Sub": "Treat folder as album if it contains audio files and no video files",
+  "albumMode2Sub": "Treat folder as album if it contains no subfolders, has audio files, and has no video files",
   "coreLibsSection": "Core Open-Source Libraries",
   "viewAllLicensesBtn": "View All Third-Party Licenses",
   "aboutVersion": "Version: {version}",
