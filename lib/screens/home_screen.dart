@@ -8,9 +8,12 @@ import '../models/browser_item.dart';
 import '../l10n/l10n_ext.dart';
 import '../models/smb_server.dart';
 import '../services/app_database.dart';
+import '../services/mini_audio_player_service.dart';
 import '../services/remote_server_repository.dart';
+import '../widgets/mini_audio_player_bar.dart';
 import '../widgets/server_edit_dialog.dart';
 import 'browser_screen.dart';
+import 'player_screen.dart';
 import 'recent_history_screens.dart';
 import 'settings_screen.dart';
 
@@ -54,13 +57,36 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       },
       child: Scaffold(
-        body: IndexedStack(
-          index: _tabIndex,
+        body: Column(
           children: [
-            _buildTabNavigator(0, const _NetworkStorageTab()),
-            _buildTabNavigator(1, const _LocalStorageTab()),
-            _buildTabNavigator(2, const _HistoryTab()),
-            _buildTabNavigator(3, const SettingsScreen(embedded: true)),
+            Expanded(
+              child: IndexedStack(
+                index: _tabIndex,
+                children: [
+                  _buildTabNavigator(0, const _NetworkStorageTab()),
+                  _buildTabNavigator(1, const _LocalStorageTab()),
+                  _buildTabNavigator(2, const _HistoryTab()),
+                  _buildTabNavigator(3, const SettingsScreen(embedded: true)),
+                ],
+              ),
+            ),
+            MiniAudioPlayerBar(
+              useBottomSafeArea: false,
+              onExpand: () {
+                final resume = MiniAudioPlayerService.instance.detachForResume();
+                if (resume == null) return;
+                Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute(
+                    builder: (_) => PlayerScreen(
+                      playlist: resume.playlist,
+                      initialIndex: resume.currentIndex,
+                      directoryItems: resume.directoryItems,
+                      resumeAudio: resume,
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
         bottomNavigationBar: NavigationBar(

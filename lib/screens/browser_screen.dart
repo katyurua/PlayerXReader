@@ -12,8 +12,6 @@ import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
 import '../services/app_database.dart';
 import '../services/audio_loudness_service.dart';
-import '../services/mini_audio_player_service.dart';
-import '../widgets/mini_audio_player_bar.dart';
 import '../services/media_history_service.dart';
 import '../services/remote_server_repository.dart';
 import '../services/streaming_zip_reader.dart';
@@ -773,27 +771,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
         body: Stack(
         children: [
           _buildBody(),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: MiniAudioPlayerBar(
-              onExpand: () {
-                final resume = MiniAudioPlayerService.instance.detachForResume();
-                if (resume == null) return;
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => PlayerScreen(
-                      playlist: resume.playlist,
-                      initialIndex: resume.currentIndex,
-                      directoryItems: resume.directoryItems,
-                      resumeAudio: resume,
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
           ValueListenableBuilder<AudioLoudnessScanProgress>(
             valueListenable: AudioLoudnessService.instance.progress,
             builder: (context, p, _) {

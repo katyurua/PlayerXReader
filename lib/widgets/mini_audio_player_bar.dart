@@ -8,10 +8,12 @@ import '../services/mini_audio_player_service.dart';
 /// 点击主体可无缝返回全屏播放页，点击右侧关闭按钮将完全停止播放并释放资源。
 class MiniAudioPlayerBar extends StatelessWidget {
   final VoidCallback onExpand;
+  final bool useBottomSafeArea;
 
   const MiniAudioPlayerBar({
     super.key,
     required this.onExpand,
+    this.useBottomSafeArea = true,
   });
 
   @override
@@ -37,8 +39,9 @@ class MiniAudioPlayerBar extends StatelessWidget {
 
         return SafeArea(
           top: false,
+          bottom: useBottomSafeArea,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            padding: EdgeInsets.fromLTRB(12, 4, 12, useBottomSafeArea ? 10 : 8),
             child: Material(
               color: Colors.transparent,
               child: InkWell(
