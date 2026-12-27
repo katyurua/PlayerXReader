@@ -15,6 +15,7 @@ import '../models/browser_item.dart';
 import '../models/browser_settings.dart';
 import '../models/smb_server.dart';
 import 'app_logger.dart';
+import 'audio_loudness_service.dart';
 import 'comic_downscale_service.dart';
 import 'cue_parser.dart';
 import 'lyrics_service.dart';
@@ -419,18 +420,21 @@ class MusicCacheService {
     );
   }
 
-  Future<bool> _runOpusTranscode(
+  Future<({bool ok, ({double integrated, double truePeak, double lra})? loudness})> _runOpusTranscode(
     _TranscodeJob job,
     String outputPath, {
     required int bitrateKbps,
     required int perTaskThreads,
   }) async {
-    if (_cancelRequested) return false;
+    if (_cancelRequested) return (ok: false, loudness: null);
     final inputUri = _resolveInputUriForJob(job);
     final args = <String>[
       '-y',
       '-hide_banner',
+      '-nostdin',
       '-nostats',
+      '-loglevel',
+      'info',
     ];
     if (job.startMs != null && job.startMs! > 0) {
       args.addAll(['-ss', CueTrack.formatSeconds(job.startMs!)]);
@@ -442,6 +446,8 @@ class MusicCacheService {
       '-i',
       inputUri,
       '-vn',
+      '-af',
+      'ebur128=peak=true:framelog=quiet',
       '-c:a',
       'libopus',
       '-b:a',
@@ -488,35 +494,36 @@ class MusicCacheService {
       }
       if (_cancelRequested && trackedSessionId != null) {
         unawaited(FFmpegKit.cancel(trackedSessionId).catchError((_) {}));
-        return false;
+        return (ok: false, loudness: null);
       }
 
       final done = await completer.future;
       final rc = await done.getReturnCode();
+      final logs = await done.getAllLogsAsString() ?? '';
       sw.stop();
       if (ReturnCode.isSuccess(rc)) {
         final f = File(outputPath);
         final outSize = await f.exists() ? await f.length() : 0;
+        final loudness = AudioLoudnessService.parseEbur128Output(logs);
         AppLogger.instance.log(
           'MUSIC_CACHE',
-          'FFmpeg 转码成功: "${job.outputFileName}" (${formatBytes(outSize)}, ${sw.elapsedMilliseconds}ms)',
+          'FFmpeg 转码成功: "${job.outputFileName}" (${formatBytes(outSize)}, ${sw.elapsedMilliseconds}ms, ebur128=${loudness != null ? "${loudness.integrated.toStringAsFixed(1)}LUFS/${loudness.truePeak.toStringAsFixed(1)}dBTP" : "none"})',
         );
-        return outSize > 0;
+        return (ok: outSize > 0, loudness: loudness);
       } else if (ReturnCode.isCancel(rc)) {
         AppLogger.instance.log('MUSIC_CACHE', 'FFmpeg 转码已取消: "${job.outputFileName}"');
-        return false;
+        return (ok: false, loudness: null);
       } else {
-        final logs = await done.getAllLogsAsString() ?? '';
         final tail = logs.length > 500 ? logs.substring(logs.length - 500) : logs;
         AppLogger.instance.log(
           'MUSIC_CACHE',
           'FFmpeg 转码失败: "${job.outputFileName}" rc=${rc?.getValue()} tail=$tail',
         );
-        return false;
+        return (ok: false, loudness: null);
       }
     } catch (e) {
       AppLogger.instance.log('MUSIC_CACHE', 'FFmpeg 转码异常 "${job.outputFileName}": $e');
-      return false;
+      return (ok: false, loudness: null);
     } finally {
       if (trackedSessionId != null) {
         _activeSessionIds.remove(trackedSessionId);
@@ -826,6 +833,7 @@ class MusicCacheService {
       int succeeded = 0;
       int failed = 0;
       final usedOutputNames = <String>{};
+      final transcodedLoudness = <String, ({double integrated, double truePeak, double lra})?>{};
 
       emit(
         phase: '正在转码 Opus (${targetBitrate}k · 并发 $targetConcurrency)…',
@@ -844,15 +852,16 @@ class MusicCacheService {
             usedOutputNames.add(outName.toLowerCase());
           }
           final outPath = p.join(stagingDirPath, outName);
-          final ok = await _runOpusTranscode(
+          final res = await _runOpusTranscode(
             job,
             outPath,
             bitrateKbps: targetBitrate,
             perTaskThreads: perTaskThreads,
           );
           if (_cancelRequested) break;
-          if (ok) {
+          if (res.ok) {
             succeeded++;
+            transcodedLoudness[outName] = res.loudness;
           } else {
             failed++;
           }
@@ -942,6 +951,68 @@ class MusicCacheService {
         await finalDir.delete(recursive: true);
       }
       await Directory(stagingDirPath).rename(finalDirPath);
+
+      // 8) 写入响度记录（优先复用转码单通道 ebur128 结果；缺失曲目自动并行补扫）
+      emit(
+        phase: '正在写入响度数据…',
+        completed: totalJobs,
+        total: totalJobs,
+        succeeded: succeeded,
+        failed: failed,
+      );
+      final missingLoudnessItems = <BrowserItem>[];
+      int savedLoudnessCount = 0;
+      for (final entry in transcodedLoudness.entries) {
+        final finalTrackPath = p.join(finalDirPath, entry.key);
+        final trackFile = File(finalTrackPath);
+        if (!await trackFile.exists()) continue;
+        final stat = await trackFile.stat();
+        final cachedItem = BrowserItem(
+          name: entry.key,
+          path: finalTrackPath,
+          isDirectory: false,
+          size: stat.size,
+          modified: stat.modified,
+          sourceType: MediaSourceType.local,
+        );
+        final m = entry.value;
+        if (m != null) {
+          await AudioLoudnessService.instance.saveMeasuredRecord(
+            cachedItem,
+            integrated: m.integrated,
+            truePeak: m.truePeak,
+            lra: m.lra,
+          );
+          savedLoudnessCount++;
+        } else {
+          missingLoudnessItems.add(cachedItem);
+        }
+      }
+      if (missingLoudnessItems.isNotEmpty) {
+        AppLogger.instance.log(
+          'MUSIC_CACHE',
+          '部分曲目转码阶段未产出 ebur128，启动并行补扫响度: ${missingLoudnessItems.length} 首 (并发=$targetConcurrency)',
+        );
+        final q = Queue<BrowserItem>.from(missingLoudnessItems);
+        Future<void> loudnessWorker() async {
+          while (!_cancelRequested && q.isNotEmpty) {
+            final item = q.removeFirst();
+            final rec = await AudioLoudnessService.instance.scanItem(
+              item,
+              isCancelled: () => _cancelRequested,
+              forceRescan: true,
+            );
+            if (rec != null) savedLoudnessCount++;
+          }
+        }
+        await Future.wait(
+          List.generate(targetConcurrency.clamp(1, missingLoudnessItems.length), (_) => loudnessWorker()),
+        );
+      }
+      AppLogger.instance.log(
+        'MUSIC_CACHE',
+        '专辑响度落盘完成: "${folder.name}" $savedLoudnessCount/$succeeded 首已具备响度数据',
+      );
 
       totalSw.stop();
       cacheVersion.value++;

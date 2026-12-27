@@ -52,7 +52,8 @@ class AudioLoudnessService {
     r'I:\s*([+-]?\d+(?:\.\d+)?)\s*LUFS',
   );
   static final RegExp _rePeak = RegExp(
-    r'Peak:\s*([+-]?\d+(?:\.\d+)?)\s*dBFS',
+    r'Peak:\s*([+-]?\d+(?:\.\d+)?)\s*dB(?:FS|TP)',
+    caseSensitive: false,
   );
   static final RegExp _reLra = RegExp(
     r'LRA:\s*([+-]?\d+(?:\.\d+)?)\s*LU\b',
@@ -177,6 +178,35 @@ class AudioLoudnessService {
     );
   }
 
+  /// 直接写入已测量的响度记录（例如由转码单通道 ebur128 测量后落盘）。
+  Future<AudioLoudnessRecord> saveMeasuredRecord(
+    BrowserItem item, {
+    required double integrated,
+    required double truePeak,
+    required double lra,
+  }) async {
+    final key = item.cacheKey;
+    final record = AudioLoudnessRecord(
+      cacheKey: key,
+      fingerprint: fingerprintOf(item),
+      albumKey: albumKeyOf(item),
+      integratedLufs: integrated,
+      truePeakDbtp: truePeak,
+      lra: lra,
+      scannedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    _memCache[key] = record;
+    await AppDatabase.instance.upsertAudioLoudness(record);
+    version.value++;
+    AppLogger.instance.log(
+      'LOUDNESS',
+      '写入响度记录: ${item.name} I=${record.integratedLufs.toStringAsFixed(1)} LUFS, '
+      'Peak=${record.truePeakDbtp.toStringAsFixed(1)} dBTP, '
+      'LRA=${record.lra.toStringAsFixed(1)} LU',
+    );
+    return record;
+  }
+
   /// 扫描单首音频并写入 SQLite 缓存。
   Future<AudioLoudnessRecord?> scanItem(
     BrowserItem item, {
@@ -203,7 +233,12 @@ class AudioLoudnessService {
     final sw = Stopwatch()..start();
     final args = <String>[
       '-hide_banner',
+      '-nostdin',
       '-nostats',
+      '-loglevel',
+      'info',
+      '-threads',
+      '2',
       '-i',
       uri,
       '-vn',
@@ -213,6 +248,7 @@ class AudioLoudnessService {
       'null',
       '-',
     ];
+    AppLogger.instance.log('LOUDNESS', '开始扫描单曲: ${item.name} uri=$uri');
 
     int? trackedSessionId;
     try {
@@ -237,24 +273,34 @@ class AudioLoudnessService {
         return null;
       }
 
-      final done = await completer.future;
+      final done = await completer.future.timeout(
+        const Duration(seconds: 90),
+        onTimeout: () {
+          if (trackedSessionId != null) {
+            unawaited(FFmpegKit.cancel(trackedSessionId).catchError((_) {}));
+          }
+          throw TimeoutException('FFmpeg 响度扫描超时(90s): ${item.name}');
+        },
+      );
       if (isCancelled?.call() ?? false) return null;
 
       final rc = await done.getReturnCode();
       final logs = await done.getAllLogsAsString() ?? '';
       if (!ReturnCode.isSuccess(rc)) {
+        final tail = logs.length > 600 ? logs.substring(logs.length - 600) : logs;
         AppLogger.instance.log(
           'LOUDNESS',
-          '响度扫描失败(${item.name}): rc=${rc?.getValue()}, 耗时=${sw.elapsedMilliseconds}ms',
+          '响度扫描失败(${item.name}): rc=${rc?.getValue()}, 耗时=${sw.elapsedMilliseconds}ms, logs=$tail',
         );
         return null;
       }
 
       final parsed = parseEbur128Output(logs);
       if (parsed == null) {
+        final tail = logs.length > 600 ? logs.substring(logs.length - 600) : logs;
         AppLogger.instance.log(
           'LOUDNESS',
-          '未解析到 ebur128 响度汇总(${item.name}), 耗时=${sw.elapsedMilliseconds}ms',
+          '未解析到 ebur128 响度汇总(${item.name}), 耗时=${sw.elapsedMilliseconds}ms, logsLen=${logs.length}, tail=$tail',
         );
         return null;
       }
