@@ -356,7 +356,7 @@ class MusicCacheService {
       await sink.close();
       final outFile = File(outputPath);
       if (await outFile.exists()) await outFile.delete();
-      await tmpFile.rename(outFile);
+      await tmpFile.rename(outFile.path);
       sw.stop();
       AppLogger.instance.log(
         'MUSIC_CACHE',
