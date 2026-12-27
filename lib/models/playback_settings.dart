@@ -42,6 +42,12 @@ class PlaybackSettings {
   final bool loudnessFallbackDynaudnorm;
   final bool loudnessAutoScanOnPlay;
   final int loudnessScanConcurrency;
+  final bool audioBackgroundPlayback;
+  final double lyricsFontSize;
+  final double lyricsLineHeight;
+  final double lyricsLetterSpacing;
+  final double lyricsLineSpacing;
+  final bool lyricsCenterAlign;
 
   const PlaybackSettings({
     this.cacheSeconds = 15,
@@ -64,6 +70,12 @@ class PlaybackSettings {
     this.loudnessFallbackDynaudnorm = false,
     this.loudnessAutoScanOnPlay = false,
     this.loudnessScanConcurrency = 4,
+    this.audioBackgroundPlayback = true,
+    this.lyricsFontSize = 25.0,
+    this.lyricsLineHeight = 1.28,
+    this.lyricsLetterSpacing = -0.2,
+    this.lyricsLineSpacing = 10.0,
+    this.lyricsCenterAlign = false,
   });
 
   PlaybackSettings copyWith({
@@ -87,6 +99,12 @@ class PlaybackSettings {
     bool? loudnessFallbackDynaudnorm,
     bool? loudnessAutoScanOnPlay,
     int? loudnessScanConcurrency,
+    bool? audioBackgroundPlayback,
+    double? lyricsFontSize,
+    double? lyricsLineHeight,
+    double? lyricsLetterSpacing,
+    double? lyricsLineSpacing,
+    bool? lyricsCenterAlign,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
@@ -116,6 +134,15 @@ class PlaybackSettings {
           loudnessAutoScanOnPlay ?? this.loudnessAutoScanOnPlay,
       loudnessScanConcurrency:
           (loudnessScanConcurrency ?? this.loudnessScanConcurrency).clamp(1, 8),
+      audioBackgroundPlayback:
+          audioBackgroundPlayback ?? this.audioBackgroundPlayback,
+      lyricsFontSize: (lyricsFontSize ?? this.lyricsFontSize).clamp(16.0, 38.0),
+      lyricsLineHeight: (lyricsLineHeight ?? this.lyricsLineHeight).clamp(1.0, 2.0),
+      lyricsLetterSpacing:
+          (lyricsLetterSpacing ?? this.lyricsLetterSpacing).clamp(-1.0, 4.0),
+      lyricsLineSpacing:
+          (lyricsLineSpacing ?? this.lyricsLineSpacing).clamp(2.0, 28.0),
+      lyricsCenterAlign: lyricsCenterAlign ?? this.lyricsCenterAlign,
     );
   }
 
@@ -140,6 +167,12 @@ class PlaybackSettings {
         'loudnessFallbackDynaudnorm': loudnessFallbackDynaudnorm,
         'loudnessAutoScanOnPlay': loudnessAutoScanOnPlay,
         'loudnessScanConcurrency': loudnessScanConcurrency,
+        'audioBackgroundPlayback': audioBackgroundPlayback,
+        'lyricsFontSize': lyricsFontSize,
+        'lyricsLineHeight': lyricsLineHeight,
+        'lyricsLetterSpacing': lyricsLetterSpacing,
+        'lyricsLineSpacing': lyricsLineSpacing,
+        'lyricsCenterAlign': lyricsCenterAlign,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -178,6 +211,12 @@ class PlaybackSettings {
       loudnessAutoScanOnPlay: json['loudnessAutoScanOnPlay'] as bool? ?? false,
       loudnessScanConcurrency:
           ((json['loudnessScanConcurrency'] as num?)?.toInt() ?? 4).clamp(1, 8),
+      audioBackgroundPlayback: json['audioBackgroundPlayback'] as bool? ?? true,
+      lyricsFontSize: ((json['lyricsFontSize'] as num?)?.toDouble() ?? 25.0).clamp(16.0, 38.0),
+      lyricsLineHeight: ((json['lyricsLineHeight'] as num?)?.toDouble() ?? 1.28).clamp(1.0, 2.0),
+      lyricsLetterSpacing: ((json['lyricsLetterSpacing'] as num?)?.toDouble() ?? -0.2).clamp(-1.0, 4.0),
+      lyricsLineSpacing: ((json['lyricsLineSpacing'] as num?)?.toDouble() ?? 10.0).clamp(2.0, 28.0),
+      lyricsCenterAlign: json['lyricsCenterAlign'] as bool? ?? false,
     );
   }
 

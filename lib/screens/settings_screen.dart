@@ -19,6 +19,7 @@ import 'settings/browser_settings_screen.dart';
 import 'settings/comic_settings_screen.dart';
 import 'settings/gesture_settings_screen.dart';
 import 'settings/log_settings_screen.dart';
+import 'settings/audio_settings_screen.dart';
 import 'settings/playback_settings_screen.dart';
 import 'settings/experimental_settings_screen.dart';
 import 'settings/smb_settings_screen.dart';
@@ -252,14 +253,27 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.play_circle_outline_rounded),
-                  title: Text(context.l10n.playbackSettingsTitle),
-                  subtitle: Text(context.l10n.playbackSettingsSub),
+                  leading: const Icon(Icons.movie_outlined),
+                  title: const Text('视频播放设置'),
+                  subtitle: const Text('缓冲、缩略图、进度条预览、音轨/字幕语言、视频后台播放'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => const PlaybackSettingsScreen(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.music_note_rounded),
+                  title: const Text('音频设置'),
+                  subtitle: const Text('音频后台播放、响度标准化、默认歌词排版'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const AudioSettingsScreen(),
                     ),
                   ),
                 ),

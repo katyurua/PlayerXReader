@@ -1,0 +1,359 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:media_kit/media_kit.dart';
+
+import '../models/browser_item.dart';
+import '../models/playback_settings.dart';
+import 'app_logger.dart';
+import 'background_playback_service.dart';
+import 'lyrics_service.dart';
+import 'playlist_controller.dart';
+import 'smb_stream_proxy.dart';
+
+class MiniAudioState {
+  final BrowserItem item;
+  final String title;
+  final String? artist;
+  final Uint8List? coverBytes;
+  final LyricsDocument? lyrics;
+  final List<BrowserItem> playlist;
+  final List<BrowserItem> directoryItems;
+  final int currentIndex;
+  final PlayLoopMode loopMode;
+  final bool isPlaying;
+  final Duration position;
+  final Duration duration;
+
+  const MiniAudioState({
+    required this.item,
+    required this.title,
+    this.artist,
+    this.coverBytes,
+    this.lyrics,
+    required this.playlist,
+    required this.directoryItems,
+    required this.currentIndex,
+    required this.loopMode,
+    required this.isPlaying,
+    required this.position,
+    required this.duration,
+  });
+
+  bool get canGoPrev => playlist.length > 1;
+  bool get canGoNext => playlist.length > 1;
+
+  MiniAudioState copyWith({
+    BrowserItem? item,
+    String? title,
+    String? artist,
+    Uint8List? coverBytes,
+    LyricsDocument? lyrics,
+    int? currentIndex,
+    PlayLoopMode? loopMode,
+    bool? isPlaying,
+    Duration? position,
+    Duration? duration,
+  }) {
+    return MiniAudioState(
+      item: item ?? this.item,
+      title: title ?? this.title,
+      artist: artist ?? this.artist,
+      coverBytes: coverBytes ?? this.coverBytes,
+      lyrics: lyrics ?? this.lyrics,
+      playlist: playlist,
+      directoryItems: directoryItems,
+      currentIndex: currentIndex ?? this.currentIndex,
+      loopMode: loopMode ?? this.loopMode,
+      isPlaying: isPlaying ?? this.isPlaying,
+      position: position ?? this.position,
+      duration: duration ?? this.duration,
+    );
+  }
+}
+
+class MiniAudioResumePayload {
+  final Player player;
+  final BrowserItem item;
+  final List<BrowserItem> playlist;
+  final List<BrowserItem> directoryItems;
+  final int currentIndex;
+  final PlayLoopMode loopMode;
+  final Uint8List? coverBytes;
+  final LyricsDocument? lyrics;
+  final Duration position;
+  final Duration duration;
+
+  const MiniAudioResumePayload({
+    required this.player,
+    required this.item,
+    required this.playlist,
+    required this.directoryItems,
+    required this.currentIndex,
+    required this.loopMode,
+    this.coverBytes,
+    this.lyrics,
+    required this.position,
+    required this.duration,
+  });
+}
+
+/// 持有退出播放页后继续运行的音频 Player 会话，供文件浏览器底部控制栏使用。
+class MiniAudioPlayerService {
+  MiniAudioPlayerService._();
+  static final MiniAudioPlayerService instance = MiniAudioPlayerService._();
+
+  final ValueNotifier<MiniAudioState?> state = ValueNotifier<MiniAudioState?>(null);
+
+  Player? _player;
+  PlaylistController? _playlistCtrl;
+  final List<StreamSubscription<dynamic>> _subs = [];
+  bool _advancing = false;
+
+  bool get hasActiveSession => _player != null && state.value != null;
+
+  void attach({
+    required Player player,
+    required BrowserItem item,
+    required List<BrowserItem> playlist,
+    required List<BrowserItem> directoryItems,
+    required int currentIndex,
+    required PlayLoopMode loopMode,
+    Uint8List? coverBytes,
+    LyricsDocument? lyrics,
+    required Duration position,
+    required Duration duration,
+    required bool isPlaying,
+  }) {
+    _cancelSubs();
+    final old = _player;
+    if (old != null && !identical(old, player)) {
+      unawaited(old.dispose());
+    }
+
+    _player = player;
+    _playlistCtrl = PlaylistController(
+      playlist: playlist,
+      currentIndex: currentIndex,
+      loopMode: loopMode,
+    );
+
+    state.value = MiniAudioState(
+      item: item,
+      title: lyrics?.title?.trim().isNotEmpty == true
+          ? lyrics!.title!.trim()
+          : item.name,
+      artist: lyrics?.artist?.trim().isNotEmpty == true
+          ? lyrics!.artist!.trim()
+          : null,
+      coverBytes: coverBytes,
+      lyrics: lyrics,
+      playlist: playlist,
+      directoryItems: directoryItems,
+      currentIndex: currentIndex,
+      loopMode: loopMode,
+      isPlaying: isPlaying,
+      position: position,
+      duration: duration,
+    );
+
+    _subs.add(player.stream.playing.listen((playing) {
+      final cur = state.value;
+      if (cur == null) return;
+      state.value = cur.copyWith(isPlaying: playing);
+      _syncNotification(includeArtwork: false);
+    }));
+    _subs.add(player.stream.position.listen((pos) {
+      final cur = state.value;
+      if (cur == null) return;
+      state.value = cur.copyWith(position: pos);
+    }));
+    _subs.add(player.stream.duration.listen((dur) {
+      final cur = state.value;
+      if (cur == null) return;
+      state.value = cur.copyWith(duration: dur);
+    }));
+    _subs.add(player.stream.completed.listen((done) {
+      if (done && !_advancing) {
+        unawaited(playNext(fromCompletion: true));
+      }
+    }));
+
+    BackgroundPlaybackService.instance.setCommandHandler((action) {
+      switch (action) {
+        case 'play_pause':
+          unawaited(togglePlayPause());
+          break;
+        case 'next':
+          unawaited(playNext());
+          break;
+        case 'prev':
+          unawaited(playPrevious());
+          break;
+        default:
+          break;
+      }
+    });
+    _syncNotification(includeArtwork: true);
+    AppLogger.instance.log('MINI_AUDIO', '已接管后台音频播放: ${item.name}');
+  }
+
+  Future<void> _syncNotification({bool includeArtwork = false}) async {
+    final cur = state.value;
+    if (cur == null) return;
+    final ps = await PlaybackSettings.load();
+    if (!ps.audioBackgroundPlayback) {
+      unawaited(BackgroundPlaybackService.instance.stop());
+      return;
+    }
+    await BackgroundPlaybackService.instance.startOrUpdate(
+      title: cur.title,
+      subtitle: cur.artist ?? cur.item.name,
+      isPlaying: cur.isPlaying,
+      positionMs: cur.position.inMilliseconds,
+      durationMs: cur.duration.inMilliseconds,
+      artwork: cur.coverBytes,
+      includeArtwork: includeArtwork,
+    );
+  }
+
+  /// 将存活的 Player 无缝归还给全屏 PlayerScreen（不中断音频）。
+  MiniAudioResumePayload? detachForResume() {
+    final player = _player;
+    final cur = state.value;
+    if (player == null || cur == null) return null;
+    _cancelSubs();
+    BackgroundPlaybackService.instance.setCommandHandler(null);
+    _player = null;
+    _playlistCtrl = null;
+    state.value = null;
+    AppLogger.instance.log('MINI_AUDIO', '已归还音频会话至全屏播放页: ${cur.item.name}');
+    return MiniAudioResumePayload(
+      player: player,
+      item: cur.item,
+      playlist: cur.playlist,
+      directoryItems: cur.directoryItems,
+      currentIndex: cur.currentIndex,
+      loopMode: cur.loopMode,
+      coverBytes: cur.coverBytes,
+      lyrics: cur.lyrics,
+      position: cur.position,
+      duration: cur.duration,
+    );
+  }
+
+  Future<void> togglePlayPause() async {
+    final player = _player;
+    if (player == null) return;
+    await player.playOrPause();
+  }
+
+  Future<void> playNext({bool fromCompletion = false}) async {
+    final ctrl = _playlistCtrl;
+    final player = _player;
+    final cur = state.value;
+    if (ctrl == null || player == null || cur == null) return;
+    final target = ctrl.resolveNextIndex(fromCompletion: fromCompletion);
+    if (target == null) return;
+    if (target == -1) {
+      await player.seek(Duration.zero);
+      await player.play();
+      return;
+    }
+    await _switchToIndex(target);
+  }
+
+  Future<void> playPrevious() async {
+    final ctrl = _playlistCtrl;
+    final player = _player;
+    final cur = state.value;
+    if (ctrl == null || player == null || cur == null) return;
+    final target = ctrl.resolvePrevIndex();
+    if (target == null) return;
+    if (target == -1) {
+      await player.seek(Duration.zero);
+      await player.play();
+      return;
+    }
+    await _switchToIndex(target);
+  }
+
+  Future<void> _switchToIndex(int index) async {
+    final ctrl = _playlistCtrl;
+    final player = _player;
+    final cur = state.value;
+    if (ctrl == null || player == null || cur == null) return;
+    if (index < 0 || index >= ctrl.playlist.length) return;
+    _advancing = true;
+    try {
+      ctrl.currentIndex = index;
+      final item = ctrl.currentItem;
+      final uri = item.sourceType == MediaSourceType.local
+          ? item.path
+          : SmbStreamProxy.instance.buildUrl(
+              serverId: item.smbServerId!,
+              smbPath: item.path,
+              size: item.size,
+              isWebDav: item.sourceType == MediaSourceType.webdav,
+            );
+      final lyrics = await LyricsService.instance.loadFor(
+        item,
+        siblingItems: cur.directoryItems,
+      );
+      state.value = MiniAudioState(
+        item: item,
+        title: lyrics?.title?.trim().isNotEmpty == true
+            ? lyrics!.title!.trim()
+            : item.name,
+        artist: lyrics?.artist?.trim().isNotEmpty == true
+            ? lyrics!.artist!.trim()
+            : null,
+        coverBytes: null,
+        lyrics: lyrics,
+        playlist: cur.playlist,
+        directoryItems: cur.directoryItems,
+        currentIndex: index,
+        loopMode: ctrl.loopMode,
+        isPlaying: true,
+        position: Duration.zero,
+        duration: Duration.zero,
+      );
+      await player.open(Media(uri));
+      _syncNotification(includeArtwork: true);
+    } finally {
+      _advancing = false;
+    }
+  }
+
+  /// 完全停止并释放音频播放会话（关闭控制栏按钮调用）。
+  Future<void> stopAndDispose() async {
+    _cancelSubs();
+    final player = _player;
+    final prevName = state.value?.item.name ?? '';
+    _player = null;
+    _playlistCtrl = null;
+    state.value = null;
+    BackgroundPlaybackService.instance.setCommandHandler(null);
+    unawaited(BackgroundPlaybackService.instance.stop());
+    SmbStreamProxy.instance.cancelPlaybackStreams();
+    if (player != null) {
+      try {
+        await player.stop().timeout(const Duration(seconds: 2), onTimeout: () {});
+      } catch (_) {}
+      try {
+        await player.dispose();
+      } catch (_) {}
+    }
+    if (prevName.isNotEmpty) {
+      AppLogger.instance.log('MINI_AUDIO', '已完全停止并关闭后台音频: $prevName');
+    }
+  }
+
+  void _cancelSubs() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _subs.clear();
+  }
+}

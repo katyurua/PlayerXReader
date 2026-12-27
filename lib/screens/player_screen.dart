@@ -17,6 +17,7 @@ import '../services/app_database.dart';
 import '../services/app_logger.dart';
 import '../services/audio_loudness_service.dart';
 import '../services/lyrics_service.dart';
+import '../services/mini_audio_player_service.dart';
 import '../services/background_playback_service.dart';
 import '../services/media_history_service.dart';
 import '../services/playlist_controller.dart';
@@ -46,7 +47,10 @@ class PlayerScreen extends StatefulWidget {
     this.sourceType,
     this.dirPath,
     this.smbServer,
+    this.resumeAudio,
   });
+
+  final MiniAudioResumePayload? resumeAudio;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -67,6 +71,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   double _lastAppliedRate = 1.0;
   bool _isLongPress2x = false;
   bool _isExiting = false;
+  bool _handedOffToMini = false;
   bool _openingMedia = false;
   bool _isInBackground = false;
   bool _wasPlayingBeforeBackground = false;
@@ -74,6 +79,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   DateTime _lastBgProgressSync = DateTime.fromMillisecondsSinceEpoch(0);
   Uint8List? _audioCoverBytes;
   LyricsDocument? _lyrics;
+  int _lyricsOffsetMs = 0;
   List<BrowserItem> _externalSubtitles = [];
   String? _activeExternalSubKey;
   bool _isSpeedLocked = false;
@@ -119,21 +125,36 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   final List<StreamSubscription> _subs = [];
 
   BrowserItem get _currentItem => _playlistCtrl.currentItem;
+  bool get _bgPlaybackEnabled => _currentItem.isAudio
+      ? _playbackSettings.audioBackgroundPlayback
+      : _bgPlaybackEnabled;
 
   @override
   void initState() {
     super.initState();
     ThumbnailService.instance.setPlaybackPaused(true);
-    _currentIndex = widget.initialIndex;
+    final resume = widget.resumeAudio;
+    _currentIndex = resume != null ? resume.currentIndex : widget.initialIndex;
     _playlistCtrl = PlaylistController(
-      playlist: widget.playlist,
+      playlist: resume != null ? resume.playlist : widget.playlist,
       currentIndex: _currentIndex,
+      loopMode: resume != null ? resume.loopMode : PlayLoopMode.listLoop,
     );
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 32 * 1024 * 1024,
-      ),
-    );
+    if (resume != null) {
+      _player = resume.player;
+      _audioCoverBytes = resume.coverBytes;
+      _lyrics = resume.lyrics;
+      _position = resume.position;
+      _duration = resume.duration;
+      _isPlaying = resume.player.state.playing;
+    } else {
+      unawaited(MiniAudioPlayerService.instance.stopAndDispose());
+      _player = Player(
+        configuration: const PlayerConfiguration(
+          bufferSize: 32 * 1024 * 1024,
+        ),
+      );
+    }
     _controller = VideoController(
       _player,
       configuration: const VideoControllerConfiguration(
@@ -147,7 +168,23 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _enterSavedFullscreenOrientation();
     _initBrightness();
     _bindStreams();
-    _initAndOpen();
+    if (resume != null) {
+      unawaited(() async {
+        final ps = await PlaybackSettings.load();
+        final off = await LyricsService.instance.getOffsetMs(_currentItem);
+        if (mounted) {
+          setState(() {
+            _playbackSettings = ps;
+            _lyricsOffsetMs = off;
+          });
+        }
+        if (_audioCoverBytes == null) {
+          unawaited(_loadAudioCover(_currentItem));
+        }
+      }());
+    } else {
+      _initAndOpen();
+    }
     _resetHideTimer();
   }
 
@@ -194,7 +231,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     bool includeArtwork = true,
     bool progressOnly = false,
   }) {
-    if (_isExiting || !_playbackSettings.backgroundPlayback) return;
+    if (_isExiting || !_bgPlaybackEnabled) return;
     if (!_isPlaying && !_isInBackground) return;
     _lastBgProgressSync = DateTime.now();
     if (progressOnly) {
@@ -268,7 +305,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (_isExiting) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       _isInBackground = true;
-      if (_playbackSettings.backgroundPlayback) {
+      if (_bgPlaybackEnabled) {
         if (_currentItem.isVideo && _player.platform is NativePlayer) {
           (_player.platform as NativePlayer).setProperty('vid', 'no');
         }
@@ -284,7 +321,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       }
     } else if (state == AppLifecycleState.resumed) {
       _isInBackground = false;
-      if (_playbackSettings.backgroundPlayback) {
+      if (_bgPlaybackEnabled) {
         if (_currentItem.isVideo && _player.platform is NativePlayer) {
           (_player.platform as NativePlayer).setProperty('vid', 'auto');
         }
@@ -425,7 +462,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         setState(() => _position = p);
         if (_isInBackground &&
             _isPlaying &&
-            _playbackSettings.backgroundPlayback &&
+            _bgPlaybackEnabled &&
             DateTime.now().difference(_lastBgProgressSync).inSeconds >= 2) {
           _syncBackgroundNotification(progressOnly: true);
         }
@@ -434,7 +471,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _subs.add(_player.stream.duration.listen((d) {
       if (mounted) {
         setState(() => _duration = d);
-        if (_isPlaying && _playbackSettings.backgroundPlayback) {
+        if (_isPlaying && _bgPlaybackEnabled) {
           _syncBackgroundNotification(progressOnly: true);
         }
       }
@@ -475,14 +512,194 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   Future<void> _loadLyrics(BrowserItem item, {bool forceReload = false}) async {
-    final doc = await LyricsService.instance.loadFor(
-      item,
-      siblingItems: widget.directoryItems,
-      forceReload: forceReload,
-    );
+    final results = await Future.wait([
+      LyricsService.instance.loadFor(
+        item,
+        siblingItems: widget.directoryItems,
+        forceReload: forceReload,
+      ),
+      LyricsService.instance.getOffsetMs(item),
+    ]);
     if (mounted && _currentItem.cacheKey == item.cacheKey) {
-      setState(() => _lyrics = doc);
+      setState(() {
+        _lyrics = results[0] as LyricsDocument?;
+        _lyricsOffsetMs = results[1] as int;
+      });
     }
+  }
+
+  Future<void> _showAudioAppearanceSheet() async {
+    final item = _currentItem;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF181A24),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          Future<void> updateSettings(PlaybackSettings next) async {
+            setState(() => _playbackSettings = next);
+            setModalState(() {});
+            await next.save();
+          }
+
+          Future<void> updateOffset(int nextMs) async {
+            final clamped = nextMs.clamp(-10000, 10000);
+            setState(() => _lyricsOffsetMs = clamped);
+            setModalState(() {});
+            await LyricsService.instance.setOffsetMs(item, clamped);
+          }
+
+          final offsetSec = (_lyricsOffsetMs / 1000.0);
+          final offsetText = offsetSec == 0
+              ? '0.0s'
+              : '${offsetSec > 0 ? '+' : ''}${offsetSec.toStringAsFixed(1)}s';
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text(
+                          '歌词排版与时间轴',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () {
+                            updateSettings(_playbackSettings.copyWith(
+                              lyricsFontSize: 25.0,
+                              lyricsLineHeight: 1.28,
+                              lyricsLetterSpacing: -0.2,
+                              lyricsLineSpacing: 10.0,
+                              lyricsCenterAlign: false,
+                            ));
+                          },
+                          child: const Text('重置排版'),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 12, color: Colors.white12),
+                    Text(
+                      '时间轴偏移：$offsetText（正数提前，负数延后）',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        OutlinedButton(
+                          onPressed: () => updateOffset(_lyricsOffsetMs - 500),
+                          child: const Text('-0.5s'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => updateOffset(_lyricsOffsetMs - 100),
+                          child: const Text('-0.1s'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => updateOffset(0),
+                          child: const Text('归零'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => updateOffset(_lyricsOffsetMs + 100),
+                          child: const Text('+0.1s'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => updateOffset(_lyricsOffsetMs + 500),
+                          child: const Text('+0.5s'),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: _lyricsOffsetMs.toDouble(),
+                      min: -10000,
+                      max: 10000,
+                      divisions: 200,
+                      onChanged: (v) => updateOffset((v / 100).round() * 100),
+                    ),
+                    const Divider(height: 12, color: Colors.white12),
+                    Text(
+                      '字体大小：${_playbackSettings.lyricsFontSize.toStringAsFixed(0)} px',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    Slider(
+                      value: _playbackSettings.lyricsFontSize,
+                      min: 16,
+                      max: 38,
+                      divisions: 22,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsFontSize: v),
+                      ),
+                    ),
+                    Text(
+                      '行高：${_playbackSettings.lyricsLineHeight.toStringAsFixed(2)}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    Slider(
+                      value: _playbackSettings.lyricsLineHeight,
+                      min: 1.0,
+                      max: 2.0,
+                      divisions: 20,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsLineHeight: v),
+                      ),
+                    ),
+                    Text(
+                      '字间距：${_playbackSettings.lyricsLetterSpacing.toStringAsFixed(1)}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    Slider(
+                      value: _playbackSettings.lyricsLetterSpacing,
+                      min: -1.0,
+                      max: 4.0,
+                      divisions: 50,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsLetterSpacing: v),
+                      ),
+                    ),
+                    Text(
+                      '行间距：${_playbackSettings.lyricsLineSpacing.toStringAsFixed(0)} px',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    Slider(
+                      value: _playbackSettings.lyricsLineSpacing,
+                      min: 2,
+                      max: 28,
+                      divisions: 26,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsLineSpacing: v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        '居中对齐',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      value: _playbackSettings.lyricsCenterAlign,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsCenterAlign: v),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _showAudioLyricsSheet() async {
@@ -1376,8 +1593,36 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
     await _saveProgress(updateThumb: true);
     unawaited(SeekPreviewService.instance.stopAndClear());
-    BackgroundPlaybackService.instance.setCommandHandler(null);
-    unawaited(BackgroundPlaybackService.instance.stop());
+
+    // 音频退出播放页不停止播放：将 Player 移交给 MiniAudioPlayerService 并在浏览器底部显示控制栏
+    if (exitItem.isAudio) {
+      _handedOffToMini = true;
+      MiniAudioPlayerService.instance.attach(
+        player: _player,
+        item: exitItem,
+        playlist: _playlistCtrl.playlist,
+        directoryItems: widget.directoryItems,
+        currentIndex: _playlistCtrl.currentIndex,
+        loopMode: _playlistCtrl.loopMode,
+        coverBytes: _audioCoverBytes,
+        lyrics: _lyrics,
+        position: _position,
+        duration: _duration,
+        isPlaying: _player.state.playing,
+      );
+      ThumbnailService.instance.setPlaybackPaused(false);
+      await _restoreBrightness();
+      await _restoreOrientation();
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+      return;
+    }
+
+    if (!_handedOffToMini) {
+      BackgroundPlaybackService.instance.setCommandHandler(null);
+      unawaited(BackgroundPlaybackService.instance.stop());
+    }
     SmbStreamProxy.instance.cancelPlaybackStreams();
     try {
       if (_playbackSettings.stopBufferOnExit) {
@@ -1422,7 +1667,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     for (final s in _subs) {
       s.cancel();
     }
-    _player.dispose();
+    if (!_handedOffToMini) {
+      _player.dispose();
+    }
     super.dispose();
   }
 
@@ -1461,6 +1708,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               },
               onOpenPlaylist: _showAudioPlaylistSheet,
               onPickLyrics: _showAudioLyricsSheet,
+              onOpenSettings: _showAudioAppearanceSheet,
+              lyricsFontSize: _playbackSettings.lyricsFontSize,
+              lyricsLineHeight: _playbackSettings.lyricsLineHeight,
+              lyricsLetterSpacing: _playbackSettings.lyricsLetterSpacing,
+              lyricsLineSpacing: _playbackSettings.lyricsLineSpacing,
+              lyricsCenterAlign: _playbackSettings.lyricsCenterAlign,
+              lyricsOffsetMs: _lyricsOffsetMs,
               onBack: _exitPlayer,
             )
           : Stack(

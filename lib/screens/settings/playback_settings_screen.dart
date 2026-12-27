@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n_ext.dart';
 import '../../models/playback_settings.dart';
-import '../../services/audio_loudness_service.dart';
 import '../../services/smb_stream_proxy.dart';
 
 class PlaybackSettingsScreen extends StatefulWidget {
@@ -303,8 +302,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       const Divider(height: 1),
                       SwitchListTile(
                         secondary: const Icon(Icons.headphones_rounded),
-                        title: Text(context.l10n.backgroundPlaybackTitle),
-                        subtitle: Text(context.l10n.backgroundPlaybackSub),
+                        title: const Text('视频后台播放'),
+                        subtitle: const Text('退至桌面或锁屏时继续播放视频音频（与音频设置独立）'),
                         value: _settings.backgroundPlayback,
                         onChanged: (v) =>
                             _update(_settings.copyWith(backgroundPlayback: v)),
@@ -398,134 +397,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                           ),
                         ),
                       ),
-                      const Divider(height: 1),
-                      SwitchListTile(
-                        secondary: const Icon(Icons.graphic_eq_rounded),
-                        title: const Text('音频响度标准化（不改原文件）'),
-                        subtitle: const Text('读取 App 内置响度缓存，保持原始文件哈希不变'),
-                        value: _settings.loudnessEnabled,
-                        onChanged: (v) =>
-                            _update(_settings.copyWith(loudnessEnabled: v)),
-                      ),
-                      if (_settings.loudnessEnabled) ...[
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.layers_outlined),
-                          title: const Text('响度模式'),
-                          subtitle: Text(
-                            _settings.loudnessMode == AudioLoudnessMode.album
-                                ? '专辑模式（保留曲目强弱对比）'
-                                : '单曲模式（每首拉平到同一响度）',
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () async {
-                            final picked = await showDialog<AudioLoudnessMode>(
-                              context: context,
-                              builder: (ctx) => SimpleDialog(
-                                title: const Text('选择响度模式'),
-                                children: [
-                                  SimpleDialogOption(
-                                    onPressed: () => Navigator.pop(ctx, AudioLoudnessMode.track),
-                                    child: const Text('单曲模式（推荐随机播放）'),
-                                  ),
-                                  SimpleDialogOption(
-                                    onPressed: () => Navigator.pop(ctx, AudioLoudnessMode.album),
-                                    child: const Text('专辑模式（按目录聚合均值）'),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (picked != null) {
-                              await _update(_settings.copyWith(loudnessMode: picked));
-                              AudioLoudnessService.instance.notifyDisplayChanged();
-                            }
-                          },
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.speed_rounded),
-                          title: const Text('目标响度'),
-                          subtitle: Text('${_settings.loudnessTargetLufs.toStringAsFixed(0)} LUFS'),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () async {
-                            final picked = await showDialog<double>(
-                              context: context,
-                              builder: (ctx) => SimpleDialog(
-                                title: const Text('选择目标响度'),
-                                children: PlaybackSettings.loudnessTargetOptions
-                                    .map(
-                                      (v) => SimpleDialogOption(
-                                        onPressed: () => Navigator.pop(ctx, v),
-                                        child: Text(
-                                          '${v.toStringAsFixed(0)} LUFS'
-                                          '${v == -18.0 ? '（ReplayGain 2.0 基准）' : v == -16.0 ? '（推荐 / Apple Music）' : '（流媒体常用）'}',
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                              ),
-                            );
-                            if (picked != null) {
-                              _update(_settings.copyWith(loudnessTargetLufs: picked));
-                            }
-                          },
-                        ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          secondary: const Icon(Icons.shield_outlined),
-                          title: const Text('真峰值防削波保护'),
-                          subtitle: const Text('限制最大拉高幅度，预留 1.0 dBTP 防爆音余量'),
-                          value: _settings.loudnessPreventClipping,
-                          onChanged: (v) =>
-                              _update(_settings.copyWith(loudnessPreventClipping: v)),
-                        ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          secondary: const Icon(Icons.equalizer_rounded),
-                          title: const Text('未扫描曲目启用动态均衡兜底'),
-                          subtitle: const Text('无缓存时使用轻量 dynaudnorm 实时均衡'),
-                          value: _settings.loudnessFallbackDynaudnorm,
-                          onChanged: (v) =>
-                              _update(_settings.copyWith(loudnessFallbackDynaudnorm: v)),
-                        ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          secondary: const Icon(Icons.auto_awesome_outlined),
-                          title: const Text('播放未扫描曲目时后台补扫'),
-                          subtitle: const Text('首次播放结束后供下次切歌直接命中'),
-                          value: _settings.loudnessAutoScanOnPlay,
-                          onChanged: (v) =>
-                              _update(_settings.copyWith(loudnessAutoScanOnPlay: v)),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.playlist_play_rounded),
-                          title: const Text('手动扫描并发数'),
-                          subtitle: Text('当前 ${_settings.loudnessScanConcurrency} 路并发（默认 4）'),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => _pickIntOption(
-                            title: '选择响度扫描并发数',
-                            options: PlaybackSettings.loudnessConcurrencyOptions,
-                            current: _settings.loudnessScanConcurrency,
-                            unit: '路',
-                            onSelected: (v) => _update(
-                              _settings.copyWith(loudnessScanConcurrency: v),
-                            ),
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.delete_sweep_outlined),
-                          title: const Text('清空响度扫描缓存'),
-                          onTap: () async {
-                            await AudioLoudnessService.instance.clearCache();
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('已清空全部音频响度缓存')),
-                            );
-                          },
-                        ),
-                      ],
                     ],
                   ),
                 ),

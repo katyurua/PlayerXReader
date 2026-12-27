@@ -127,6 +127,20 @@ class LyricsService {
       siblingItems.where(isLyricFile).toList();
 
   static String _overrideKvKey(String audioCacheKey) => 'lyric_override_$audioCacheKey';
+  static String _offsetKvKey(String audioCacheKey) => 'lyric_offset_$audioCacheKey';
+
+  Future<int> getOffsetMs(BrowserItem item) async {
+    final raw = await AppDatabase.instance.getKv(_offsetKvKey(item.cacheKey));
+    return int.tryParse(raw ?? '') ?? 0;
+  }
+
+  Future<void> setOffsetMs(BrowserItem item, int offsetMs) async {
+    if (offsetMs == 0) {
+      await AppDatabase.instance.removeKv(_offsetKvKey(item.cacheKey));
+    } else {
+      await AppDatabase.instance.setKv(_offsetKvKey(item.cacheKey), '$offsetMs');
+    }
+  }
 
   Future<String?> getOverride(BrowserItem item) =>
       AppDatabase.instance.getKv(_overrideKvKey(item.cacheKey));

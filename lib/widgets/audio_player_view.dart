@@ -35,6 +35,13 @@ class AudioPlayerView extends StatefulWidget {
   final ValueChanged<double> onVolumeChanged;
   final VoidCallback onOpenPlaylist;
   final VoidCallback? onPickLyrics;
+  final VoidCallback? onOpenSettings;
+  final double lyricsFontSize;
+  final double lyricsLineHeight;
+  final double lyricsLetterSpacing;
+  final double lyricsLineSpacing;
+  final bool lyricsCenterAlign;
+  final int lyricsOffsetMs;
   final VoidCallback onBack;
 
   const AudioPlayerView({
@@ -59,6 +66,13 @@ class AudioPlayerView extends StatefulWidget {
     required this.onVolumeChanged,
     required this.onOpenPlaylist,
     this.onPickLyrics,
+    this.onOpenSettings,
+    this.lyricsFontSize = 25.0,
+    this.lyricsLineHeight = 1.28,
+    this.lyricsLetterSpacing = -0.2,
+    this.lyricsLineSpacing = 10.0,
+    this.lyricsCenterAlign = false,
+    this.lyricsOffsetMs = 0,
     required this.onBack,
   });
 
@@ -174,7 +188,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                   : CrossAxisAlignment.center,
               children: [
                 Align(
-                  alignment: Alignment.centerLeft,
+                  alignment: widget.centerAlign ? Alignment.center : Alignment.centerLeft,
                   child: IconButton(
                     onPressed: widget.onBack,
                     icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
@@ -222,9 +236,16 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                   Expanded(
                     child: _LyricsScrollPane(
                       lyrics: widget.lyrics,
-                      position: _pos,
-                      onSeek: widget.onSeek,
-                      largeText: true,
+                      position: _pos + Duration(milliseconds: widget.lyricsOffsetMs),
+                      onSeek: (t) {
+                        final adj = t - Duration(milliseconds: widget.lyricsOffsetMs);
+                        widget.onSeek(adj.isNegative ? Duration.zero : adj);
+                      },
+                      fontSize: widget.lyricsFontSize + 3,
+                      lineHeight: widget.lyricsLineHeight,
+                      letterSpacing: widget.lyricsLetterSpacing,
+                      lineSpacing: widget.lyricsLineSpacing,
+                      centerAlign: widget.lyricsCenterAlign,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -309,9 +330,16 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: _LyricsScrollPane(
                         lyrics: widget.lyrics,
-                        position: _pos,
-                        onSeek: widget.onSeek,
-                        largeText: false,
+                        position: _pos + Duration(milliseconds: widget.lyricsOffsetMs),
+                        onSeek: (t) {
+                          final adj = t - Duration(milliseconds: widget.lyricsOffsetMs);
+                          widget.onSeek(adj.isNegative ? Duration.zero : adj);
+                        },
+                        fontSize: widget.lyricsFontSize,
+                        lineHeight: widget.lyricsLineHeight,
+                        letterSpacing: widget.lyricsLetterSpacing,
+                        lineSpacing: widget.lyricsLineSpacing,
+                        centerAlign: widget.lyricsCenterAlign,
                       ),
                     )
                   : Center(
@@ -589,12 +617,22 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
           )
         : null;
 
+    final settingsBtn = widget.onOpenSettings != null
+        ? IconButton(
+            onPressed: widget.onOpenSettings,
+            icon: const Icon(Icons.tune_rounded, color: Colors.white),
+            iconSize: 21,
+            tooltip: '歌词与排版设置',
+          )
+        : null;
+
     if (centered) {
       return Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           toggleBtn,
           if (pickLyricsBtn != null) pickLyricsBtn,
+          if (settingsBtn != null) settingsBtn,
           listBtn,
         ],
       );
@@ -606,6 +644,10 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
         if (pickLyricsBtn != null) ...[
           const SizedBox(width: 4),
           pickLyricsBtn,
+        ],
+        if (settingsBtn != null) ...[
+          const SizedBox(width: 4),
+          settingsBtn,
         ],
         const SizedBox(width: 4),
         listBtn,
@@ -752,13 +794,21 @@ class _LyricsScrollPane extends StatefulWidget {
   final LyricsDocument? lyrics;
   final Duration position;
   final ValueChanged<Duration> onSeek;
-  final bool largeText;
+  final double fontSize;
+  final double lineHeight;
+  final double letterSpacing;
+  final double lineSpacing;
+  final bool centerAlign;
 
   const _LyricsScrollPane({
     required this.lyrics,
     required this.position,
     required this.onSeek,
-    required this.largeText,
+    required this.fontSize,
+    required this.lineHeight,
+    required this.letterSpacing,
+    required this.lineSpacing,
+    required this.centerAlign,
   });
 
   @override
@@ -831,7 +881,7 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
     }
 
     final activeIdx = doc.activeLineIndexAt(widget.position);
-    final baseFontSize = widget.largeText ? 28.0 : 25.0;
+    final baseFontSize = widget.fontSize;
 
     return NotificationListener<UserScrollNotification>(
       onNotification: (n) {
@@ -885,7 +935,7 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
               behavior: HitTestBehavior.opaque,
               onTap: () => widget.onSeek(line.time),
               child: Padding(
-                padding: EdgeInsets.symmetric(vertical: widget.largeText ? 12 : 10),
+                padding: EdgeInsets.symmetric(vertical: widget.lineSpacing),
                 child: AnimatedScale(
                   scale: scale,
                   alignment: Alignment.centerLeft,
@@ -920,12 +970,13 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
 
     if (isActive && line.hasWordTiming) {
       return RichText(
+        textAlign: widget.centerAlign ? TextAlign.center : TextAlign.start,
         text: TextSpan(
           style: TextStyle(
             fontSize: fontSize,
             fontWeight: FontWeight.w700,
-            height: 1.24,
-            letterSpacing: -0.3,
+            height: widget.lineHeight,
+            letterSpacing: widget.letterSpacing,
           ),
           children: line.words.map((w) {
             final reached = widget.position >= w.start;
@@ -944,12 +995,13 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
 
     return Text(
       line.text,
+      textAlign: widget.centerAlign ? TextAlign.center : TextAlign.start,
       style: TextStyle(
         color: Colors.white,
         fontSize: fontSize,
         fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
-        height: 1.24,
-        letterSpacing: -0.3,
+        height: widget.lineHeight,
+        letterSpacing: widget.letterSpacing,
       ),
     );
   }
