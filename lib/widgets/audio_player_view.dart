@@ -188,7 +188,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                   : CrossAxisAlignment.center,
               children: [
                 Align(
-                  alignment: widget.centerAlign ? Alignment.center : Alignment.centerLeft,
+                  alignment: Alignment.centerLeft,
                   child: IconButton(
                     onPressed: widget.onBack,
                     icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
@@ -938,7 +938,7 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
                 padding: EdgeInsets.symmetric(vertical: widget.lineSpacing),
                 child: AnimatedScale(
                   scale: scale,
-                  alignment: Alignment.centerLeft,
+                  alignment: widget.centerAlign ? Alignment.center : Alignment.centerLeft,
                   duration: const Duration(milliseconds: 240),
                   curve: Curves.easeOutCubic,
                   child: AnimatedOpacity(
