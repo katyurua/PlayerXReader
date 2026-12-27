@@ -32,7 +32,7 @@ internal class MusicCacheNativeHandler(messenger: BinaryMessenger) {
 
     private val channel = MethodChannel(messenger, CHANNEL)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newFixedThreadPool(2)
+    private val executor = Executors.newFixedThreadPool(max(2, min(4, Runtime.getRuntime().availableProcessors())))
 
     init {
         channel.setMethodCallHandler { call, result ->

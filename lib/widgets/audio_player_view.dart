@@ -734,10 +734,14 @@ class _ArtworkFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final coverCacheWidth = (screenWidth * dpr).round().clamp(512, 1080);
     final child = coverBytes != null
         ? Image.memory(
             coverBytes!,
             fit: BoxFit.cover,
+            cacheWidth: coverCacheWidth,
             gaplessPlayback: true,
           )
         : Container(

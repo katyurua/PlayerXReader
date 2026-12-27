@@ -16,6 +16,8 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * 基于 libsmb2 (NDK) + FFmpeg 自定义 AVIO 的高速关键帧预览通道：
@@ -158,8 +160,9 @@ class NativeSmbAvioHandler(
 
     private val channel = MethodChannel(messenger, CHANNEL)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val decodePool = Executors.newFixedThreadPool(6)
-    private val diskPool = Executors.newSingleThreadExecutor()
+    private val decodePool = Executors.newFixedThreadPool(max(4, min(8, Runtime.getRuntime().availableProcessors())))
+    private val diskPool = Executors.newFixedThreadPool(2)
+    private val diskQuotaLock = Any()
     private val sessionGenerations = ConcurrentHashMap<String, AtomicLong>()
     private val nativeZipSources = ConcurrentHashMap<String, NativeZipPageSource>()
     // Per-worker-thread reusable DirectByteBuffer and Bitmap for zero-JNI-byte[] keyframe decode.
@@ -924,18 +927,21 @@ class NativeSmbAvioHandler(
 
     private fun writeDiskCache(file: File, bytes: ByteArray) {
         try {
-            val tmp = File(file.parentFile, "${file.name}.tmp")
+            val tmp = File(file.parentFile, "${file.name}.${Thread.currentThread().id}.tmp")
             tmp.writeBytes(bytes)
             if (file.exists()) file.delete()
-            tmp.renameTo(file)
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "writeDiskCache failed: ${t.message}")
         }
     }
 
     private fun enforceDiskQuota() {
+        synchronized(diskQuotaLock) {
         try {
-            val files = diskCacheDir.listFiles()?.filter { it.isFile } ?: return
+            val files = diskCacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return
             var total = files.sumOf { it.length() }
             if (total <= maxDiskCacheBytes) return
             val sorted = files.sortedBy { it.lastModified() }
@@ -948,6 +954,7 @@ class NativeSmbAvioHandler(
             }
         } catch (t: Throwable) {
             Log.w(TAG, "enforceDiskQuota failed: ${t.message}")
+        }
         }
     }
 

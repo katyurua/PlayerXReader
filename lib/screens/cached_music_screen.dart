@@ -191,13 +191,14 @@ class _CachedMusicScreenState extends State<CachedMusicScreen> {
 
   Widget _buildCoverThumb(CachedAlbumInfo album) {
     final cover = album.coverPath;
-    if (cover != null && File(cover).existsSync()) {
+    if (cover != null && cover.isNotEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(8),
         child: Image.file(
           File(cover),
           width: 52,
           height: 52,
+          cacheWidth: 128,
           fit: BoxFit.cover,
           errorBuilder: (_, __, ___) => _fallbackIcon(),
         ),
