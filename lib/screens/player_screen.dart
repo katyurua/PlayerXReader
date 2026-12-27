@@ -127,7 +127,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   BrowserItem get _currentItem => _playlistCtrl.currentItem;
   bool get _bgPlaybackEnabled => _currentItem.isAudio
       ? _playbackSettings.audioBackgroundPlayback
-      : _bgPlaybackEnabled;
+      : _playbackSettings.backgroundPlayback;
 
   @override
   void initState() {
