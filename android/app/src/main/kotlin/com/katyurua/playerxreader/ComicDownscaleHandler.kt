@@ -33,7 +33,10 @@ class ComicDownscaleHandler(messenger: BinaryMessenger) : MethodChannel.MethodCa
 
     private val channel = MethodChannel(messenger, CHANNEL)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newFixedThreadPool(4)
+    private val downscaleThreads = max(4, min(8, Runtime.getRuntime().availableProcessors()))
+    private val executor = Executors.newFixedThreadPool(downscaleThreads)
+    private val inflateExecutor = Executors.newFixedThreadPool(2)
+    private val outputBufLocal = ThreadLocal.withInitial { ByteArrayOutputStream(256 * 1024) }
     private val gpuSharpenEngine = GpuSharpenEngine()
 
     init {
@@ -115,7 +118,7 @@ class ComicDownscaleHandler(messenger: BinaryMessenger) : MethodChannel.MethodCa
             mainHandler.post { result.success(ByteArray(0)) }
             return
         }
-        executor.execute {
+        inflateExecutor.execute {
             val inflater = Inflater(true)
             try {
                 inflater.setInput(compData)
@@ -226,7 +229,8 @@ class ComicDownscaleHandler(messenger: BinaryMessenger) : MethodChannel.MethodCa
             else -> scaled.hasAlpha() && bounds.outMimeType != "image/jpeg"
         }
 
-        val out = ByteArrayOutputStream(max(4096, bytes.size / 4))
+        val out = outputBufLocal.get()!!
+        out.reset()
         val compressFmt = if (usePng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
         val ok = scaled.compress(compressFmt, quality, out)
         scaled.recycle()

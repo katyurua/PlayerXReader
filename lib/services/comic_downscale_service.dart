@@ -35,7 +35,7 @@ class ComicDownscaleDebugStats {
     this.algorithm = ComicDownscaleAlgorithm.linear,
     this.format = ComicDownscaleFormat.jpeg,
     this.quality = 70,
-    this.concurrency = 2,
+    this.concurrency = 4,
     this.activeTasks = 0,
     this.waitingTasks = 0,
     this.totalProcessed = 0,
@@ -76,7 +76,7 @@ class ComicDownscaleService {
   ComicDownscaleAlgorithm _algorithm = ComicDownscaleAlgorithm.linear;
   ComicDownscaleFormat _format = ComicDownscaleFormat.jpeg;
   int _quality = 70;
-  int _concurrency = 2;
+  int _concurrency = 4;
 
   int _totalProcessed = 0;
   int _downscaledCount = 0;

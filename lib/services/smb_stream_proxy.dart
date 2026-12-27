@@ -800,11 +800,13 @@ class SmbStreamProxy {
     buf.writeln('      if (ctrl && ctrl.signal.aborted) return;');
     buf.writeln('      var objUrl = URL.createObjectURL(blob);');
     buf.writeln('      img.onload = function() {');
-    buf.writeln('        states[idx] = 2;');
-    buf.writeln('        box.classList.add("loaded");');
-    buf.writeln('        box.style.aspectRatio = "";');
-    buf.writeln('        if (img.decode) { img.decode().catch(function(){}); }');
-    buf.writeln('        if ($clampedStart > 0 && idx <= $clampedStart && !userScrolled) window.scrollToPage($clampedStart);');
+    buf.writeln('        var markReady = function() {');
+    buf.writeln('          states[idx] = 2;');
+    buf.writeln('          box.classList.add("loaded");');
+    buf.writeln('          box.style.aspectRatio = "";');
+    buf.writeln('          if ($clampedStart > 0 && idx <= $clampedStart && !userScrolled) window.scrollToPage($clampedStart);');
+    buf.writeln('        };');
+    buf.writeln('        if (img.decode) { img.decode().then(markReady, markReady); } else { markReady(); }');
     buf.writeln('      };');
     buf.writeln('      img.onerror = function() {');
     buf.writeln('        URL.revokeObjectURL(objUrl);');

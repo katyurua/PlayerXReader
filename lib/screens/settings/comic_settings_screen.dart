@@ -449,8 +449,8 @@ class _ComicSettingsScreenState extends State<ComicSettingsScreen> {
                               Slider(
                                 value: _settings.downscaleConcurrency.toDouble(),
                                 min: 1,
-                                max: 6,
-                                divisions: 5,
+                                max: 8,
+                                divisions: 7,
                                 label: context.l10n.unitWorkers(_settings.downscaleConcurrency),
                                 onChanged: (v) => _update(
                                     _settings.copyWith(downscaleConcurrency: v.round())),
