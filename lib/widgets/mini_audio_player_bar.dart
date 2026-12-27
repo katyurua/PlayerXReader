@@ -44,7 +44,7 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
     final seamColor = (isDark ? Colors.black : Colors.black)
         .withValues(alpha: isDark ? 0.38 : 0.08);
 
-    const topRadius = BorderRadius.vertical(top: Radius.circular(18));
+    const topRadius = BorderRadius.zero;
 
     return ValueListenableBuilder<MiniAudioState?>(
       valueListenable: MiniAudioPlayerService.instance.state,
@@ -123,8 +123,6 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
             borderRadius: topRadius,
             border: Border(
               top: BorderSide(color: topBorderColor, width: 0.8),
-              left: BorderSide(color: topBorderColor, width: 0.5),
-              right: BorderSide(color: topBorderColor, width: 0.5),
             ),
             boxShadow: [
               BoxShadow(

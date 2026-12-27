@@ -77,8 +77,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 final resume = MiniAudioPlayerService.instance.detachForResume();
                 if (resume == null) return;
                 Navigator.of(context, rootNavigator: true).push(
-                  MaterialPageRoute(
-                    builder: (_) => resume.useMedia3
+                  PageRouteBuilder<bool>(
+                    transitionDuration: const Duration(milliseconds: 300),
+                    reverseTransitionDuration: const Duration(milliseconds: 260),
+                    pageBuilder: (_, __, ___) => resume.useMedia3
                         ? AudioPlayerScreen(
                             playlist: resume.playlist,
                             initialIndex: resume.currentIndex,
@@ -91,6 +93,20 @@ class _HomeScreenState extends State<HomeScreen> {
                             directoryItems: resume.directoryItems,
                             resumeAudio: resume,
                           ),
+                    transitionsBuilder: (_, animation, __, child) {
+                      final curved = CurvedAnimation(
+                        parent: animation,
+                        curve: Curves.easeOutCubic,
+                        reverseCurve: Curves.easeInCubic,
+                      );
+                      return SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0.0, 1.0),
+                          end: Offset.zero,
+                        ).animate(curved),
+                        child: child,
+                      );
+                    },
                   ),
                 );
               },
