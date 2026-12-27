@@ -212,7 +212,7 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
             finish();
             return;
           }
-          final nextOffset = (_scrollCtrl.offset + dy).clamp(0.0, math.max(0.0, maxExt));
+          final nextOffset = (_scrollCtrl.offset + dy).clamp(0.0, math.max(0.0, maxExt)).toDouble();
           if ((nextOffset - _scrollCtrl.offset).abs() <= 1.0) {
             finish();
             return;
@@ -267,7 +267,7 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
         desiredOffset = _estimateOffsetForPage(target);
       }
 
-      final clamped = desiredOffset.clamp(0.0, maxExt > 0 ? maxExt : math.max(0.0, desiredOffset));
+      final clamped = desiredOffset.clamp(0.0, maxExt > 0 ? maxExt : math.max(0.0, desiredOffset)).toDouble();
       if ((clamped - _scrollCtrl.offset).abs() <= 1.0 && attempt > 0) {
         finish();
         return;
@@ -283,7 +283,7 @@ class NativeComicStripViewState extends State<NativeComicStripView> {
       if (box != null && box.hasSize) {
         final originY = _getStripOriginY();
         final dy = box.localToGlobal(Offset.zero).dy - originY;
-        final nextOffset = (_scrollCtrl.offset + dy).clamp(0.0, math.max(0.0, _scrollCtrl.position.maxScrollExtent));
+        final nextOffset = (_scrollCtrl.offset + dy).clamp(0.0, math.max(0.0, _scrollCtrl.position.maxScrollExtent)).toDouble();
         if ((nextOffset - _scrollCtrl.offset).abs() > 1.0) {
           _scrollCtrl
               .animateTo(
