@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private var comicDownscaleHandler: ComicDownscaleHandler? = null
     private var nativeSmbAvioHandler: NativeSmbAvioHandler? = null
     private var nativeHttpProxyHandler: NativeHttpProxyHandler? = null
+    private var media3AudioHandler: Media3AudioHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -29,6 +30,10 @@ class MainActivity : FlutterActivity() {
         nativeHttpProxyHandler = NativeHttpProxyHandler(
             flutterEngine.dartExecutor.binaryMessenger,
             nativeSmbAvioHandler!!,
+        )
+        media3AudioHandler = Media3AudioHandler(
+            applicationContext,
+            flutterEngine.dartExecutor.binaryMessenger,
         )
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
@@ -122,6 +127,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         PlaybackForegroundService.onMediaCommand = null
         PlaybackForegroundService.onDebugLog = null
+        media3AudioHandler?.dispose()
+        media3AudioHandler = null
         nativeSmbAvioHandler?.dispose()
         nativeSmbAvioHandler = null
         methodChannel?.setMethodCallHandler(null)

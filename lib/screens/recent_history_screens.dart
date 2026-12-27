@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../services/app_database.dart';
 import '../services/media_history_service.dart';
 import '../services/remote_server_repository.dart';
+import 'audio_player_screen.dart';
 import 'browser_screen.dart';
 import 'player_screen.dart';
 
@@ -303,7 +306,9 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
     );
     await Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(
-        builder: (_) => PlayerScreen(playlist: [item], initialIndex: 0),
+        builder: (_) => (item.isAudio && Platform.isAndroid)
+            ? AudioPlayerScreen(playlist: [item], initialIndex: 0)
+            : PlayerScreen(playlist: [item], initialIndex: 0),
       ),
     );
     _load();

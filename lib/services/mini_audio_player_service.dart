@@ -9,6 +9,7 @@ import '../models/playback_settings.dart';
 import 'app_logger.dart';
 import 'background_playback_service.dart';
 import 'lyrics_service.dart';
+import 'media3_audio_service.dart';
 import 'playlist_controller.dart';
 import 'smb_stream_proxy.dart';
 
@@ -74,7 +75,8 @@ class MiniAudioState {
 }
 
 class MiniAudioResumePayload {
-  final Player player;
+  final bool useMedia3;
+  final Player? player;
   final BrowserItem item;
   final List<BrowserItem> playlist;
   final List<BrowserItem> directoryItems;
@@ -86,7 +88,8 @@ class MiniAudioResumePayload {
   final Duration duration;
 
   const MiniAudioResumePayload({
-    required this.player,
+    this.useMedia3 = false,
+    this.player,
     required this.item,
     required this.playlist,
     required this.directoryItems,
@@ -99,22 +102,26 @@ class MiniAudioResumePayload {
   });
 }
 
-/// 持有退出播放页后继续运行的音频 Player 会话，供文件浏览器底部控制栏使用。
+/// 持有退出播放页后继续运行的音频会话，供全局底部悬浮控制栏使用。
+/// Android 优先使用原生 Media3 (ExoPlayer)；非 Android 平台兼容回退至 media_kit Player。
 class MiniAudioPlayerService {
   MiniAudioPlayerService._();
   static final MiniAudioPlayerService instance = MiniAudioPlayerService._();
 
   final ValueNotifier<MiniAudioState?> state = ValueNotifier<MiniAudioState?>(null);
 
+  bool _useMedia3 = false;
   Player? _player;
   PlaylistController? _playlistCtrl;
   final List<StreamSubscription<dynamic>> _subs = [];
   bool _advancing = false;
 
-  bool get hasActiveSession => _player != null && state.value != null;
+  bool get hasActiveSession =>
+      (_useMedia3 || _player != null) && state.value != null;
 
   void attach({
-    required Player player,
+    bool useMedia3 = false,
+    Player? player,
     required BrowserItem item,
     required List<BrowserItem> playlist,
     required List<BrowserItem> directoryItems,
@@ -132,7 +139,8 @@ class MiniAudioPlayerService {
       unawaited(old.dispose());
     }
 
-    _player = player;
+    _useMedia3 = useMedia3;
+    _player = useMedia3 ? null : player;
     _playlistCtrl = PlaylistController(
       playlist: playlist,
       currentIndex: currentIndex,
@@ -158,36 +166,64 @@ class MiniAudioPlayerService {
       duration: duration,
     );
 
-    _subs.add(player.stream.playing.listen((playing) {
-      final cur = state.value;
-      if (cur == null) return;
-      if (cur.isPlaying == playing) return;
-      state.value = cur.copyWith(isPlaying: playing);
-      _syncNotification(includeArtwork: false);
-    }));
-    _subs.add(player.stream.position.listen((pos) {
-      final cur = state.value;
-      if (cur == null) return;
-      state.value = cur.copyWith(position: pos);
-    }));
-    _subs.add(player.stream.duration.listen((dur) {
-      final cur = state.value;
-      if (cur == null) return;
-      state.value = cur.copyWith(duration: dur);
-    }));
-    _subs.add(player.stream.completed.listen((done) {
-      if (done && !_advancing) {
-        unawaited(playNext(fromCompletion: true));
-      }
-    }));
+    if (useMedia3) {
+      final m3 = Media3AudioService.instance;
+      _subs.add(m3.playingStream.listen((playing) {
+        final cur = state.value;
+        if (cur == null || cur.isPlaying == playing) return;
+        state.value = cur.copyWith(isPlaying: playing);
+        _syncNotification(includeArtwork: false);
+      }));
+      _subs.add(m3.positionStream.listen((pos) {
+        final cur = state.value;
+        if (cur == null) return;
+        state.value = cur.copyWith(position: pos);
+      }));
+      _subs.add(m3.durationStream.listen((dur) {
+        final cur = state.value;
+        if (cur == null) return;
+        state.value = cur.copyWith(duration: dur);
+      }));
+      _subs.add(m3.completedStream.listen((done) {
+        if (done && !_advancing) {
+          unawaited(playNext(fromCompletion: true));
+        }
+      }));
+    } else if (player != null) {
+      _subs.add(player.stream.playing.listen((playing) {
+        final cur = state.value;
+        if (cur == null || cur.isPlaying == playing) return;
+        state.value = cur.copyWith(isPlaying: playing);
+        _syncNotification(includeArtwork: false);
+      }));
+      _subs.add(player.stream.position.listen((pos) {
+        final cur = state.value;
+        if (cur == null) return;
+        state.value = cur.copyWith(position: pos);
+      }));
+      _subs.add(player.stream.duration.listen((dur) {
+        final cur = state.value;
+        if (cur == null) return;
+        state.value = cur.copyWith(duration: dur);
+      }));
+      _subs.add(player.stream.completed.listen((done) {
+        if (done && !_advancing) {
+          unawaited(playNext(fromCompletion: true));
+        }
+      }));
+    }
 
     BackgroundPlaybackService.instance.setCommandHandler((action) {
       AppLogger.instance.log('MINI_AUDIO', '收到通知栏控制指令: $action');
       if (action.startsWith('seek:')) {
         final posMs = int.tryParse(action.substring(5));
-        final p = _player;
-        if (posMs != null && p != null) {
-          unawaited(p.seek(Duration(milliseconds: posMs)));
+        if (posMs != null) {
+          final target = Duration(milliseconds: posMs);
+          if (_useMedia3) {
+            unawaited(Media3AudioService.instance.seek(target));
+          } else {
+            unawaited(_player?.seek(target) ?? Future.value());
+          }
         }
         return;
       }
@@ -197,10 +233,18 @@ class MiniAudioPlayerService {
           unawaited(togglePlayPause());
           break;
         case 'play':
-          unawaited(_player?.play() ?? Future.value());
+          if (_useMedia3) {
+            unawaited(Media3AudioService.instance.play());
+          } else {
+            unawaited(_player?.play() ?? Future.value());
+          }
           break;
         case 'pause':
-          unawaited(_player?.pause() ?? Future.value());
+          if (_useMedia3) {
+            unawaited(Media3AudioService.instance.pause());
+          } else {
+            unawaited(_player?.pause() ?? Future.value());
+          }
           break;
         case 'next':
           unawaited(playNext());
@@ -217,7 +261,10 @@ class MiniAudioPlayerService {
       }
     });
     _syncNotification(includeArtwork: true);
-    AppLogger.instance.log('MINI_AUDIO', '已接管后台音频播放: ${item.name}');
+    AppLogger.instance.log(
+      'MINI_AUDIO',
+      '已接管后台音频播放 (${useMedia3 ? "Media3" : "mpv"}): ${item.name}',
+    );
   }
 
   Future<void> _syncNotification({bool includeArtwork = false}) async {
@@ -239,18 +286,24 @@ class MiniAudioPlayerService {
     );
   }
 
-  /// 将存活的 Player 无缝归还给全屏 PlayerScreen（不中断音频）。
+  /// 将存活的音频会话无缝归还给全屏播放页（不中断音频）。
   MiniAudioResumePayload? detachForResume() {
-    final player = _player;
     final cur = state.value;
-    if (player == null || cur == null) return null;
+    if (cur == null || (!_useMedia3 && _player == null)) return null;
+    final wasMedia3 = _useMedia3;
+    final player = _player;
     _cancelSubs();
     BackgroundPlaybackService.instance.setCommandHandler(null);
+    _useMedia3 = false;
     _player = null;
     _playlistCtrl = null;
     state.value = null;
-    AppLogger.instance.log('MINI_AUDIO', '已归还音频会话至全屏播放页: ${cur.item.name}');
+    AppLogger.instance.log(
+      'MINI_AUDIO',
+      '已归还音频会话至全屏播放页 (${wasMedia3 ? "Media3" : "mpv"}): ${cur.item.name}',
+    );
     return MiniAudioResumePayload(
+      useMedia3: wasMedia3,
       player: player,
       item: cur.item,
       playlist: cur.playlist,
@@ -265,6 +318,10 @@ class MiniAudioPlayerService {
   }
 
   Future<void> togglePlayPause() async {
+    if (_useMedia3) {
+      await Media3AudioService.instance.togglePlayPause();
+      return;
+    }
     final player = _player;
     if (player == null) return;
     await player.playOrPause();
@@ -272,14 +329,18 @@ class MiniAudioPlayerService {
 
   Future<void> playNext({bool fromCompletion = false}) async {
     final ctrl = _playlistCtrl;
-    final player = _player;
     final cur = state.value;
-    if (ctrl == null || player == null || cur == null) return;
+    if (ctrl == null || cur == null || (!_useMedia3 && _player == null)) return;
     final target = ctrl.resolveNextIndex(fromCompletion: fromCompletion);
     if (target == null) return;
     if (target == -1) {
-      await player.seek(Duration.zero);
-      await player.play();
+      if (_useMedia3) {
+        await Media3AudioService.instance.seek(Duration.zero);
+        await Media3AudioService.instance.play();
+      } else {
+        await _player!.seek(Duration.zero);
+        await _player!.play();
+      }
       return;
     }
     await _switchToIndex(target);
@@ -287,14 +348,18 @@ class MiniAudioPlayerService {
 
   Future<void> playPrevious() async {
     final ctrl = _playlistCtrl;
-    final player = _player;
     final cur = state.value;
-    if (ctrl == null || player == null || cur == null) return;
+    if (ctrl == null || cur == null || (!_useMedia3 && _player == null)) return;
     final target = ctrl.resolvePrevIndex();
     if (target == null) return;
     if (target == -1) {
-      await player.seek(Duration.zero);
-      await player.play();
+      if (_useMedia3) {
+        await Media3AudioService.instance.seek(Duration.zero);
+        await Media3AudioService.instance.play();
+      } else {
+        await _player!.seek(Duration.zero);
+        await _player!.play();
+      }
       return;
     }
     await _switchToIndex(target);
@@ -302,9 +367,8 @@ class MiniAudioPlayerService {
 
   Future<void> _switchToIndex(int index) async {
     final ctrl = _playlistCtrl;
-    final player = _player;
     final cur = state.value;
-    if (ctrl == null || player == null || cur == null) return;
+    if (ctrl == null || cur == null || (!_useMedia3 && _player == null)) return;
     if (index < 0 || index >= ctrl.playlist.length) return;
     _advancing = true;
     try {
@@ -340,7 +404,11 @@ class MiniAudioPlayerService {
         position: Duration.zero,
         duration: Duration.zero,
       );
-      await player.open(Media(uri));
+      if (_useMedia3) {
+        await Media3AudioService.instance.open(uri, playWhenReady: true);
+      } else {
+        await _player!.open(Media(uri));
+      }
       _syncNotification(includeArtwork: true);
     } finally {
       _advancing = false;
@@ -349,16 +417,23 @@ class MiniAudioPlayerService {
 
   /// 完全停止并释放音频播放会话（关闭控制栏按钮调用）。
   Future<void> stopAndDispose() async {
-    if (_player == null && state.value == null) return;
+    if (!_useMedia3 && _player == null && state.value == null) return;
     _cancelSubs();
+    final wasMedia3 = _useMedia3;
     final player = _player;
     final prevName = state.value?.item.name ?? '';
+    _useMedia3 = false;
     _player = null;
     _playlistCtrl = null;
     state.value = null;
     BackgroundPlaybackService.instance.setCommandHandler(null);
     unawaited(BackgroundPlaybackService.instance.stop());
     SmbStreamProxy.instance.cancelPlaybackStreams();
+    if (wasMedia3) {
+      try {
+        await Media3AudioService.instance.stop();
+      } catch (_) {}
+    }
     if (player != null) {
       try {
         await player.stop().timeout(const Duration(seconds: 2), onTimeout: () {});
@@ -368,7 +443,10 @@ class MiniAudioPlayerService {
       } catch (_) {}
     }
     if (prevName.isNotEmpty) {
-      AppLogger.instance.log('MINI_AUDIO', '已完全停止并关闭后台音频: $prevName');
+      AppLogger.instance.log(
+        'MINI_AUDIO',
+        '已完全停止并关闭后台音频 (${wasMedia3 ? "Media3" : "mpv"}): $prevName',
+      );
     }
   }
 

@@ -1,0 +1,890 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:volume_controller/volume_controller.dart';
+
+import '../models/browser_item.dart';
+import '../models/playback_settings.dart';
+import '../services/app_database.dart';
+import '../services/app_logger.dart';
+import '../services/background_playback_service.dart';
+import '../services/lyrics_service.dart';
+import '../services/media3_audio_service.dart';
+import '../services/media_history_service.dart';
+import '../services/mini_audio_player_service.dart';
+import '../services/playlist_controller.dart';
+import '../services/smb_stream_proxy.dart';
+import '../services/thumbnail_service.dart';
+import '../widgets/audio_player_view.dart';
+
+/// 专为 Android 纯音频打造的 Media3 (ExoPlayer) 播放页面。
+///
+/// - 复用 `AudioPlayerView` 完整 UI（封面/歌词双态、横竖屏分栏、歌词排版设置）；
+/// - 退出页面时无缝将播放控制移交给 `MiniAudioPlayerService`（底层 ExoPlayer 不中断）；
+/// - 视频播放继续走 `PlayerScreen`（mpv / media_kit），两者互不干扰。
+class AudioPlayerScreen extends StatefulWidget {
+  final List<BrowserItem> playlist;
+  final int initialIndex;
+  final List<BrowserItem> directoryItems;
+  final MiniAudioResumePayload? resumeAudio;
+
+  const AudioPlayerScreen({
+    super.key,
+    required this.playlist,
+    required this.initialIndex,
+    this.directoryItems = const [],
+    this.resumeAudio,
+  });
+
+  @override
+  State<AudioPlayerScreen> createState() => _AudioPlayerScreenState();
+}
+
+class _AudioPlayerScreenState extends State<AudioPlayerScreen>
+    with WidgetsBindingObserver {
+  final Media3AudioService _audio = Media3AudioService.instance;
+  late final PlaylistController _playlistCtrl;
+  final List<StreamSubscription<dynamic>> _subs = [];
+
+  PlaybackSettings _playbackSettings = const PlaybackSettings();
+  Uint8List? _coverBytes;
+  LyricsDocument? _lyrics;
+  int _lyricsOffsetMs = 0;
+
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  bool _isPlaying = false;
+  bool _opening = false;
+  bool _isInBackground = false;
+  bool _handedOffToMini = false;
+  bool _isExiting = false;
+  double _systemVolume = 0.5;
+  DateTime _lastBgProgressSync = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _saveTimer;
+
+  BrowserItem get _currentItem => _playlistCtrl.currentItem;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final resume = widget.resumeAudio;
+    final startIdx = resume != null ? resume.currentIndex : widget.initialIndex;
+    _playlistCtrl = PlaylistController(
+      playlist: resume != null ? resume.playlist : widget.playlist,
+      currentIndex: startIdx,
+      loopMode: resume != null ? resume.loopMode : PlayLoopMode.listLoop,
+    );
+
+    if (resume != null) {
+      _coverBytes = resume.coverBytes;
+      _lyrics = resume.lyrics;
+      _position = _audio.position;
+      _duration = _audio.duration;
+      _isPlaying = _audio.isPlaying;
+    } else if (MiniAudioPlayerService.instance.hasActiveSession) {
+      unawaited(MiniAudioPlayerService.instance.stopAndDispose());
+    }
+
+    _bindBackgroundCommands();
+    _bindStreams();
+    unawaited(_initVolume());
+
+    if (resume != null) {
+      unawaited(() async {
+        final ps = await PlaybackSettings.load();
+        final off = await LyricsService.instance.getOffsetMs(_currentItem);
+        if (mounted) {
+          setState(() {
+            _playbackSettings = ps;
+            _lyricsOffsetMs = off;
+          });
+        }
+        if (_coverBytes == null) {
+          unawaited(_loadCover(_currentItem));
+        }
+        if (_lyrics == null) {
+          unawaited(_loadLyrics(_currentItem));
+        }
+        _syncBackgroundNotification(includeArtwork: true);
+      }());
+    } else {
+      unawaited(_initAndOpen());
+    }
+  }
+
+  Future<void> _initVolume() async {
+    try {
+      VolumeController.instance.showSystemUI = false;
+      final v = await VolumeController.instance.getVolume();
+      if (mounted) setState(() => _systemVolume = v);
+    } catch (_) {}
+  }
+
+  Future<void> _initAndOpen() async {
+    final ps = await PlaybackSettings.load(forceRefresh: true);
+    final savedLoop = await AppDatabase.instance.getKv('player_loop_mode_v1');
+    PlayLoopMode initLoop = PlayLoopMode.listLoop;
+    if (savedLoop != null) {
+      for (final m in PlayLoopMode.values) {
+        if (m.name == savedLoop) {
+          initLoop = m;
+          break;
+        }
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _playbackSettings = ps;
+        _playlistCtrl.loopMode = initLoop;
+      });
+    }
+    await _openCurrent();
+  }
+
+  void _bindBackgroundCommands() {
+    BackgroundPlaybackService.instance.setCommandHandler((cmd) {
+      AppLogger.instance.log('MEDIA3', '收到通知栏控制指令: $cmd');
+      if (!mounted || _isExiting) return;
+      if (cmd.startsWith('seek:')) {
+        final posMs = int.tryParse(cmd.substring(5));
+        if (posMs != null) {
+          final target = Duration(milliseconds: posMs);
+          if (mounted) setState(() => _position = target);
+          unawaited(_audio.seek(target));
+          _syncBackgroundNotification(progressOnly: true);
+        }
+        return;
+      }
+      switch (cmd) {
+        case 'playPause':
+        case 'play_pause':
+          unawaited(_audio.togglePlayPause());
+          break;
+        case 'play':
+          unawaited(_audio.play());
+          break;
+        case 'pause':
+          unawaited(_audio.pause());
+          break;
+        case 'next':
+          unawaited(_playNext());
+          break;
+        case 'previous':
+        case 'prev':
+          unawaited(_playPrevious());
+          break;
+        case 'stop':
+          unawaited(_audio.pause());
+          unawaited(BackgroundPlaybackService.instance.stop());
+          break;
+      }
+    });
+  }
+
+  void _bindStreams() {
+    _subs.add(_audio.positionStream.listen((p) {
+      if (!mounted) return;
+      _position = p;
+      if (_isInBackground) {
+        if (_isPlaying &&
+            _playbackSettings.audioBackgroundPlayback &&
+            DateTime.now().difference(_lastBgProgressSync).inSeconds >= 2) {
+          _syncBackgroundNotification(progressOnly: true);
+        }
+      }
+    }));
+
+    _subs.add(_audio.durationStream.listen((d) {
+      if (!mounted) return;
+      setState(() => _duration = d);
+      if (_isPlaying && _playbackSettings.audioBackgroundPlayback) {
+        _syncBackgroundNotification(progressOnly: true);
+      }
+    }));
+
+    _subs.add(_audio.playingStream.listen((playing) {
+      if (!mounted) return;
+      setState(() => _isPlaying = playing);
+      _syncBackgroundNotification(includeArtwork: false);
+    }));
+
+    _subs.add(_audio.completedStream.listen((done) {
+      if (done && !_opening) {
+        _position = Duration.zero;
+        unawaited(_playNext(fromCompletion: true));
+      }
+    }));
+
+    _subs.add(_audio.errorStream.listen((err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('音频播放失败：$err')),
+      );
+    }));
+
+    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      unawaited(_saveProgress());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_isExiting) return;
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _isInBackground = true;
+      if (_playbackSettings.audioBackgroundPlayback) {
+        if (_isPlaying) {
+          _syncBackgroundNotification(includeArtwork: true);
+        }
+        AppLogger.instance.log('MEDIA3', '音频进入后台播放模式: ${_currentItem.name}');
+      } else if (_isPlaying) {
+        unawaited(_audio.pause());
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _isInBackground = false;
+      if (mounted) {
+        setState(() {
+          _position = _audio.position;
+          _duration = _audio.duration;
+          _isPlaying = _audio.isPlaying;
+        });
+      }
+    }
+  }
+
+  String _resolveUri(BrowserItem item) {
+    if (item.sourceType == MediaSourceType.local) {
+      return item.path;
+    }
+    return SmbStreamProxy.instance.buildUrl(
+      serverId: item.smbServerId!,
+      smbPath: item.path,
+      size: item.size,
+      isWebDav: item.sourceType == MediaSourceType.webdav,
+    );
+  }
+
+  Future<void> _openCurrent() async {
+    _opening = true;
+    final item = _currentItem;
+    if (mounted) {
+      setState(() {
+        _coverBytes = null;
+        _lyrics = null;
+        _position = Duration.zero;
+        _duration = Duration.zero;
+      });
+    }
+    try {
+      final saved = await MediaHistoryService.instance.getProgress(item.cacheKey);
+      final startPos = (saved != null &&
+              saved.durationMs > 0 &&
+              saved.positionMs > 1500 &&
+              saved.positionMs < saved.durationMs - 5000)
+          ? Duration(milliseconds: saved.positionMs)
+          : Duration.zero;
+
+      final uri = _resolveUri(item);
+      await _audio.open(
+        uri,
+        startPosition: startPos,
+        playWhenReady: true,
+      );
+      unawaited(_loadCover(item));
+      unawaited(_loadLyrics(item));
+      _syncBackgroundNotification(includeArtwork: true);
+    } finally {
+      _opening = false;
+    }
+  }
+
+  Future<void> _loadCover(BrowserItem item) async {
+    final bytes = await ThumbnailService.instance.getAudioCoverForPlayer(item);
+    if (mounted && _currentItem.cacheKey == item.cacheKey) {
+      setState(() => _coverBytes = bytes);
+      _syncBackgroundNotification(includeArtwork: true);
+    }
+  }
+
+  Future<void> _loadLyrics(BrowserItem item, {bool forceReload = false}) async {
+    final results = await Future.wait([
+      LyricsService.instance.loadFor(
+        item,
+        siblingItems: widget.directoryItems,
+        forceReload: forceReload,
+      ),
+      LyricsService.instance.getOffsetMs(item),
+    ]);
+    if (mounted && _currentItem.cacheKey == item.cacheKey) {
+      setState(() {
+        _lyrics = results[0] as LyricsDocument?;
+        _lyricsOffsetMs = results[1] as int;
+      });
+    }
+  }
+
+  void _syncBackgroundNotification({
+    bool includeArtwork = true,
+    bool progressOnly = false,
+  }) {
+    if (_isExiting || !_playbackSettings.audioBackgroundPlayback) return;
+    if (!_isPlaying && !_isInBackground) return;
+    _lastBgProgressSync = DateTime.now();
+    if (progressOnly) {
+      unawaited(
+        BackgroundPlaybackService.instance.updateProgress(
+          isPlaying: _isPlaying,
+          positionMs: _position.inMilliseconds,
+          durationMs: _duration.inMilliseconds,
+        ),
+      );
+      return;
+    }
+    final item = _currentItem;
+    final title = _lyrics?.title?.trim().isNotEmpty == true
+        ? _lyrics!.title!.trim()
+        : item.name;
+    final subtitle = _lyrics?.artist?.trim().isNotEmpty == true
+        ? _lyrics!.artist!.trim()
+        : (_isPlaying ? '正在后台播放音频 (Media3)' : '音频已暂停');
+    unawaited(
+      BackgroundPlaybackService.instance.startOrUpdate(
+        title: title,
+        subtitle: subtitle,
+        isPlaying: _isPlaying,
+        positionMs: _position.inMilliseconds,
+        durationMs: _duration.inMilliseconds,
+        artwork: _coverBytes,
+        includeArtwork: includeArtwork,
+      ),
+    );
+  }
+
+  Future<void> _saveProgress() async {
+    final item = _currentItem;
+    final posMs = _position.inMilliseconds;
+    final durMs = _duration.inMilliseconds;
+    if (posMs <= 0 && durMs <= 0) return;
+    await MediaHistoryService.instance.savePosition(
+      item.cacheKey,
+      posMs,
+      itemName: item.name,
+      sourceType: item.sourceType.name,
+      smbServerId: item.smbServerId,
+      itemPath: item.path,
+      fileSize: item.size,
+    );
+    if (durMs > 0) {
+      await MediaHistoryService.instance.saveDuration(item.cacheKey, durMs);
+    }
+  }
+
+  Future<void> _playNext({bool fromCompletion = false}) async {
+    final target = _playlistCtrl.resolveNextIndex(fromCompletion: fromCompletion);
+    if (target == null) return;
+    if (target == -1) {
+      await _audio.seek(Duration.zero);
+      await _audio.play();
+      _syncBackgroundNotification(progressOnly: true);
+      return;
+    }
+    await _saveProgress();
+    _playlistCtrl.currentIndex = target;
+    await _openCurrent();
+  }
+
+  Future<void> _playPrevious() async {
+    final target = _playlistCtrl.resolvePrevIndex();
+    if (target == null) return;
+    if (target == -1) {
+      await _audio.seek(Duration.zero);
+      await _audio.play();
+      return;
+    }
+    await _saveProgress();
+    _playlistCtrl.currentIndex = target;
+    await _openCurrent();
+  }
+
+  void _cycleLoopMode() {
+    final next = _playlistCtrl.cycleMode();
+    setState(() {});
+    unawaited(AppDatabase.instance.setKv('player_loop_mode_v1', next.name));
+  }
+
+  Future<void> _exitToMini() async {
+    if (_isExiting) return;
+    _isExiting = true;
+    _handedOffToMini = true;
+    _saveTimer?.cancel();
+    await _saveProgress();
+
+    MiniAudioPlayerService.instance.attach(
+      useMedia3: true,
+      item: _currentItem,
+      playlist: _playlistCtrl.playlist,
+      directoryItems: widget.directoryItems,
+      currentIndex: _playlistCtrl.currentIndex,
+      loopMode: _playlistCtrl.loopMode,
+      coverBytes: _coverBytes,
+      lyrics: _lyrics,
+      position: _position,
+      duration: _duration,
+      isPlaying: _isPlaying,
+    );
+
+    if (mounted) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _saveTimer?.cancel();
+    for (final s in _subs) {
+      s.cancel();
+    }
+    if (!_handedOffToMini) {
+      BackgroundPlaybackService.instance.setCommandHandler(null);
+      unawaited(BackgroundPlaybackService.instance.stop());
+      unawaited(_audio.stop());
+    }
+    super.dispose();
+  }
+
+  Future<void> _showPlaylistSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF181A24),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+              child: Row(
+                children: [
+                  const Text(
+                    '播放列表',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '共 ${_playlistCtrl.playlist.length} 首',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.6),
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Colors.white12),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: _playlistCtrl.playlist.length,
+                itemBuilder: (_, i) {
+                  final it = _playlistCtrl.playlist[i];
+                  final active = i == _playlistCtrl.currentIndex;
+                  return ListTile(
+                    leading: Icon(
+                      active ? Icons.equalizer_rounded : Icons.music_note_rounded,
+                      color: active ? const Color(0xFF4F8EF7) : Colors.white60,
+                    ),
+                    title: Text(
+                      it.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: active ? const Color(0xFF4F8EF7) : Colors.white,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.normal,
+                      ),
+                    ),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      if (i == _playlistCtrl.currentIndex) return;
+                      await _saveProgress();
+                      _playlistCtrl.currentIndex = i;
+                      await _openCurrent();
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showLyricsSheet() async {
+    final item = _currentItem;
+    final currentOverride = await LyricsService.instance.getOverride(item);
+    final lyricFiles = LyricsService.listSiblingLyrics(widget.directoryItems);
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF181A24),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) {
+        Widget buildOption({
+          required IconData icon,
+          required String title,
+          String? subtitle,
+          required bool selected,
+          required Future<void> Function() onTap,
+        }) {
+          return ListTile(
+            leading: Icon(
+              selected ? Icons.check_circle_rounded : icon,
+              color: selected ? const Color(0xFF4F8EF7) : Colors.white70,
+            ),
+            title: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: selected ? const Color(0xFF4F8EF7) : Colors.white,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.normal,
+              ),
+            ),
+            subtitle: subtitle != null
+                ? Text(
+                    subtitle,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      fontSize: 12,
+                    ),
+                  )
+                : null,
+            onTap: () async {
+              Navigator.pop(ctx);
+              await onTap();
+            },
+          );
+        }
+
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+                child: Row(
+                  children: [
+                    const Text(
+                      '选择歌词',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '外挂 ${lyricFiles.length} 个',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.6),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: Colors.white12),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    buildOption(
+                      icon: Icons.auto_awesome_outlined,
+                      title: '自动匹配',
+                      subtitle: '同名优先，未匹配项使用 Bigram Dice 模糊匹配',
+                      selected: currentOverride == null || currentOverride.isEmpty,
+                      onTap: () async {
+                        await LyricsService.instance.setOverride(item, null);
+                        await _loadLyrics(item, forceReload: true);
+                      },
+                    ),
+                    buildOption(
+                      icon: Icons.audio_file_outlined,
+                      title: '仅使用内嵌歌词',
+                      selected: currentOverride == '__embedded__',
+                      onTap: () async {
+                        await LyricsService.instance.setOverride(item, '__embedded__');
+                        await _loadLyrics(item, forceReload: true);
+                      },
+                    ),
+                    buildOption(
+                      icon: Icons.subtitles_off_outlined,
+                      title: '关闭歌词',
+                      selected: currentOverride == '__none__',
+                      onTap: () async {
+                        await LyricsService.instance.setOverride(item, '__none__');
+                        await _loadLyrics(item, forceReload: true);
+                      },
+                    ),
+                    if (lyricFiles.isNotEmpty) ...[
+                      const Divider(height: 1, color: Colors.white12),
+                      ...lyricFiles.map(
+                        (lf) => buildOption(
+                          icon: Icons.description_outlined,
+                          title: lf.name,
+                          selected: currentOverride == lf.path,
+                          onTap: () async {
+                            await LyricsService.instance.setOverride(item, lf.path);
+                            await _loadLyrics(item, forceReload: true);
+                          },
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showAppearanceSheet() async {
+    final item = _currentItem;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF181A24),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          Future<void> updateSettings(PlaybackSettings next) async {
+            setState(() => _playbackSettings = next);
+            setModalState(() {});
+            await next.save();
+          }
+
+          Future<void> updateOffset(int nextMs) async {
+            final clamped = nextMs.clamp(-40000, 40000);
+            setState(() => _lyricsOffsetMs = clamped);
+            setModalState(() {});
+            await LyricsService.instance.setOffsetMs(item, clamped);
+          }
+
+          final offsetSec = _lyricsOffsetMs / 1000.0;
+          final offsetText = offsetSec == 0
+              ? '0.0s'
+              : '${offsetSec > 0 ? '+' : ''}${offsetSec.toStringAsFixed(1)}s';
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text(
+                          '歌词排版与时间轴',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () {
+                            updateSettings(_playbackSettings.copyWith(
+                              lyricsFontSize: 25.0,
+                              lyricsLineHeight: 1.28,
+                              lyricsLetterSpacing: -0.2,
+                              lyricsLineSpacing: 10.0,
+                              lyricsCenterAlign: false,
+                            ));
+                          },
+                          child: const Text('重置排版'),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 12, color: Colors.white12),
+                    Text(
+                      '时间轴偏移：$offsetText（正数提前，负数延后）',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        OutlinedButton(
+                          onPressed: () => updateOffset(_lyricsOffsetMs - 500),
+                          child: const Text('-0.5s'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => updateOffset(_lyricsOffsetMs - 100),
+                          child: const Text('-0.1s'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => updateOffset(0),
+                          child: const Text('归零'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => updateOffset(_lyricsOffsetMs + 100),
+                          child: const Text('+0.1s'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => updateOffset(_lyricsOffsetMs + 500),
+                          child: const Text('+0.5s'),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: _lyricsOffsetMs.toDouble().clamp(-40000.0, 40000.0),
+                      min: -40000,
+                      max: 40000,
+                      divisions: 800,
+                      onChanged: (v) => updateOffset((v / 100).round() * 100),
+                    ),
+                    const Divider(height: 12, color: Colors.white12),
+                    Text(
+                      '字体大小：${_playbackSettings.lyricsFontSize.toStringAsFixed(0)} px',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    Slider(
+                      value: _playbackSettings.lyricsFontSize,
+                      min: 16,
+                      max: 38,
+                      divisions: 22,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsFontSize: v),
+                      ),
+                    ),
+                    Text(
+                      '行高：${_playbackSettings.lyricsLineHeight.toStringAsFixed(2)}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    Slider(
+                      value: _playbackSettings.lyricsLineHeight,
+                      min: 1.0,
+                      max: 2.0,
+                      divisions: 20,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsLineHeight: v),
+                      ),
+                    ),
+                    Text(
+                      '字间距：${_playbackSettings.lyricsLetterSpacing.toStringAsFixed(1)}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    Slider(
+                      value: _playbackSettings.lyricsLetterSpacing,
+                      min: -1.0,
+                      max: 4.0,
+                      divisions: 50,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsLetterSpacing: v),
+                      ),
+                    ),
+                    Text(
+                      '行间距：${_playbackSettings.lyricsLineSpacing.toStringAsFixed(0)} px',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    Slider(
+                      value: _playbackSettings.lyricsLineSpacing,
+                      min: 2,
+                      max: 28,
+                      divisions: 26,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsLineSpacing: v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        '居中对齐',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      value: _playbackSettings.lyricsCenterAlign,
+                      onChanged: (v) => updateSettings(
+                        _playbackSettings.copyWith(lyricsCenterAlign: v),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _exitToMini();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: AudioPlayerView(
+          title: _currentItem.name,
+          coverBytes: _coverBytes,
+          lyrics: _lyrics,
+          isPlaying: _isPlaying,
+          positionStream: _audio.positionStream,
+          initialPosition: _position,
+          duration: _duration,
+          loopMode: _playlistCtrl.loopMode,
+          volume: _systemVolume,
+          canGoPrev: _playlistCtrl.canGoPrev,
+          canGoNext: _playlistCtrl.canGoNext,
+          onTogglePlay: () => unawaited(_audio.togglePlayPause()),
+          onSeek: (target) => unawaited(_audio.seek(target)),
+          onPrev: _playlistCtrl.canGoPrev ? () => unawaited(_playPrevious()) : null,
+          onNext: _playlistCtrl.canGoNext ? () => unawaited(_playNext()) : null,
+          onCycleMode: _cycleLoopMode,
+          onVolumeChanged: (v) {
+            final clamped = v.clamp(0.0, 1.0);
+            setState(() => _systemVolume = clamped);
+            unawaited(VolumeController.instance.setVolume(clamped));
+          },
+          onOpenPlaylist: _showPlaylistSheet,
+          onPickLyrics: _showLyricsSheet,
+          onOpenSettings: _showAppearanceSheet,
+          lyricsFontSize: _playbackSettings.lyricsFontSize,
+          lyricsLineHeight: _playbackSettings.lyricsLineHeight,
+          lyricsLetterSpacing: _playbackSettings.lyricsLetterSpacing,
+          lyricsLineSpacing: _playbackSettings.lyricsLineSpacing,
+          lyricsCenterAlign: _playbackSettings.lyricsCenterAlign,
+          lyricsOffsetMs: _lyricsOffsetMs,
+          initialShowLyrics: _playbackSettings.audioShowLyrics,
+          onToggleLyrics: (shown) {
+            final next = _playbackSettings.copyWith(audioShowLyrics: shown);
+            setState(() => _playbackSettings = next);
+            unawaited(next.save());
+          },
+          onBack: _exitToMini,
+        ),
+      ),
+    );
+  }
+}

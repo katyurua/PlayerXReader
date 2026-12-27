@@ -12,6 +12,7 @@ import '../services/mini_audio_player_service.dart';
 import '../services/remote_server_repository.dart';
 import '../widgets/mini_audio_player_bar.dart';
 import '../widgets/server_edit_dialog.dart';
+import 'audio_player_screen.dart';
 import 'browser_screen.dart';
 import 'player_screen.dart';
 import 'recent_history_screens.dart';
@@ -77,12 +78,19 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (resume == null) return;
                 Navigator.of(context, rootNavigator: true).push(
                   MaterialPageRoute(
-                    builder: (_) => PlayerScreen(
-                      playlist: resume.playlist,
-                      initialIndex: resume.currentIndex,
-                      directoryItems: resume.directoryItems,
-                      resumeAudio: resume,
-                    ),
+                    builder: (_) => resume.useMedia3
+                        ? AudioPlayerScreen(
+                            playlist: resume.playlist,
+                            initialIndex: resume.currentIndex,
+                            directoryItems: resume.directoryItems,
+                            resumeAudio: resume,
+                          )
+                        : PlayerScreen(
+                            playlist: resume.playlist,
+                            initialIndex: resume.currentIndex,
+                            directoryItems: resume.directoryItems,
+                            resumeAudio: resume,
+                          ),
                   ),
                 );
               },

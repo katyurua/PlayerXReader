@@ -144,13 +144,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       currentIndex: _currentIndex,
       loopMode: resume != null ? resume.loopMode : PlayLoopMode.listLoop,
     );
-    if (resume != null) {
-      _player = resume.player;
+    if (resume != null && resume.player != null) {
+      _player = resume.player!;
       _audioCoverBytes = resume.coverBytes;
       _lyrics = resume.lyrics;
       _position = resume.position;
       _duration = resume.duration;
-      _isPlaying = resume.player.state.playing;
+      _isPlaying = resume.player!.state.playing;
     } else {
       if (MiniAudioPlayerService.instance.hasActiveSession) {
         unawaited(MiniAudioPlayerService.instance.stopAndDispose());
@@ -2373,8 +2373,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 }
 
-/// 长按倍速时的动态下滑锁定/解除视觉指示器。
-/// 通过实时进度轨道 + 位移光点 + 目标锁图标缩放反馈，明确提示用户还需下滑的距离。
+/// 长按倍速时的极简下滑锁定/解除指示器（小尺寸、无数字）。
 class _LongPressSpeedLockIndicator extends StatelessWidget {
   final String speedLabel;
   final double progress;
@@ -2392,183 +2391,97 @@ class _LongPressSpeedLockIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = progress.clamp(0.0, 1.0);
     final accent = willUnlock
-        ? const Color(0xFF34D399) // 解除倍速：翠绿色
-        : const Color(0xFF4F8EF7); // 锁定倍速：科技蓝
-    final borderColor = triggered
-        ? accent.withValues(alpha: 0.9)
-        : Colors.white.withValues(alpha: 0.16 + 0.35 * p);
-
-    final statusText = triggered
-        ? (willUnlock ? '已解除倍速，恢复 1x' : '已锁定 $speedLabel 倍速')
-        : (willUnlock ? '下滑解除 $speedLabel 倍速' : '$speedLabel 倍速中 · 下滑锁定');
-
-    const trackHeight = 46.0;
-    const thumbSize = 10.0;
+        ? const Color(0xFF34D399)
+        : const Color(0xFF4F8EF7);
+    const trackHeight = 28.0;
+    const thumbSize = 7.0;
     final thumbTop = (trackHeight - thumbSize) * p;
+
     final targetIcon = triggered
         ? (willUnlock ? Icons.lock_open_rounded : Icons.lock_rounded)
         : (willUnlock ? Icons.lock_open_rounded : Icons.lock_outline_rounded);
 
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
+      duration: const Duration(milliseconds: 120),
       curve: Curves.easeOut,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.74),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: borderColor, width: triggered ? 1.5 : 1.0),
-        boxShadow: [
-          BoxShadow(
-            color: triggered
-                ? accent.withValues(alpha: 0.32)
-                : Colors.black.withValues(alpha: 0.4),
-            blurRadius: triggered ? 22 : 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        color: Colors.black.withValues(alpha: 0.62),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: triggered
+              ? accent.withValues(alpha: 0.85)
+              : Colors.white.withValues(alpha: 0.14 + 0.28 * p),
+          width: triggered ? 1.3 : 0.8,
+        ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                triggered
-                    ? (willUnlock
-                        ? Icons.check_circle_rounded
-                        : Icons.lock_rounded)
-                    : Icons.fast_forward_rounded,
-                color: triggered ? accent : Colors.white,
-                size: 18,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                statusText,
-                style: TextStyle(
-                  color: triggered ? accent : Colors.white,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+          Icon(
+            triggered
+                ? (willUnlock ? Icons.check_rounded : Icons.lock_rounded)
+                : Icons.fast_forward_rounded,
+            size: 15,
+            color: triggered ? accent : Colors.white.withValues(alpha: 0.9),
           ),
-          const SizedBox(height: 12),
-          // 可视化下滑进度轨道 + 右侧百分比提示
+          const SizedBox(height: 6),
           SizedBox(
+            width: 14,
             height: trackHeight,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
+            child: Stack(
+              alignment: Alignment.topCenter,
               children: [
-                const SizedBox(width: 36),
-                SizedBox(
-                  width: 24,
+                Container(
+                  width: 2.5,
                   height: trackHeight,
-                  child: Stack(
-                    alignment: Alignment.topCenter,
-                    children: [
-                      // 背景轨道
-                      Container(
-                        width: 4,
-                        height: trackHeight,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      // 动态填充进度条
-                      Align(
-                        alignment: Alignment.topCenter,
-                        child: Container(
-                          width: 4,
-                          height: (trackHeight * p).clamp(4.0, trackHeight),
-                          decoration: BoxDecoration(
-                            color: accent,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                      // 跟随手指下移的发光圆点
-                      Positioned(
-                        top: thumbTop,
-                        child: Container(
-                          width: thumbSize,
-                          height: thumbSize,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: accent.withValues(alpha: 0.85),
-                                blurRadius: 8,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 36,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: triggered
-                            ? accent
-                            : Colors.white.withValues(alpha: 0.5 + 0.5 * p),
-                        size: 16,
-                      ),
-                      Text(
-                        '${(p * 100).round()}%',
-                        style: TextStyle(
-                          color: triggered
-                              ? accent
-                              : Colors.white.withValues(alpha: 0.72),
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: Container(
+                    width: 2.5,
+                    height: (trackHeight * p).clamp(2.5, trackHeight),
+                    decoration: BoxDecoration(
+                      color: accent,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: thumbTop,
+                  child: Container(
+                    width: thumbSize,
+                    height: thumbSize,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: accent.withValues(alpha: 0.75),
+                          blurRadius: 5,
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 6),
-          // 底部目标锁图标（到达阈值时放大高亮）
           AnimatedScale(
-            scale: triggered ? 1.18 : (0.94 + 0.16 * p),
-            duration: const Duration(milliseconds: 140),
+            scale: triggered ? 1.18 : (0.92 + 0.12 * p),
+            duration: const Duration(milliseconds: 120),
             curve: Curves.easeOutBack,
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: triggered
-                    ? accent.withValues(alpha: 0.24)
-                    : Colors.white.withValues(alpha: 0.06 + 0.14 * p),
-                border: Border.all(
-                  color: triggered
-                      ? accent
-                      : Colors.white.withValues(alpha: 0.25 + 0.5 * p),
-                  width: triggered ? 2.0 : 1.2,
-                ),
-              ),
-              child: Icon(
-                targetIcon,
-                size: 18,
-                color: triggered
-                    ? accent
-                    : Colors.white.withValues(alpha: 0.7 + 0.3 * p),
-              ),
+            child: Icon(
+              targetIcon,
+              size: 15,
+              color: triggered
+                  ? accent
+                  : Colors.white.withValues(alpha: 0.65 + 0.35 * p),
             ),
           ),
         ],

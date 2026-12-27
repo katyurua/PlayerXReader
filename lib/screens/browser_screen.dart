@@ -18,6 +18,7 @@ import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/browser_item_cards.dart';
 import '../widgets/thumbnail_debug_overlay.dart';
+import 'audio_player_screen.dart';
 import 'comic_reader_screen.dart';
 import 'player_screen.dart';
 
@@ -406,20 +407,34 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
 
     unawaited(_recordCurrentDirVisit());
-    final playlist = _items.where((e) => e.isPlayableMedia).toList();
-    final idx = playlist.indexWhere((e) => e.path == item.path);
-    await Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute(
-        builder: (_) => PlayerScreen(
-          playlist: playlist,
-          initialIndex: idx >= 0 ? idx : 0,
-          directoryItems: _items,
-          sourceType: widget.sourceType,
-          dirPath: _currentPath,
-          smbServer: _activeSmbServer,
+    if (item.isAudio && Platform.isAndroid) {
+      final audioList = _items.where((e) => e.isAudio).toList();
+      final idx = audioList.indexWhere((e) => e.path == item.path);
+      await Navigator.of(context, rootNavigator: true).push(
+        MaterialPageRoute(
+          builder: (_) => AudioPlayerScreen(
+            playlist: audioList,
+            initialIndex: idx >= 0 ? idx : 0,
+            directoryItems: _items,
+          ),
         ),
-      ),
-    );
+      );
+    } else {
+      final playlist = _items.where((e) => e.isPlayableMedia).toList();
+      final idx = playlist.indexWhere((e) => e.path == item.path);
+      await Navigator.of(context, rootNavigator: true).push(
+        MaterialPageRoute(
+          builder: (_) => PlayerScreen(
+            playlist: playlist,
+            initialIndex: idx >= 0 ? idx : 0,
+            directoryItems: _items,
+            sourceType: widget.sourceType,
+            dirPath: _currentPath,
+            smbServer: _activeSmbServer,
+          ),
+        ),
+      );
+    }
     if (mounted) {
       final latestKey = await MediaHistoryService.instance.getLatestPlayedKey(
         _items.where((e) => e.isPlayableMedia).map((e) => e.cacheKey),
