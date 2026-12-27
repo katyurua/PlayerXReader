@@ -988,5 +988,37 @@
   "themeColorRose": "Rose",
   "themeColorOrange": "Orange",
   "themeColorGreen": "Green",
-  "themeColorTeal": "Teal"
+  "themeColorTeal": "Teal",
+  "expCachedMusicTitle": "Experimental: Cached Music (Local Opus)",
+  "expCachedMusicSub": "Adds a Cached Music entry in History; long-press Mode-2 music folders in the browser to transcode and cache locally in parallel (CUE splitting, 1080p WebP60 cover, lyrics copy)",
+  "expCachedMusicBitrateTitle": "Default Opus Bitrate",
+  "expCachedMusicConcurrencyTitle": "Default Transcode Concurrency",
+  "cachedMusicTitle": "Cached Music",
+  "cachedMusicEntrySub": "Locally cached Opus albums",
+  "cachedMusicFolderAction": "Cache Album Locally",
+  "cachedMusicConfirmTitle": "Cache Music Album",
+  "cachedMusicStartBtn": "Start Caching",
+  "cachedMusicTaskBusy": "A music cache job is already running",
+  "cachedMusicEmpty": "No cached music yet.\nLong-press a music folder in the browser and select Cache Album Locally.",
+  "cachedMusicSummary": "{count} albums · Total {size}",
+  "@cachedMusicSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "cachedMusicDeleteTitle": "Delete Cached Albums",
+  "cachedMusicDeleteOneSub": "Delete this cached album and its local files?",
+  "cachedMusicDeleteMultiSub": "Delete {count} selected cached albums and their local files?",
+  "@cachedMusicDeleteMultiSub": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

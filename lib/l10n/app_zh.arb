@@ -988,5 +988,37 @@
   "themeColorRose": "绯红",
   "themeColorOrange": "琥珀橙",
   "themeColorGreen": "翡翠绿",
-  "themeColorTeal": "青碧"
+  "themeColorTeal": "青碧",
+  "expCachedMusicTitle": "实验性：缓存的音乐（Opus 本地转码）",
+  "expCachedMusicSub": "在历史记录页面新增【缓存的音乐】入口；在文件浏览器中长按符合模式 2 的音乐文件夹可并行转码缓存到本地（支持 CUE 拆轨、封面 1080p WebP60 压缩、歌词复制）",
+  "expCachedMusicBitrateTitle": "默认 Opus 转码码率",
+  "expCachedMusicConcurrencyTitle": "默认转码并行任务数",
+  "cachedMusicTitle": "缓存的音乐",
+  "cachedMusicEntrySub": "已缓存的本地 Opus 专辑",
+  "cachedMusicFolderAction": "缓存此专辑到本地",
+  "cachedMusicConfirmTitle": "缓存音乐专辑",
+  "cachedMusicStartBtn": "开始缓存",
+  "cachedMusicTaskBusy": "已有音乐缓存任务正在运行",
+  "cachedMusicEmpty": "暂无缓存的音乐\n可在文件浏览器中长按音乐文件夹选择【缓存此专辑到本地】",
+  "cachedMusicSummary": "共 {count} 张专辑 · 总大小 {size}",
+  "@cachedMusicSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "cachedMusicDeleteTitle": "删除缓存专辑",
+  "cachedMusicDeleteOneSub": "确定要删除这张缓存专辑及其本地文件吗？",
+  "cachedMusicDeleteMultiSub": "确定要删除选中的 {count} 张缓存专辑及其本地文件吗？",
+  "@cachedMusicDeleteMultiSub": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

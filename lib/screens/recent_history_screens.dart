@@ -5,6 +5,7 @@ import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../services/app_database.dart';
 import '../services/media_history_service.dart';
+import '../services/music_cache_service.dart';
 import '../services/remote_server_repository.dart';
 import 'audio_player_screen.dart';
 import 'browser_screen.dart';
@@ -41,6 +42,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
   }
 
   Future<void> _load() async {
+    await MusicCacheService.instance.ensureRootInitialized();
     final list = await AppDatabase.instance.getRecentVisits();
     if (mounted) {
       setState(() {
@@ -169,8 +171,12 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
                         : isSmb
                             ? '/${r.smbShare ?? ''}${r.dirPath.isEmpty ? '' : '/${r.dirPath}'}'
                             : r.dirPath;
-                    final sourceLabel =
-                        isWebDav ? 'WebDAV' : (isSmb ? 'SMB' : '本地');
+                    final isCachedLocal = !isWebDav &&
+                        !isSmb &&
+                        MusicCacheService.instance.isCachedMusicPath(r.dirPath);
+                    final sourceLabel = isWebDav
+                        ? 'WebDAV'
+                        : (isSmb ? 'SMB' : (isCachedLocal ? '本地 · 缓存' : '本地'));
                     return ListTile(
                       leading: _selecting
                           ? Checkbox(
@@ -258,6 +264,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
   }
 
   Future<void> _load() async {
+    await MusicCacheService.instance.ensureRootInitialized();
     final list = await MediaHistoryService.instance.getRecentPlayedList();
     if (mounted) {
       setState(() {
@@ -380,11 +387,16 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
                       positionMs: r.positionMs,
                       durationMs: r.durationMs,
                     ).displayText;
+                    final isCachedLocal = !isWebDav &&
+                        !isSmb &&
+                        MusicCacheService.instance.isCachedMusicPath(r.itemPath);
                     final pathLabel = isWebDav
                         ? 'WebDAV · /${r.itemPath}'
                         : isSmb
-                            ? '/${r.smbShare ?? ''}/${r.itemPath}'
-                            : r.itemPath;
+                            ? 'SMB · /${r.smbShare ?? ''}/${r.itemPath}'
+                            : (isCachedLocal
+                                ? '本地 · 缓存 · ${r.itemPath}'
+                                : '本地 · ${r.itemPath}');
                     return ListTile(
                       leading: _selecting
                           ? Checkbox(

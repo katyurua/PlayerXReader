@@ -419,6 +419,51 @@ class _ExperimentalSettingsScreenState
                           );
                         },
                       ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.library_music_rounded,
+                            color: Colors.amber),
+                        title: Text(l.expCachedMusicTitle),
+                        subtitle: Text(l.expCachedMusicSub),
+                        value: _browser.expCachedMusicEnabled,
+                        onChanged: (v) => _updateBrowser(
+                          _browser.copyWith(expCachedMusicEnabled: v),
+                        ),
+                      ),
+                      if (_browser.expCachedMusicEnabled) ...[
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.graphic_eq_rounded),
+                          title: Text(l.expCachedMusicBitrateTitle),
+                          subtitle: Text('${_browser.expCachedMusicBitrateKbps} kbps'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _pickInt(
+                            title: l.expCachedMusicBitrateTitle,
+                            options: const [64, 96, 128, 160, 192, 256],
+                            current: _browser.expCachedMusicBitrateKbps,
+                            unit: 'kbps',
+                            onSelected: (v) => _updateBrowser(
+                              _browser.copyWith(expCachedMusicBitrateKbps: v),
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.bolt_rounded),
+                          title: Text(l.expCachedMusicConcurrencyTitle),
+                          subtitle: Text('${_browser.expCachedMusicConcurrency}'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _pickInt(
+                            title: l.expCachedMusicConcurrencyTitle,
+                            options: const [1, 2, 3, 4, 6],
+                            current: _browser.expCachedMusicConcurrency,
+                            unit: '路并发',
+                            onSelected: (v) => _updateBrowser(
+                              _browser.copyWith(expCachedMusicConcurrency: v),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

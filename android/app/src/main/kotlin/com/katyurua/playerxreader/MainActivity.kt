@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
     private var nativeSmbAvioHandler: NativeSmbAvioHandler? = null
     private var nativeHttpProxyHandler: NativeHttpProxyHandler? = null
     private var media3AudioHandler: Media3AudioHandler? = null
+    private var musicCacheNativeHandler: MusicCacheNativeHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -27,6 +28,7 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
         )
         comicDownscaleHandler = ComicDownscaleHandler(flutterEngine.dartExecutor.binaryMessenger)
+        musicCacheNativeHandler = MusicCacheNativeHandler(flutterEngine.dartExecutor.binaryMessenger)
         nativeHttpProxyHandler = NativeHttpProxyHandler(
             flutterEngine.dartExecutor.binaryMessenger,
             nativeSmbAvioHandler!!,
@@ -131,6 +133,8 @@ class MainActivity : FlutterActivity() {
         PlaybackForegroundService.onDebugLog = null
         media3AudioHandler?.dispose()
         media3AudioHandler = null
+        musicCacheNativeHandler?.dispose()
+        musicCacheNativeHandler = null
         nativeSmbAvioHandler?.dispose()
         nativeSmbAvioHandler = null
         methodChannel?.setMethodCallHandler(null)

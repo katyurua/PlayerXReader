@@ -16,6 +16,9 @@ class BrowserSettings {
   final bool expThumbSlimFfmpeg;
   final bool expThumbScrollDebounceCancel;
   final bool expNeteaseLyricDownload;
+  final bool expCachedMusicEnabled;
+  final int expCachedMusicBitrateKbps;
+  final int expCachedMusicConcurrency;
 
   const BrowserSettings({
     this.listThumbWidth = 112.0,
@@ -29,6 +32,9 @@ class BrowserSettings {
     this.expThumbSlimFfmpeg = false,
     this.expThumbScrollDebounceCancel = false,
     this.expNeteaseLyricDownload = false,
+    this.expCachedMusicEnabled = false,
+    this.expCachedMusicBitrateKbps = 128,
+    this.expCachedMusicConcurrency = 2,
   });
 
   double get listThumbHeight => listThumbWidth * 9.0 / 16.0;
@@ -45,6 +51,9 @@ class BrowserSettings {
     bool? expThumbSlimFfmpeg,
     bool? expThumbScrollDebounceCancel,
     bool? expNeteaseLyricDownload,
+    bool? expCachedMusicEnabled,
+    int? expCachedMusicBitrateKbps,
+    int? expCachedMusicConcurrency,
   }) {
     return BrowserSettings(
       listThumbWidth: (listThumbWidth ?? this.listThumbWidth).clamp(80.0, 150.0),
@@ -65,6 +74,12 @@ class BrowserSettings {
           expThumbScrollDebounceCancel ?? this.expThumbScrollDebounceCancel,
       expNeteaseLyricDownload:
           expNeteaseLyricDownload ?? this.expNeteaseLyricDownload,
+      expCachedMusicEnabled:
+          expCachedMusicEnabled ?? this.expCachedMusicEnabled,
+      expCachedMusicBitrateKbps:
+          (expCachedMusicBitrateKbps ?? this.expCachedMusicBitrateKbps).clamp(64, 256),
+      expCachedMusicConcurrency:
+          (expCachedMusicConcurrency ?? this.expCachedMusicConcurrency).clamp(1, 6),
     );
   }
 
@@ -140,6 +155,9 @@ class BrowserSettings {
         'expThumbSlimFfmpeg': expThumbSlimFfmpeg,
         'expThumbScrollDebounceCancel': expThumbScrollDebounceCancel,
         'expNeteaseLyricDownload': expNeteaseLyricDownload,
+        'expCachedMusicEnabled': expCachedMusicEnabled,
+        'expCachedMusicBitrateKbps': expCachedMusicBitrateKbps,
+        'expCachedMusicConcurrency': expCachedMusicConcurrency,
       };
 
   factory BrowserSettings.fromJson(Map<String, dynamic> json) {
@@ -164,6 +182,12 @@ class BrowserSettings {
           json['expThumbScrollDebounceCancel'] as bool? ?? false,
       expNeteaseLyricDownload:
           json['expNeteaseLyricDownload'] as bool? ?? false,
+      expCachedMusicEnabled:
+          json['expCachedMusicEnabled'] as bool? ?? false,
+      expCachedMusicBitrateKbps:
+          ((json['expCachedMusicBitrateKbps'] as num?)?.toInt() ?? 128).clamp(64, 256),
+      expCachedMusicConcurrency:
+          ((json['expCachedMusicConcurrency'] as num?)?.toInt() ?? 2).clamp(1, 6),
     );
   }
 

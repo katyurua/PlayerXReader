@@ -5,15 +5,18 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../models/browser_item.dart';
+import '../models/browser_settings.dart';
 import '../l10n/l10n_ext.dart';
 import '../models/smb_server.dart';
 import '../services/app_database.dart';
 import '../services/mini_audio_player_service.dart';
+import '../services/music_cache_service.dart';
 import '../services/remote_server_repository.dart';
 import '../widgets/mini_audio_player_bar.dart';
 import '../widgets/server_edit_dialog.dart';
 import 'audio_player_screen.dart';
 import 'browser_screen.dart';
+import 'cached_music_screen.dart';
 import 'player_screen.dart';
 import 'recent_history_screens.dart';
 import 'settings_screen.dart';
@@ -583,8 +586,48 @@ class _LocalStorageTab extends StatelessWidget {
   }
 }
 
-class _HistoryTab extends StatelessWidget {
+class _HistoryTab extends StatefulWidget {
   const _HistoryTab();
+
+  @override
+  State<_HistoryTab> createState() => _HistoryTabState();
+}
+
+class _HistoryTabState extends State<_HistoryTab> {
+  bool _expCachedMusicEnabled = false;
+  int _cachedMusicBytes = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    MusicCacheService.instance.cacheVersion.addListener(_refreshCacheMeta);
+    _refreshCacheMeta();
+  }
+
+  @override
+  void dispose() {
+    MusicCacheService.instance.cacheVersion.removeListener(_refreshCacheMeta);
+    super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _refreshCacheMeta();
+  }
+
+  Future<void> _refreshCacheMeta() async {
+    final s = await BrowserSettings.load();
+    int bytes = 0;
+    if (s.expCachedMusicEnabled) {
+      bytes = await MusicCacheService.instance.getTotalCacheBytes();
+    }
+    if (!mounted) return;
+    setState(() {
+      _expCachedMusicEnabled = s.expCachedMusicEnabled;
+      _cachedMusicBytes = bytes;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -609,6 +652,7 @@ class _HistoryTab extends StatelessWidget {
             ),
           ),
           Card(
+            margin: EdgeInsets.only(bottom: _expCachedMusicEnabled ? 10 : 0),
             child: ListTile(
               leading: const CircleAvatar(
                 child: Icon(
@@ -625,6 +669,48 @@ class _HistoryTab extends StatelessWidget {
               ),
             ),
           ),
+          if (_expCachedMusicEnabled)
+            ValueListenableBuilder<MusicCacheTaskState>(
+              valueListenable: MusicCacheService.instance.taskState,
+              builder: (_, task, __) {
+                final sizeStr = MusicCacheService.formatBytes(_cachedMusicBytes);
+                final subText = task.running
+                    ? '${task.phase} (${task.completed}/${task.total})'
+                    : '${context.l10n.cachedMusicEntrySub} · $sizeStr';
+                return Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      child: task.running
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(
+                              Icons.library_music_rounded,
+                              color: Colors.amber,
+                            ),
+                    ),
+                    title: Text(context.l10n.cachedMusicTitle),
+                    subtitle: Text(
+                      subText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const CachedMusicScreen(),
+                        ),
+                      );
+                      _refreshCacheMeta();
+                    },
+                  ),
+                );
+              },
+            ),
         ],
       ),
     );

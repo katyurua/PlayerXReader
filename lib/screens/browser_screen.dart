@@ -13,12 +13,14 @@ import '../models/smb_server.dart';
 import '../services/app_database.dart';
 import '../services/audio_loudness_service.dart';
 import '../services/media_history_service.dart';
+import '../services/music_cache_service.dart';
 import '../services/remote_server_repository.dart';
 import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/browser_item_cards.dart';
 import '../widgets/thumbnail_debug_overlay.dart';
 import 'audio_player_screen.dart';
+import 'cached_music_screen.dart';
 import 'comic_reader_screen.dart';
 import 'player_screen.dart';
 
@@ -934,11 +936,169 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
+
+  Future<void> _showCacheMusicOptionsAndStart(BrowserItem folder) async {
+    if (MusicCacheService.instance.taskState.value.running) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.l10n.cachedMusicTaskBusy),
+          action: SnackBarAction(
+            label: context.l10n.cachedMusicTitle,
+            onPressed: () {
+              if (!mounted) return;
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const CachedMusicScreen()),
+              );
+            },
+          ),
+        ),
+      );
+      return;
+    }
+
+    int bitrate = _browserSettings.expCachedMusicBitrateKbps.clamp(64, 256);
+    int concurrency = _browserSettings.expCachedMusicConcurrency.clamp(1, 6);
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.l10n.cachedMusicConfirmTitle,
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  folder.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text('Opus 码率：$bitrate kbps（最高 256）',
+                    style: const TextStyle(fontSize: 13)),
+                Slider(
+                  value: bitrate.toDouble(),
+                  min: 64,
+                  max: 256,
+                  divisions: 6,
+                  label: '$bitrate kbps',
+                  onChanged: (v) {
+                    setSheetState(() {
+                      bitrate = v.round();
+                    });
+                  },
+                ),
+                const SizedBox(height: 4),
+                Text('并行任务数：$concurrency 路',
+                    style: const TextStyle(fontSize: 13)),
+                Slider(
+                  value: concurrency.toDouble(),
+                  min: 1,
+                  max: 6,
+                  divisions: 5,
+                  label: '$concurrency',
+                  onChanged: (v) {
+                    setSheetState(() {
+                      concurrency = v.round();
+                    });
+                  },
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    icon: const Icon(Icons.download_for_offline_rounded),
+                    label: Text(context.l10n.cachedMusicStartBtn),
+                    onPressed: () => Navigator.pop(ctx, true),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('已开始缓存：${folder.name}（Opus ${bitrate}k）'),
+        action: SnackBarAction(
+          label: '查看进度',
+          onPressed: () {
+            if (!mounted) return;
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const CachedMusicScreen()),
+            );
+          },
+        ),
+      ),
+    );
+
+    unawaited(() async {
+      try {
+        final info = await MusicCacheService.instance.cacheAlbumFolder(
+          folder,
+          server: _activeSmbServer,
+          bitrateKbps: bitrate,
+          concurrency: concurrency,
+        );
+        if (!mounted) return;
+        if (info != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '缓存完成：${info.title}（${info.trackCount} 首 · ${MusicCacheService.formatBytes(info.totalBytes)}）',
+              ),
+              action: SnackBarAction(
+                label: '打开',
+                onPressed: () {
+                  if (!mounted) return;
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const CachedMusicScreen(),
+                    ),
+                  );
+                },
+              ),
+            ),
+          );
+        }
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('缓存失败：$e')),
+        );
+      }
+    }());
+  }
+
   Future<void> _onItemLongPress(BrowserItem item) async {
     if (item.isDirectory) {
       final record = _buildQuickAccessRecord(item);
       if (record == null) return;
       final exists = await AppDatabase.instance.hasQuickAccess(record.accessKey);
+      await MusicCacheService.instance.ensureRootInitialized();
+      final canCheckMusicCache = _browserSettings.expCachedMusicEnabled &&
+          !MusicCacheService.instance.isCachedMusicPath(item.path);
+      final Future<bool>? mode2Future = canCheckMusicCache
+          ? MusicCacheService.instance.checkFolderIsMusicAlbumMode2(
+              item,
+              server: _activeSmbServer,
+            )
+          : null;
       if (!mounted) return;
       final action = await showModalBottomSheet<String>(
         context: context,
@@ -961,11 +1121,40 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 ),
                 onTap: () => Navigator.pop(ctx, exists ? 'remove' : 'add'),
               ),
+              if (mode2Future != null)
+                FutureBuilder<bool>(
+                  future: mode2Future,
+                  builder: (_, snap) {
+                    if (snap.data != true) return const SizedBox.shrink();
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(
+                            Icons.download_for_offline_outlined,
+                            color: Colors.amber,
+                          ),
+                          title: Text(context.l10n.cachedMusicFolderAction),
+                          subtitle: Text(
+                            'Opus ${_browserSettings.expCachedMusicBitrateKbps} kbps · 并发 ${_browserSettings.expCachedMusicConcurrency}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          onTap: () => Navigator.pop(ctx, 'cache_music'),
+                        ),
+                      ],
+                    );
+                  },
+                ),
             ],
           ),
         ),
       );
       if (action == null || !mounted) return;
+      if (action == 'cache_music') {
+        await _showCacheMusicOptionsAndStart(item);
+        return;
+      }
       if (action == 'add') {
         await AppDatabase.instance.addQuickAccess(record);
         if (mounted) {
