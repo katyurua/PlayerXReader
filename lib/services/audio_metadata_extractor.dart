@@ -104,7 +104,7 @@ class AudioMetadataExtractor {
     caseSensitive: false,
   );
   static final RegExp _reGenericFolder = RegExp(
-    r'^(?:music|audio|songs?|tracks?|downloads?|media|mp3|flac|wav|alac|lossless|hi-?res|albums?|singles?|disc\s*\d+|cd\s*\d+|d\d+|vol\.?\s*\d+|无损|音乐|歌曲|下载|华语|欧美|日韩|纯音乐|本地音乐|shared?|storage|emulated|\d+)$',
+    r'^(?:music|audio|songs?|tracks?|downloads?|media|mp3|flac|wav|alac|opus|ogg|lossless|hi-?res|albums?|singles?|disc\s*\d+|cd\s*\d+|d\d+|vol\.?\s*\d+|无损|音乐|歌曲|下载|华语|欧美|日韩|纯音乐|本地音乐|shared?|storage|emulated|cached_music|app_flutter|files|data|user|com\.katyurua\.playerxreader|\d+)$',
     caseSensitive: false,
   );
 
@@ -162,6 +162,16 @@ class AudioMetadataExtractor {
           head[6] == 0x79 &&
           head[7] == 0x70) {
         return await _parseMp4(head, totalSize, readRange);
+      }
+
+      // 3.5. Ogg Opus / Vorbis (OggS)
+      if (head.length >= 28 &&
+          head[0] == 0x4F &&
+          head[1] == 0x67 &&
+          head[2] == 0x67 &&
+          head[3] == 0x53) {
+        final ogg = await _parseOgg(head, totalSize, readRange);
+        if (ogg.hasPrimaryTag) return ogg;
       }
 
       // 4. MP3 ID3v1 尾部兜底
@@ -258,13 +268,21 @@ class AudioMetadataExtractor {
     String? album;
     String? artist;
 
-    final parent = _cleanFolderName(segments.last);
+    final parentRaw = segments.last;
+    final grandRaw = segments.length >= 2 ? segments[segments.length - 2] : null;
+    final isInsideCachedMusic = grandRaw != null &&
+        grandRaw.toLowerCase() == 'cached_music';
+    final cleanedParentRaw = isInsideCachedMusic
+        ? parentRaw.replaceFirst(RegExp(r'_[0-9a-f]{8}$', caseSensitive: false), '').replaceAll('_', ' ')
+        : parentRaw;
+
+    final parent = _cleanFolderName(cleanedParentRaw);
     if (parent != null) {
       album = parent;
     }
 
-    if (segments.length >= 2) {
-      final grand = _cleanFolderName(segments[segments.length - 2]);
+    if (!isInsideCachedMusic && grandRaw != null) {
+      final grand = _cleanFolderName(grandRaw);
       if (grand != null && grand != album) {
         artist = grand;
       }
@@ -499,6 +517,167 @@ class AudioMetadataExtractor {
       album: album,
       albumArtist: albumArtist,
       durationMs: durationMs,
+    );
+  }
+
+  static Future<AudioTagMetadata> _parseOgg(
+    Uint8List head,
+    int totalSize,
+    Future<Uint8List> Function(int offset, int length) readRange,
+  ) async {
+    int offset = 0;
+    int pagesRead = 0;
+    final packetBuf = BytesBuilder(copy: false);
+    bool collectingComment = false;
+
+    while (offset + 27 < totalSize && pagesRead < 16) {
+      pagesRead++;
+      final hdr = offset + 27 <= head.length
+          ? Uint8List.sublistView(head, offset, offset + 27)
+          : await readRange(offset, 27);
+      if (hdr.length < 27) break;
+      if (hdr[0] != 0x4F || hdr[1] != 0x67 || hdr[2] != 0x67 || hdr[3] != 0x53) {
+        break;
+      }
+      final segCount = hdr[26];
+      final segStart = offset + 27;
+      if (segStart + segCount > totalSize) break;
+      final segTable = segStart + segCount <= head.length
+          ? Uint8List.sublistView(head, segStart, segStart + segCount)
+          : await readRange(segStart, segCount);
+      if (segTable.length < segCount) break;
+
+      int bodyLen = 0;
+      for (int i = 0; i < segCount; i++) {
+        bodyLen += segTable[i];
+      }
+      final bodyStart = segStart + segCount;
+      if (bodyStart + bodyLen > totalSize) break;
+
+      // Read page body if we are on page >= 2 or collecting a multi-page comment packet
+      if (pagesRead >= 2 || collectingComment) {
+        final body = bodyStart + bodyLen <= head.length
+            ? Uint8List.sublistView(head, bodyStart, bodyStart + bodyLen)
+            : await readRange(bodyStart, bodyLen);
+        if (body.length < bodyLen) break;
+
+        int cursor = 0;
+        for (int i = 0; i < segCount; i++) {
+          final l = segTable[i];
+          if (collectingComment) {
+            packetBuf.add(Uint8List.sublistView(body, cursor, cursor + l));
+            cursor += l;
+            if (l < 255) {
+              // Comment packet finished!
+              return _parseOggCommentPacket(packetBuf.takeBytes());
+            }
+          } else {
+            // Start of a new packet — check for OpusTags or \x03vorbis
+            final remaining = bodyLen - cursor;
+            if (remaining >= 8 &&
+                body[cursor] == 0x4F && // O
+                body[cursor + 1] == 0x70 && // p
+                body[cursor + 2] == 0x75 && // u
+                body[cursor + 3] == 0x73 && // s
+                body[cursor + 4] == 0x54 && // T
+                body[cursor + 5] == 0x61 && // a
+                body[cursor + 6] == 0x67 && // g
+                body[cursor + 7] == 0x73) { // s
+              collectingComment = true;
+              packetBuf.add(Uint8List.sublistView(body, cursor, cursor + l));
+              cursor += l;
+              if (l < 255) {
+                return _parseOggCommentPacket(packetBuf.takeBytes());
+              }
+            } else if (remaining >= 7 &&
+                body[cursor] == 0x03 &&
+                body[cursor + 1] == 0x76 && // v
+                body[cursor + 2] == 0x6F && // o
+                body[cursor + 3] == 0x72 && // r
+                body[cursor + 4] == 0x62 && // b
+                body[cursor + 5] == 0x69 && // i
+                body[cursor + 6] == 0x73) { // s
+              collectingComment = true;
+              packetBuf.add(Uint8List.sublistView(body, cursor, cursor + l));
+              cursor += l;
+              if (l < 255) {
+                return _parseOggCommentPacket(packetBuf.takeBytes());
+              }
+            } else {
+              cursor += l;
+            }
+          }
+          if (packetBuf.length > _maxTagReadBytes) {
+            return const AudioTagMetadata();
+          }
+        }
+      }
+
+      offset = bodyStart + bodyLen;
+    }
+
+    if (collectingComment && packetBuf.length > 8) {
+      return _parseOggCommentPacket(packetBuf.takeBytes());
+    }
+    return const AudioTagMetadata();
+  }
+
+  static AudioTagMetadata _parseOggCommentPacket(Uint8List packet) {
+    int c = 0;
+    if (packet.length >= 8 &&
+        packet[0] == 0x4F &&
+        packet[1] == 0x70 &&
+        packet[2] == 0x75 &&
+        packet[3] == 0x73 &&
+        packet[4] == 0x54 &&
+        packet[5] == 0x61 &&
+        packet[6] == 0x67 &&
+        packet[7] == 0x73) {
+      c = 8; // skip "OpusTags"
+    } else if (packet.length >= 7 && packet[0] == 0x03) {
+      c = 7; // skip "\x03vorbis"
+    } else {
+      return const AudioTagMetadata();
+    }
+    if (c + 4 > packet.length) return const AudioTagMetadata();
+    final vendorLen = _readUint32LE(packet, c);
+    c += 4 + vendorLen;
+    if (c + 4 > packet.length) return const AudioTagMetadata();
+    final count = _readUint32LE(packet, c);
+    c += 4;
+    String? title;
+    String? artist;
+    String? album;
+    String? albumArtist;
+    for (int i = 0; i < count && c + 4 <= packet.length; i++) {
+      final len = _readUint32LE(packet, c);
+      c += 4;
+      if (c + len > packet.length) break;
+      final entry = utf8.decode(
+        Uint8List.sublistView(packet, c, c + len),
+        allowMalformed: true,
+      );
+      c += len;
+      final eq = entry.indexOf('=');
+      if (eq <= 0) continue;
+      final k = entry.substring(0, eq).toUpperCase();
+      final v = _cleanText(entry.substring(eq + 1));
+      if (v == null) continue;
+      if (k == 'TITLE') {
+        title ??= v;
+      } else if (k == 'ARTIST') {
+        artist ??= v;
+      } else if (k == 'ALBUM') {
+        album ??= v;
+      } else if (k == 'ALBUMARTIST' || k == 'ALBUM ARTIST') {
+        albumArtist ??= v;
+      }
+    }
+    return AudioTagMetadata(
+      title: title,
+      artist: artist,
+      album: album,
+      albumArtist: albumArtist,
     );
   }
 
