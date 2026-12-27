@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -125,16 +126,28 @@ class ComicDownscaleHandler(messenger: BinaryMessenger) : MethodChannel.MethodCa
                 val initCap = if (expectedSize > 0) expectedSize else max(4096, compData.size * 2)
                 val out = ByteArrayOutputStream(initCap)
                 val buf = ByteArray(16384)
+                var truncated = false
                 while (!inflater.finished()) {
                     val count = inflater.inflate(buf)
                     if (count == 0) {
-                        if (inflater.needsInput() || inflater.needsDictionary()) break
+                        if (inflater.needsInput() || inflater.needsDictionary()) {
+                            truncated = true
+                            break
+                        }
                     } else {
                         out.write(buf, 0, count)
                     }
                 }
                 val bytes = out.toByteArray()
-                mainHandler.post { result.success(bytes) }
+                if (truncated || !inflater.finished()) {
+                    val msg = "Deflate stream truncated/corrupted: got=${bytes.size}B expected=${expectedSize}B needsInput=${inflater.needsInput()} needsDict=${inflater.needsDictionary()}"
+                    Log.w("ComicDownscale", msg)
+                    mainHandler.post {
+                        result.error("NATIVE_INFLATE_TRUNCATED", msg, null)
+                    }
+                } else {
+                    mainHandler.post { result.success(bytes) }
+                }
             } catch (e: Throwable) {
                 mainHandler.post {
                     result.error("NATIVE_INFLATE_ERR", e.message ?: "unknown", null)

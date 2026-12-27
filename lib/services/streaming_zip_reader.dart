@@ -826,8 +826,13 @@ class _InflateWorkerPool {
     bool useDartIoZlib = false,
   }) async {
     await _ensureInit();
-    final worker = _workers[_next % _workers.length];
+    final idx = _next % _workers.length;
     _next++;
+    var worker = _workers[idx];
+    if (!worker.isAlive) {
+      worker = await _InflateWorker.spawn();
+      _workers[idx] = worker;
+    }
     return worker.inflate(compData, useDartIoZlib: useDartIoZlib);
   }
 }
@@ -835,10 +840,20 @@ class _InflateWorkerPool {
 class _InflateWorker {
   final SendPort _cmdPort;
   final ReceivePort _replyPort;
+  final ReceivePort _errorPort;
+  final ReceivePort _exitPort;
   final Map<int, Completer<Uint8List>> _pending = {};
   int _nextId = 1;
+  bool _dead = false;
 
-  _InflateWorker._(this._cmdPort, this._replyPort) {
+  bool get isAlive => !_dead;
+
+  _InflateWorker._(
+    this._cmdPort,
+    this._replyPort,
+    this._errorPort,
+    this._exitPort,
+  ) {
     _replyPort.listen((msg) {
       if (msg is! List || msg.length < 2) return;
       final id = msg[0] as int;
@@ -852,29 +867,65 @@ class _InflateWorker {
         c.complete(Uint8List(0));
       }
     });
+    _errorPort.listen((err) {
+      _failAll(StateError('Inflate isolate error: $err'));
+    });
+    _exitPort.listen((_) {
+      _failAll(StateError('Inflate isolate exited unexpectedly'));
+    });
+  }
+
+  void _failAll(Object error) {
+    if (_dead) return;
+    _dead = true;
+    final entries = _pending.values.toList();
+    _pending.clear();
+    for (final c in entries) {
+      if (!c.isCompleted) {
+        c.completeError(error);
+      }
+    }
+    _replyPort.close();
+    _errorPort.close();
+    _exitPort.close();
   }
 
   static Future<_InflateWorker> spawn() async {
     final initPort = ReceivePort();
     final replyPort = ReceivePort();
-    await Isolate.spawn(_workerMain, [initPort.sendPort, replyPort.sendPort]);
+    final errorPort = ReceivePort();
+    final exitPort = ReceivePort();
+    await Isolate.spawn(
+      _workerMain,
+      [initPort.sendPort, replyPort.sendPort],
+      onError: errorPort.sendPort,
+      onExit: exitPort.sendPort,
+    );
     final cmdPort = await initPort.first as SendPort;
     initPort.close();
-    return _InflateWorker._(cmdPort, replyPort);
+    return _InflateWorker._(cmdPort, replyPort, errorPort, exitPort);
   }
 
   Future<Uint8List> inflate(
     Uint8List compData, {
     bool useDartIoZlib = false,
   }) {
+    if (_dead) {
+      return Future.error(StateError('Inflate isolate is no longer alive'));
+    }
     final id = _nextId++;
     final c = Completer<Uint8List>();
     _pending[id] = c;
-    _cmdPort.send([
-      id,
-      TransferableTypedData.fromList([compData]),
-      useDartIoZlib,
-    ]);
+    try {
+      _cmdPort.send([
+        id,
+        TransferableTypedData.fromList([compData]),
+        useDartIoZlib,
+      ]);
+    } catch (e) {
+      _pending.remove(id);
+      c.completeError(e);
+    }
     return c.future;
   }
 

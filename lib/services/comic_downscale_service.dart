@@ -148,7 +148,7 @@ class ComicDownscaleService {
   }
 
   Future<void> _acquire(int maxConcurrent) async {
-    final limit = maxConcurrent.clamp(1, 6);
+    final limit = maxConcurrent.clamp(1, 8);
     if (_activeCount < limit) {
       _activeCount++;
       _emitStats();
@@ -161,7 +161,7 @@ class ComicDownscaleService {
   }
 
   void _release(int maxConcurrent) {
-    final limit = maxConcurrent.clamp(1, 6);
+    final limit = maxConcurrent.clamp(1, 8);
     if (_waiters.isNotEmpty && _activeCount <= limit) {
       final next = _waiters.removeFirst();
       next.complete();
