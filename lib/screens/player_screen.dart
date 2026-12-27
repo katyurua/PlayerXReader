@@ -148,7 +148,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _duration = resume.duration;
       _isPlaying = resume.player.state.playing;
     } else {
-      unawaited(MiniAudioPlayerService.instance.stopAndDispose());
+      if (MiniAudioPlayerService.instance.hasActiveSession) {
+        unawaited(MiniAudioPlayerService.instance.stopAndDispose());
+      }
       _player = Player(
         configuration: const PlayerConfiguration(
           bufferSize: 32 * 1024 * 1024,

@@ -328,6 +328,7 @@ class MiniAudioPlayerService {
 
   /// 完全停止并释放音频播放会话（关闭控制栏按钮调用）。
   Future<void> stopAndDispose() async {
+    if (_player == null && state.value == null) return;
     _cancelSubs();
     final player = _player;
     final prevName = state.value?.item.name ?? '';

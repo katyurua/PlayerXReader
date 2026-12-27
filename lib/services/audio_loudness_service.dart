@@ -67,6 +67,7 @@ class AudioLoudnessService {
   final ValueNotifier<int> version = ValueNotifier<int>(0);
 
   bool _batchCancelled = false;
+  bool _hasManagedFilter = false;
   int _batchToken = 0;
 
   /// 根据已知文件元数据生成指纹（零网络、零文件读取）。
@@ -487,6 +488,9 @@ class AudioLoudnessService {
   }
 
   Future<void> _setManagedFilter(dynamic nativePlayer, String? filterEntry) async {
+    if ((filterEntry == null || filterEntry.isEmpty) && !_hasManagedFilter) {
+      return;
+    }
     try {
       String current = '';
       try {
@@ -503,6 +507,7 @@ class AudioLoudnessService {
         parts.add(filterEntry);
       }
       await nativePlayer.setProperty('af', parts.join(','));
+      _hasManagedFilter = filterEntry != null && filterEntry.isNotEmpty;
     } catch (e) {
       AppLogger.instance.log('LOUDNESS', '更新 mpv 响度滤镜失败: $e');
     }
