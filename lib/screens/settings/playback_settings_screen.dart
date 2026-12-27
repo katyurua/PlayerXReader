@@ -436,7 +436,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                               ),
                             );
                             if (picked != null) {
-                              _update(_settings.copyWith(loudnessMode: picked));
+                              await _update(_settings.copyWith(loudnessMode: picked));
+                              AudioLoudnessService.instance.notifyDisplayChanged();
                             }
                           },
                         ),
@@ -495,6 +496,22 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                           value: _settings.loudnessAutoScanOnPlay,
                           onChanged: (v) =>
                               _update(_settings.copyWith(loudnessAutoScanOnPlay: v)),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.playlist_play_rounded),
+                          title: const Text('手动扫描并发数'),
+                          subtitle: Text('当前 ${_settings.loudnessScanConcurrency} 路并发（默认 4）'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _pickIntOption(
+                            title: '选择响度扫描并发数',
+                            options: PlaybackSettings.loudnessConcurrencyOptions,
+                            current: _settings.loudnessScanConcurrency,
+                            unit: '路',
+                            onSelected: (v) => _update(
+                              _settings.copyWith(loudnessScanConcurrency: v),
+                            ),
+                          ),
                         ),
                         const Divider(height: 1),
                         ListTile(

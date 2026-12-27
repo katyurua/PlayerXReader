@@ -6,6 +6,7 @@ import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../models/browser_settings.dart';
 import '../services/app_database.dart';
+import '../services/audio_loudness_service.dart';
 import '../services/media_history_service.dart';
 import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
@@ -190,11 +191,25 @@ class MediaMetaSubtitle extends StatefulWidget {
 class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
   MediaProgress? _progress;
   ({int lastPage, int totalPages})? _comicProgress;
+  String? _loudnessLabel;
 
   @override
   void initState() {
     super.initState();
+    AudioLoudnessService.instance.version.addListener(_onLoudnessVersionChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    AudioLoudnessService.instance.version.removeListener(_onLoudnessVersionChanged);
+    super.dispose();
+  }
+
+  void _onLoudnessVersionChanged() {
+    if (widget.item.isAudio) {
+      _loadLoudness();
+    }
   }
 
   @override
@@ -206,10 +221,23 @@ class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
     }
   }
 
+  Future<void> _loadLoudness() async {
+    if (!widget.item.isAudio) return;
+    final label = await AudioLoudnessService.instance.getDisplayLoudnessLabel(widget.item);
+    if (mounted && label != _loudnessLabel) {
+      setState(() => _loudnessLabel = label);
+    }
+  }
+
   Future<void> _load() async {
     if (widget.item.isPlayableMedia) {
       final p = await MediaHistoryService.instance.getProgress(widget.item.cacheKey);
       if (mounted) setState(() => _progress = p);
+      if (widget.item.isAudio) {
+        await _loadLoudness();
+      } else if (_loudnessLabel != null && mounted) {
+        setState(() => _loudnessLabel = null);
+      }
       return;
     }
     if (widget.item.isComic) {
@@ -275,12 +303,25 @@ class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
           ],
         ),
         if (widget.item.isPlayableMedia)
-          Text(
-            _progress?.displayText ?? '--:--',
-            style: TextStyle(
-              fontSize: 11,
-              color: Theme.of(context).colorScheme.outline,
-            ),
+          Row(
+            children: [
+              Text(
+                _progress?.displayText ?? '--:--',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.outline,
+                ),
+              ),
+              if (widget.item.isAudio && _loudnessLabel != null) ...[
+                Text(
+                  ' · $_loudnessLabel',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+                ),
+              ],
+            ],
           )
         else if (widget.item.isComic && _comicProgress != null)
           Text(

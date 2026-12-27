@@ -16,6 +16,7 @@ class PlaybackSettings {
     128, 256, 512, 1024, 1536, 2048,
   ];
   static const List<double> loudnessTargetOptions = [-14.0, -16.0, -18.0];
+  static const List<int> loudnessConcurrencyOptions = [1, 2, 3, 4, 6, 8];
 
   final int cacheSeconds;
   final int bufferSizeMb;
@@ -40,6 +41,7 @@ class PlaybackSettings {
   final bool loudnessPreventClipping;
   final bool loudnessFallbackDynaudnorm;
   final bool loudnessAutoScanOnPlay;
+  final int loudnessScanConcurrency;
 
   const PlaybackSettings({
     this.cacheSeconds = 15,
@@ -61,6 +63,7 @@ class PlaybackSettings {
     this.loudnessPreventClipping = true,
     this.loudnessFallbackDynaudnorm = false,
     this.loudnessAutoScanOnPlay = false,
+    this.loudnessScanConcurrency = 4,
   });
 
   PlaybackSettings copyWith({
@@ -83,6 +86,7 @@ class PlaybackSettings {
     bool? loudnessPreventClipping,
     bool? loudnessFallbackDynaudnorm,
     bool? loudnessAutoScanOnPlay,
+    int? loudnessScanConcurrency,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
@@ -110,6 +114,8 @@ class PlaybackSettings {
           loudnessFallbackDynaudnorm ?? this.loudnessFallbackDynaudnorm,
       loudnessAutoScanOnPlay:
           loudnessAutoScanOnPlay ?? this.loudnessAutoScanOnPlay,
+      loudnessScanConcurrency:
+          (loudnessScanConcurrency ?? this.loudnessScanConcurrency).clamp(1, 8),
     );
   }
 
@@ -133,6 +139,7 @@ class PlaybackSettings {
         'loudnessPreventClipping': loudnessPreventClipping,
         'loudnessFallbackDynaudnorm': loudnessFallbackDynaudnorm,
         'loudnessAutoScanOnPlay': loudnessAutoScanOnPlay,
+        'loudnessScanConcurrency': loudnessScanConcurrency,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -169,6 +176,8 @@ class PlaybackSettings {
       loudnessFallbackDynaudnorm:
           json['loudnessFallbackDynaudnorm'] as bool? ?? false,
       loudnessAutoScanOnPlay: json['loudnessAutoScanOnPlay'] as bool? ?? false,
+      loudnessScanConcurrency:
+          ((json['loudnessScanConcurrency'] as num?)?.toInt() ?? 4).clamp(1, 8),
     );
   }
 

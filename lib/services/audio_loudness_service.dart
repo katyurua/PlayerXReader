@@ -46,8 +46,7 @@ class AudioLoudnessService {
   static final AudioLoudnessService instance = AudioLoudnessService._();
 
   static const String _mpvFilterTag = '@pxr_rg:';
-  static const int _localMaxConcurrency = 3;
-  static const int _remoteMaxConcurrency = 2;
+  static const int defaultScanConcurrency = 4;
 
   static final RegExp _reIntegrated = RegExp(
     r'I:\s*([+-]?\d+(?:\.\d+)?)\s*LUFS',
@@ -65,6 +64,7 @@ class AudioLoudnessService {
 
   final ValueNotifier<AudioLoudnessScanProgress> progress =
       ValueNotifier(const AudioLoudnessScanProgress());
+  final ValueNotifier<int> version = ValueNotifier<int>(0);
 
   bool _batchCancelled = false;
   int _batchToken = 0;
@@ -269,6 +269,7 @@ class AudioLoudnessService {
       );
       _memCache[key] = record;
       await AppDatabase.instance.upsertAudioLoudness(record);
+      version.value++;
       AppLogger.instance.log(
         'LOUDNESS',
         '扫描完成: ${item.name} I=${record.integratedLufs.toStringAsFixed(1)} LUFS, '
@@ -287,27 +288,23 @@ class AudioLoudnessService {
     }
   }
 
-  /// 批量扫描一组音频文件（独立并发池：本地 3 路、SMB/WebDAV 2 路）。
+  /// 批量扫描一组音频文件（并发数由用户设置决定，默认 4 路）。
   Future<void> scanItems(
     List<BrowserItem> items, {
     bool forceRescan = false,
+    int? maxConcurrency,
   }) async {
     final audioItems = items.where((e) => e.isAudio).toList();
     if (audioItems.isEmpty) return;
+
+    final settings = await PlaybackSettings.load();
+    final concurrency = (maxConcurrency ?? settings.loudnessScanConcurrency).clamp(1, 8);
 
     cancelScan();
     final token = ++_batchToken;
     _batchCancelled = false;
 
-    final localQueue = Queue<BrowserItem>();
-    final remoteQueue = Queue<BrowserItem>();
-    for (final item in audioItems) {
-      if (item.sourceType == MediaSourceType.local) {
-        localQueue.add(item);
-      } else {
-        remoteQueue.add(item);
-      }
-    }
+    final queue = Queue<BrowserItem>.from(audioItems);
 
     int completed = 0;
     int succeeded = 0;
@@ -331,7 +328,7 @@ class AudioLoudnessService {
     emit(audioItems.first.name);
     AppLogger.instance.log(
       'LOUDNESS',
-      '开始批量响度扫描: 共 $total 首 (本地 ${localQueue.length}, 远程 ${remoteQueue.length})',
+      '开始批量响度扫描: 共 $total 首 (并发=$concurrency)',
     );
 
     bool cancelled() => _batchCancelled || token != _batchToken;
@@ -366,13 +363,9 @@ class AudioLoudnessService {
     }
 
     final workers = <Future<void>>[];
-    final localCount = math.min(_localMaxConcurrency, localQueue.length);
-    final remoteCount = math.min(_remoteMaxConcurrency, remoteQueue.length);
-    for (int i = 0; i < localCount; i++) {
-      workers.add(worker(localQueue));
-    }
-    for (int i = 0; i < remoteCount; i++) {
-      workers.add(worker(remoteQueue));
+    final workerCount = math.min(concurrency, queue.length);
+    for (int i = 0; i < workerCount; i++) {
+      workers.add(worker(queue));
     }
     await Future.wait(workers);
 
@@ -408,6 +401,7 @@ class AudioLoudnessService {
   Future<void> clearCache() async {
     _memCache.clear();
     await AppDatabase.instance.clearAudioLoudness();
+    version.value++;
     AppLogger.instance.log('LOUDNESS', '已清空全部响度缓存');
   }
 
@@ -469,6 +463,27 @@ class AudioLoudnessService {
         }),
       );
     }
+  }
+
+  /// 供文件浏览器展示用：按当前模式返回单曲响度或专辑平均响度文案（未扫描返回 null）。
+  Future<String?> getDisplayLoudnessLabel(BrowserItem item) async {
+    if (!item.isAudio) return null;
+    final settings = await PlaybackSettings.load();
+    if (settings.loudnessMode == AudioLoudnessMode.album) {
+      final albumLufs = await getAlbumIntegratedLufs(item);
+      if (albumLufs != null && albumLufs.isFinite) {
+        return '${albumLufs.toStringAsFixed(1)} LUFS';
+      }
+      return null;
+    }
+    final record = await getValid(item);
+    if (record == null) return null;
+    return '${record.integratedLufs.toStringAsFixed(1)} LUFS';
+  }
+
+  /// 通知浏览器刷新响度展示（例如切换单曲/专辑模式后）。
+  void notifyDisplayChanged() {
+    version.value++;
   }
 
   Future<void> _setManagedFilter(dynamic nativePlayer, String? filterEntry) async {
