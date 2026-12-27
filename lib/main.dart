@@ -8,16 +8,18 @@ import 'services/app_version_service.dart';
 import 'models/browser_settings.dart';
 import 'models/playback_settings.dart';
 import 'services/locale_service.dart';
+import 'services/theme_service.dart';
 import 'services/thumbnail_service.dart';
 import 'services/smb_stream_proxy.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
-  final (_, _, _, pb, bs, _) = await (
+  final (_, _, _, _, pb, bs, _) = await (
     AppVersionService.instance.init(),
     AppLogger.instance.init(),
     LocaleService.instance.load(),
+    ThemeService.instance.load(),
     PlaybackSettings.load(),
     BrowserSettings.load(),
     SmbStreamProxy.instance.start(),
@@ -34,24 +36,25 @@ class SmbVideoPlayerApp extends StatelessWidget {
     return ValueListenableBuilder<Locale?>(
       valueListenable: LocaleService.instance.localeNotifier,
       builder: (context, locale, _) {
-        return MaterialApp(
-          title: 'PlayerXReader',
-          debugShowCheckedModeBanner: false,
-          locale: locale,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          theme: ThemeData(
-            useMaterial3: true,
-            brightness: Brightness.dark,
-            colorSchemeSeed: const Color(0xFF4F8EF7),
-            scaffoldBackgroundColor: const Color(0xFF0E1015),
-            cardColor: const Color(0xFF171A23),
-            appBarTheme: const AppBarTheme(
-              backgroundColor: Color(0xFF0E1015),
-              elevation: 0,
-            ),
-          ),
-          home: const HomeScreen(),
+        return ValueListenableBuilder<AppThemeState>(
+          valueListenable: ThemeService.instance.themeNotifier,
+          builder: (context, themeState, _) {
+            final svc = ThemeService.instance;
+            return MaterialApp(
+              title: 'PlayerXReader',
+              debugShowCheckedModeBanner: false,
+              locale: locale,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              themeMode: themeState.mode.flutterThemeMode,
+              theme: svc.buildLightTheme(themeState.accent),
+              darkTheme: svc.buildDarkTheme(
+                themeState.accent,
+                oled: themeState.isOled,
+              ),
+              home: const HomeScreen(),
+            );
+          },
         );
       },
     );

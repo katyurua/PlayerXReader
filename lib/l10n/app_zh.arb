@@ -973,5 +973,20 @@
   "expNeteaseLyricDownloadSub": "打开播放器歌词且本地无歌词时，优先用音频 Tag（缺失时退回文件名与目录名）模糊搜索网易云并按匹配率保存 LRC 到本地，支持手动更换",
   "expNeteaseLyricClearCacheTitle": "清理已下载的在线歌词",
   "expNeteaseLyricClearCacheSub": "删除本地缓存的网易云 LRC 歌词文件",
-  "expNeteaseLyricCacheCleared": "已清理本地在线歌词缓存"
+  "expNeteaseLyricCacheCleared": "已清理本地在线歌词缓存",
+  "themeTitle": "主题与外观",
+  "themeModeSection": "外观模式",
+  "themeAccentSection": "主题色",
+  "themeModeSystem": "跟随系统",
+  "themeModeLight": "浅色",
+  "themeModeDark": "深色",
+  "themeModeOled": "OLED 纯黑",
+  "themeColorBlue": "海蓝",
+  "themeColorIndigo": "靛青",
+  "themeColorPurple": "紫罗兰",
+  "themeColorPink": "樱粉",
+  "themeColorRose": "绯红",
+  "themeColorOrange": "琥珀橙",
+  "themeColorGreen": "翡翠绿",
+  "themeColorTeal": "青碧"
 }

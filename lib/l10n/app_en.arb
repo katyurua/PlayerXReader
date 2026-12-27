@@ -973,5 +973,20 @@
   "expNeteaseLyricDownloadSub": "When viewing lyrics with none available locally, fuzzy-search Netease using audio tags (falling back to filename/folder), pick the best match, and cache LRC locally with manual switching",
   "expNeteaseLyricClearCacheTitle": "Clear Downloaded Online Lyrics",
   "expNeteaseLyricClearCacheSub": "Delete locally cached Netease LRC lyric files",
-  "expNeteaseLyricCacheCleared": "Online lyric cache cleared"
+  "expNeteaseLyricCacheCleared": "Online lyric cache cleared",
+  "themeTitle": "Theme & Appearance",
+  "themeModeSection": "Appearance Mode",
+  "themeAccentSection": "Accent Color",
+  "themeModeSystem": "System",
+  "themeModeLight": "Light",
+  "themeModeDark": "Dark",
+  "themeModeOled": "OLED Black",
+  "themeColorBlue": "Blue",
+  "themeColorIndigo": "Indigo",
+  "themeColorPurple": "Purple",
+  "themeColorPink": "Pink",
+  "themeColorRose": "Rose",
+  "themeColorOrange": "Orange",
+  "themeColorGreen": "Green",
+  "themeColorTeal": "Teal"
 }

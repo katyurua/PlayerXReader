@@ -93,6 +93,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   SmbServerConfig? _activeSmbServer;
   List<BrowserItem> _items = [];
   bool _loading = true;
+  /// 目录切换方向：1 表示进入子目录（右→左微移），-1 表示返回上级（左→右微移）。
+  int _navDir = 1;
   String? _error;
   _ViewMode _viewMode = _ViewMode.list;
   BrowserSettings _browserSettings = const BrowserSettings();
@@ -347,6 +349,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _openItem(BrowserItem item) async {
     if (item.isDirectory) {
       _saveCurrentScroll();
+      _navDir = 1;
       _history.add((path: _currentPath, server: _activeSmbServer));
       if (widget.sourceType == MediaSourceType.smb &&
           _activeSmbServer != null &&
@@ -607,6 +610,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<bool> _handleBack() async {
     if (_history.isNotEmpty) {
       _saveCurrentScroll();
+      _navDir = -1;
       final prev = _history.removeLast();
       _currentPath = prev.path;
       _activeSmbServer = prev.server;
@@ -785,7 +789,43 @@ class _BrowserScreenState extends State<BrowserScreen> {
         ),
         body: Stack(
         children: [
-          _buildBody(),
+          ClipRect(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 170),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (currentChild, previousChildren) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  ...previousChildren,
+                  if (currentChild != null) currentChild,
+                ],
+              ),
+              transitionBuilder: (child, animation) {
+                final keyStr =
+                    '${_activeSmbServer?.share ?? ""}:$_currentPath';
+                final isIncoming =
+                    child.key == ValueKey<String>('dir_$keyStr');
+                final beginX = isIncoming ? (0.06 * _navDir) : (-0.04 * _navDir);
+                return FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: Offset(beginX, 0.0),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                );
+              },
+              child: KeyedSubtree(
+                key: ValueKey<String>(
+                  'dir_${_activeSmbServer?.share ?? ""}:$_currentPath',
+                ),
+                child: _buildBody(),
+              ),
+            ),
+          ),
           ValueListenableBuilder<AudioLoudnessScanProgress>(
             valueListenable: AudioLoudnessService.instance.progress,
             builder: (context, p, _) {
