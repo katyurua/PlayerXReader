@@ -84,7 +84,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   LyricsDocument? _lyrics;
   int _lyricsOffsetMs = 0;
   bool _lyricsAutoDownloading = false;
+  int _autoLyricSeq = 0;
   final Set<String> _autoLyricAttemptedKeys = {};
+  StreamSubscription<
+      ({String cacheKey, LyricsDocument? doc, SavedOnlineLyricMeta meta})>?
+      _lyricSavedSub;
   List<BrowserItem> _externalSubtitles = [];
   String? _activeExternalSubKey;
   bool _isSpeedLocked = false;
@@ -142,6 +146,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   void initState() {
     super.initState();
     ThumbnailService.instance.setPlaybackPaused(true);
+    _lyricSavedSub = NeteaseLyricService.instance.onLyricSaved.listen((evt) {
+      if (!mounted || _isExiting) return;
+      if (evt.cacheKey != _currentItem.cacheKey) return;
+      setState(() {
+        if (evt.doc != null && evt.doc!.lines.isNotEmpty) {
+          _lyrics = evt.doc;
+        }
+        _lyricsAutoDownloading = false;
+      });
+      AppLogger.instance.log(
+        'LYRICS',
+        '播放器收到歌词保存广播并刷新 UI: ${_currentItem.name} (${evt.doc?.lines.length ?? 0} 行)',
+      );
+    });
     final resume = widget.resumeAudio;
     _currentIndex = resume != null ? resume.currentIndex : widget.initialIndex;
     _playlistCtrl = PlaylistController(
@@ -563,14 +581,47 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (override == LyricsService.overrideOff || override == '__none__') return;
     if (_isExiting || !mounted || _currentItem.cacheKey != key) return;
 
+    final existingLrc = await NeteaseLyricService.instance.readCachedLrc(item);
+    if (existingLrc != null && existingLrc.trim().isNotEmpty) {
+      final doc = LyricsService.parseLrc(existingLrc, source: 'netease:lrc');
+      if (doc != null && doc.lines.isNotEmpty) {
+        LyricsService.instance.putCache(key, doc);
+        if (mounted && _currentItem.cacheKey == key) {
+          setState(() {
+            _lyrics = doc;
+            _lyricsAutoDownloading = false;
+          });
+          AppLogger.instance.log(
+            'LYRICS',
+            '命中本地已缓存网易云歌词并直接显示: ${item.name} (${doc.lines.length} 行)',
+          );
+        }
+        return;
+      }
+    }
+
     _autoLyricAttemptedKeys.add(key);
+    final seq = ++_autoLyricSeq;
     setState(() => _lyricsAutoDownloading = true);
+    AppLogger.instance.log('LYRICS', '开始后台自动下载歌词(seq=$seq): ${item.name}');
+
+    final watchdog = Timer(const Duration(seconds: 25), () {
+      if (mounted && seq == _autoLyricSeq && _lyricsAutoDownloading) {
+        AppLogger.instance.log('LYRICS', '后台下载歌词超时复位状态(seq=$seq): ${item.name}');
+        setState(() => _lyricsAutoDownloading = false);
+      }
+    });
+
     try {
       final saved = await NeteaseLyricService.instance.autoMatchAndDownload(
         item,
         playerDurationMs: _duration.inMilliseconds > 0
             ? _duration.inMilliseconds
             : null,
+      );
+      AppLogger.instance.log(
+        'LYRICS',
+        'autoMatchAndDownload 返回(seq=$seq): saved=${saved != null}, mounted=$mounted, isExiting=$_isExiting, keyMatch=${_currentItem.cacheKey == key}',
       );
       if (saved != null && !_isExiting && mounted && _currentItem.cacheKey == key) {
         final rawText = saved.rawLrc ??
@@ -584,21 +635,25 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         }
         if (mounted && _currentItem.cacheKey == key) {
           setState(() {
-            _lyrics = doc;
+            if (doc != null && doc.lines.isNotEmpty) {
+              _lyrics = doc;
+            }
             _lyricsAutoDownloading = false;
           });
           AppLogger.instance.log(
             'LYRICS',
-            '自动下载完成并即时刷新界面: ${item.name} (${doc?.lines.length ?? 0} 行)',
+            '自动下载完成并即时刷新界面(seq=$seq): ${item.name} (${doc?.lines.length ?? 0} 行)',
           );
           return;
         }
       }
     } catch (e) {
-      AppLogger.instance.log('LYRICS', '自动下载歌词流程异常(${item.name}): $e');
+      AppLogger.instance.log('LYRICS', '自动下载歌词流程异常(seq=$seq, ${item.name}): $e');
     } finally {
-      if (mounted && _lyricsAutoDownloading) {
+      watchdog.cancel();
+      if (mounted && seq == _autoLyricSeq && _lyricsAutoDownloading) {
         setState(() => _lyricsAutoDownloading = false);
+        AppLogger.instance.log('LYRICS', '结束后台自动下载并复位加载态(seq=$seq): ${item.name}');
       }
     }
   }
@@ -1748,6 +1803,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _lyricSavedSub?.cancel();
     unawaited(SeekPreviewService.instance.stopAndClear());
     if (!_handedOffToMini) {
       BackgroundPlaybackService.instance.clearCommandHandler(this);

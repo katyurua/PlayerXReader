@@ -133,6 +133,14 @@ class NeteaseLyricService {
   /// 单曲并发去重：同一首歌在后台自动下载中时不重复发起网络请求。
   final Map<String, Future<SavedOnlineLyricMeta?>> _inFlight = {};
 
+  /// 广播流：歌词文件写盘并解析成功后立即推送给所有播放页面，确保界面无延迟刷新。
+  final StreamController<
+      ({String cacheKey, LyricsDocument? doc, SavedOnlineLyricMeta meta})>
+      _savedController = StreamController.broadcast();
+
+  Stream<({String cacheKey, LyricsDocument? doc, SavedOnlineLyricMeta meta})>
+      get onLyricSaved => _savedController.stream;
+
   static String _metaKvKey(String cacheKey) => '$_metaKvPrefix$cacheKey';
 
   Future<Directory> _cacheDir() async {
@@ -281,7 +289,7 @@ class NeteaseLyricService {
       }
       // 如果第一个高优先级关键词已经找到非常高分的匹配，直接提前收敛节省网络往返
       final scoredSoFar = _scoreAndSort(mergedById.values.toList(), hint);
-      if (scoredSoFar.isNotEmpty && scoredSoFar.first.matchScore >= 0.85) {
+      if (scoredSoFar.isNotEmpty && scoredSoFar.first.matchScore >= 0.72) {
         break;
       }
     }
@@ -481,14 +489,21 @@ class NeteaseLyricService {
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
       rawLrc: formatted,
     );
-    try {
-      await AppDatabase.instance.setKv(
-        _metaKvKey(item.cacheKey),
-        jsonEncode(meta.toJson()),
-      );
-    } catch (e) {
-      AppLogger.instance.log('LYRICS', '保存网易云歌词元信息到数据库失败(${item.name}): $e');
-    }
+
+    AppLogger.instance.log(
+      'LYRICS',
+      'LRC 写盘完成并广播刷新: ${item.name} -> ${target.path} (${formatted.length} 字符, ${parsed?.lines.length ?? 0} 行)',
+    );
+    // 立即推送事件给播放器 UI，不等待 SQLite KV 落盘
+    _savedController.add((cacheKey: item.cacheKey, doc: parsed, meta: meta));
+
+    unawaited(
+      AppDatabase.instance
+          .setKv(_metaKvKey(item.cacheKey), jsonEncode(meta.toJson()))
+          .catchError((Object e) {
+        AppLogger.instance.log('LYRICS', '保存网易云歌词元信息到数据库失败(${item.name}): $e');
+      }),
+    );
     return meta;
   }
 

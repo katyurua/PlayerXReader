@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../services/mini_audio_player_service.dart';
 
-/// 文件浏览器底部悬浮圆角矩形音乐控制栏。
+/// 与底部导航栏同风格的音乐控制栏，视觉上从导航栏后方平滑弹出/收回。
 /// 点击主体可无缝返回全屏播放页，点击右侧关闭按钮将完全停止播放并释放资源。
-class MiniAudioPlayerBar extends StatelessWidget {
+class MiniAudioPlayerBar extends StatefulWidget {
   final VoidCallback onExpand;
   final bool useBottomSafeArea;
 
@@ -17,175 +17,258 @@ class MiniAudioPlayerBar extends StatelessWidget {
   });
 
   @override
+  State<MiniAudioPlayerBar> createState() => _MiniAudioPlayerBarState();
+}
+
+class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
+  MiniAudioState? _lastState;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final bg = isDark ? const Color(0xF020232F) : const Color(0xF5FFFFFF);
-    final fg = isDark ? Colors.white : Colors.black87;
-    final subFg = isDark ? Colors.white60 : Colors.black54;
-    final borderColor = isDark
-        ? Colors.white.withValues(alpha: 0.12)
-        : Colors.black.withValues(alpha: 0.08);
-    const barRadius = 14.0;
+
+    // 与 Material 3 NavigationBar 保持一致的色系与层次，略提亮一档以体现从导航栏后方弹出的叠加感
+    final navBg = NavigationBarTheme.of(context).backgroundColor ??
+        scheme.surfaceContainer;
+    final bg = Color.alphaBlend(
+      (isDark ? Colors.white : Colors.black).withValues(alpha: isDark ? 0.04 : 0.025),
+      navBg,
+    );
+    final fg = scheme.onSurface;
+    final subFg = scheme.onSurfaceVariant;
+    final accent = scheme.primary;
+    final topBorderColor = (isDark ? Colors.white : Colors.black)
+        .withValues(alpha: isDark ? 0.10 : 0.08);
+    final seamColor = (isDark ? Colors.black : Colors.black)
+        .withValues(alpha: isDark ? 0.38 : 0.08);
+
+    const topRadius = BorderRadius.vertical(top: Radius.circular(18));
 
     return ValueListenableBuilder<MiniAudioState?>(
       valueListenable: MiniAudioPlayerService.instance.state,
       builder: (context, s, _) {
-        if (s == null) return const SizedBox.shrink();
-        final totalMs = s.duration.inMilliseconds;
-        final progress = totalMs > 0
-            ? (s.position.inMilliseconds / totalMs).clamp(0.0, 1.0)
-            : 0.0;
+        if (s != null) {
+          _lastState = s;
+        }
+        final visible = s != null;
+        final data = s ?? _lastState;
 
-        return SafeArea(
-          top: false,
-          bottom: useBottomSafeArea,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(12, 4, 12, useBottomSafeArea ? 10 : 8),
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(barRadius),
-                onTap: onExpand,
-                child: Container(
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: bg,
-                    borderRadius: BorderRadius.circular(barRadius),
-                    border: Border.all(color: borderColor),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.14),
-                        blurRadius: 18,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
+        return ClipRect(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) {
+              return SizeTransition(
+                sizeFactor: anim,
+                axisAlignment: -1.0,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, 1),
+                    end: Offset.zero,
+                  ).animate(anim),
+                  child: child,
+                ),
+              );
+            },
+            child: !visible || data == null
+                ? const SizedBox.shrink(key: ValueKey('mini_empty'))
+                : _buildBar(
+                    key: const ValueKey('mini_visible'),
+                    s: data,
+                    bg: bg,
+                    fg: fg,
+                    subFg: subFg,
+                    accent: accent,
+                    topBorderColor: topBorderColor,
+                    seamColor: seamColor,
+                    topRadius: topRadius,
+                    isDark: isDark,
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(barRadius),
-                    child: Stack(
-                      children: [
-                        Row(
-                          children: [
-                            const SizedBox(width: 6),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                              icon: Icon(Icons.fast_rewind_rounded, color: fg, size: 20),
-                              onPressed: s.canGoPrev
-                                  ? MiniAudioPlayerService.instance.playPrevious
-                                  : null,
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                              icon: Icon(
-                                s.isPlaying
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                color: fg,
-                                size: 25,
-                              ),
-                              onPressed: MiniAudioPlayerService.instance.togglePlayPause,
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                              icon: Icon(Icons.fast_forward_rounded, color: fg, size: 20),
-                              onPressed: s.canGoNext
-                                  ? () => MiniAudioPlayerService.instance.playNext()
-                                  : null,
-                            ),
-                            const SizedBox(width: 6),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: SizedBox(
-                                width: 38,
-                                height: 38,
-                                child: s.coverBytes != null
-                                    ? Image.memory(
-                                        s.coverBytes!,
-                                        fit: BoxFit.cover,
-                                        cacheWidth: 96,
-                                        gaplessPlayback: true,
-                                      )
-                                    : Container(
-                                        color: const Color(0xFF4F8EF7)
-                                            .withValues(alpha: 0.18),
-                                        child: const Icon(
-                                          Icons.music_note_rounded,
-                                          size: 20,
-                                          color: Color(0xFF4F8EF7),
-                                        ),
-                                      ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  _MarqueeText(
-                                    text: s.title,
-                                    style: TextStyle(
-                                      color: fg,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBar({
+    required Key key,
+    required MiniAudioState s,
+    required Color bg,
+    required Color fg,
+    required Color subFg,
+    required Color accent,
+    required Color topBorderColor,
+    required Color seamColor,
+    required BorderRadius topRadius,
+    required bool isDark,
+  }) {
+    final totalMs = s.duration.inMilliseconds;
+    final progress = totalMs > 0
+        ? (s.position.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        : 0.0;
+
+    return SafeArea(
+      key: key,
+      top: false,
+      bottom: widget.useBottomSafeArea,
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          height: 56,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: topRadius,
+            border: Border(
+              top: BorderSide(color: topBorderColor, width: 0.8),
+              left: BorderSide(color: topBorderColor, width: 0.5),
+              right: BorderSide(color: topBorderColor, width: 0.5),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.09),
+                blurRadius: 12,
+                offset: const Offset(0, -3),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: topRadius,
+            child: InkWell(
+              borderRadius: topRadius,
+              onTap: widget.onExpand,
+              child: Stack(
+                children: [
+                  Row(
+                    children: [
+                      const SizedBox(width: 8),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 32, minHeight: 32),
+                        icon:
+                            Icon(Icons.fast_rewind_rounded, color: fg, size: 20),
+                        onPressed: s.canGoPrev
+                            ? MiniAudioPlayerService.instance.playPrevious
+                            : null,
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 34, minHeight: 34),
+                        icon: Icon(
+                          s.isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: fg,
+                          size: 25,
+                        ),
+                        onPressed:
+                            MiniAudioPlayerService.instance.togglePlayPause,
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 32, minHeight: 32),
+                        icon: Icon(Icons.fast_forward_rounded,
+                            color: fg, size: 20),
+                        onPressed: s.canGoNext
+                            ? () => MiniAudioPlayerService.instance.playNext()
+                            : null,
+                      ),
+                      const SizedBox(width: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: SizedBox(
+                          width: 36,
+                          height: 36,
+                          child: s.coverBytes != null
+                              ? Image.memory(
+                                  s.coverBytes!,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 96,
+                                  gaplessPlayback: true,
+                                )
+                              : Container(
+                                  color: accent.withValues(alpha: 0.16),
+                                  child: Icon(
+                                    Icons.music_note_rounded,
+                                    size: 20,
+                                    color: accent,
                                   ),
-                                  if (s.artist != null && s.artist!.isNotEmpty)
-                                    Text(
-                                      s.artist!,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: subFg,
-                                        fontSize: 11.5,
-                                      ),
-                                    ),
-                                ],
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _MarqueeText(
+                              text: s.title,
+                              style: TextStyle(
+                                color: fg,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              tooltip: '停止并关闭',
-                              icon: Icon(Icons.close_rounded, color: subFg, size: 20),
-                              onPressed: () {
-                                MiniAudioPlayerService.instance.stopAndDispose();
-                              },
-                            ),
-                            const SizedBox(width: 4),
+                            if (s.artist != null && s.artist!.isNotEmpty)
+                              Text(
+                                s.artist!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: subFg,
+                                  fontSize: 11.5,
+                                ),
+                              ),
                           ],
                         ),
-                        Positioned(
-                          left: 12,
-                          right: 12,
-                          bottom: 2,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(2),
-                            child: LinearProgressIndicator(
-                              value: progress,
-                              minHeight: 2.2,
-                              backgroundColor: fg.withValues(alpha: 0.10),
-                              valueColor: const AlwaysStoppedAnimation<Color>(
-                                Color(0xFF4F8EF7),
-                              ),
-                            ),
-                          ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: '停止并关闭',
+                        icon: Icon(Icons.close_rounded, color: subFg, size: 20),
+                        onPressed: () {
+                          MiniAudioPlayerService.instance.stopAndDispose();
+                        },
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ),
+                  // 底部与导航栏衔接的细进度条及分割阴影线
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 2.2,
+                          backgroundColor: fg.withValues(alpha: 0.08),
+                          valueColor: AlwaysStoppedAnimation<Color>(accent),
+                        ),
+                        Container(
+                          height: 0.6,
+                          color: seamColor,
                         ),
                       ],
                     ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -324,9 +407,11 @@ class _MarqueeTextState extends State<_MarqueeText> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(widget.text, maxLines: 1, softWrap: false, style: widget.style),
+                Text(widget.text,
+                    maxLines: 1, softWrap: false, style: widget.style),
                 SizedBox(width: widget.gap),
-                Text(widget.text, maxLines: 1, softWrap: false, style: widget.style),
+                Text(widget.text,
+                    maxLines: 1, softWrap: false, style: widget.style),
               ],
             ),
           ),
