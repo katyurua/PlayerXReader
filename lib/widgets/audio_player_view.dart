@@ -42,6 +42,8 @@ class AudioPlayerView extends StatefulWidget {
   final double lyricsLineSpacing;
   final bool lyricsCenterAlign;
   final int lyricsOffsetMs;
+  final bool initialShowLyrics;
+  final ValueChanged<bool>? onToggleLyrics;
   final VoidCallback onBack;
 
   const AudioPlayerView({
@@ -73,6 +75,8 @@ class AudioPlayerView extends StatefulWidget {
     this.lyricsLineSpacing = 10.0,
     this.lyricsCenterAlign = false,
     this.lyricsOffsetMs = 0,
+    this.initialShowLyrics = true,
+    this.onToggleLyrics,
     required this.onBack,
   });
 
@@ -91,6 +95,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
   @override
   void initState() {
     super.initState();
+    _showLyrics = widget.initialShowLyrics;
     _pos = widget.initialPosition;
     _posSub = widget.positionStream.listen((d) {
       if (!mounted || _userDraggingSeek) return;
@@ -101,6 +106,9 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
   @override
   void didUpdateWidget(covariant AudioPlayerView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialShowLyrics != widget.initialShowLyrics) {
+      _showLyrics = widget.initialShowLyrics;
+    }
     if (oldWidget.positionStream != widget.positionStream) {
       _posSub?.cancel();
       _posSub = widget.positionStream.listen((d) {
@@ -578,7 +586,11 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
 
     final toggleBtn = InkWell(
       borderRadius: BorderRadius.circular(20),
-      onTap: () => setState(() => _showLyrics = !_showLyrics),
+      onTap: () {
+        final next = !_showLyrics;
+        setState(() => _showLyrics = next);
+        widget.onToggleLyrics?.call(next);
+      },
       onLongPress: widget.onPickLyrics,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),

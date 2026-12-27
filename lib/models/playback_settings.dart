@@ -48,6 +48,7 @@ class PlaybackSettings {
   final double lyricsLetterSpacing;
   final double lyricsLineSpacing;
   final bool lyricsCenterAlign;
+  final bool audioShowLyrics;
 
   const PlaybackSettings({
     this.cacheSeconds = 15,
@@ -76,6 +77,7 @@ class PlaybackSettings {
     this.lyricsLetterSpacing = -0.2,
     this.lyricsLineSpacing = 10.0,
     this.lyricsCenterAlign = false,
+    this.audioShowLyrics = true,
   });
 
   PlaybackSettings copyWith({
@@ -105,6 +107,7 @@ class PlaybackSettings {
     double? lyricsLetterSpacing,
     double? lyricsLineSpacing,
     bool? lyricsCenterAlign,
+    bool? audioShowLyrics,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
@@ -143,6 +146,7 @@ class PlaybackSettings {
       lyricsLineSpacing:
           (lyricsLineSpacing ?? this.lyricsLineSpacing).clamp(2.0, 28.0),
       lyricsCenterAlign: lyricsCenterAlign ?? this.lyricsCenterAlign,
+      audioShowLyrics: audioShowLyrics ?? this.audioShowLyrics,
     );
   }
 
@@ -173,6 +177,7 @@ class PlaybackSettings {
         'lyricsLetterSpacing': lyricsLetterSpacing,
         'lyricsLineSpacing': lyricsLineSpacing,
         'lyricsCenterAlign': lyricsCenterAlign,
+        'audioShowLyrics': audioShowLyrics,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -217,6 +222,7 @@ class PlaybackSettings {
       lyricsLetterSpacing: ((json['lyricsLetterSpacing'] as num?)?.toDouble() ?? -0.2).clamp(-1.0, 4.0),
       lyricsLineSpacing: ((json['lyricsLineSpacing'] as num?)?.toDouble() ?? 10.0).clamp(2.0, 28.0),
       lyricsCenterAlign: json['lyricsCenterAlign'] as bool? ?? false,
+      audioShowLyrics: json['audioShowLyrics'] as bool? ?? true,
     );
   }
 

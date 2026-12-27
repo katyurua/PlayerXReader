@@ -546,7 +546,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           }
 
           Future<void> updateOffset(int nextMs) async {
-            final clamped = nextMs.clamp(-10000, 10000);
+            final clamped = nextMs.clamp(-40000, 40000);
             setState(() => _lyricsOffsetMs = clamped);
             setModalState(() {});
             await LyricsService.instance.setOffsetMs(item, clamped);
@@ -622,10 +622,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       ],
                     ),
                     Slider(
-                      value: _lyricsOffsetMs.toDouble(),
-                      min: -10000,
-                      max: 10000,
-                      divisions: 200,
+                      value: _lyricsOffsetMs.toDouble().clamp(-40000.0, 40000.0),
+                      min: -40000,
+                      max: 40000,
+                      divisions: 800,
                       onChanged: (v) => updateOffset((v / 100).round() * 100),
                     ),
                     const Divider(height: 12, color: Colors.white12),
@@ -1715,6 +1715,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               lyricsLineSpacing: _playbackSettings.lyricsLineSpacing,
               lyricsCenterAlign: _playbackSettings.lyricsCenterAlign,
               lyricsOffsetMs: _lyricsOffsetMs,
+              initialShowLyrics: _playbackSettings.audioShowLyrics,
+              onToggleLyrics: (shown) {
+                final next = _playbackSettings.copyWith(audioShowLyrics: shown);
+                setState(() => _playbackSettings = next);
+                unawaited(next.save());
+              },
               onBack: _exitPlayer,
             )
           : Stack(
