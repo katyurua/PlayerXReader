@@ -474,14 +474,162 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
   }
 
-  Future<void> _loadLyrics(BrowserItem item) async {
+  Future<void> _loadLyrics(BrowserItem item, {bool forceReload = false}) async {
     final doc = await LyricsService.instance.loadFor(
       item,
       siblingItems: widget.directoryItems,
+      forceReload: forceReload,
     );
     if (mounted && _currentItem.cacheKey == item.cacheKey) {
       setState(() => _lyrics = doc);
     }
+  }
+
+  Future<void> _showAudioLyricsSheet() async {
+    final item = _currentItem;
+    final currentOverride = await LyricsService.instance.getOverride(item);
+    final lyricFiles = LyricsService.listSiblingLyrics(widget.directoryItems);
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF181A24),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) {
+        Widget buildOption({
+          required IconData icon,
+          required String title,
+          String? subtitle,
+          required bool selected,
+          required Future<void> Function() onTap,
+        }) {
+          return ListTile(
+            leading: Icon(
+              selected ? Icons.check_circle_rounded : icon,
+              color: selected ? const Color(0xFF4F8EF7) : Colors.white70,
+            ),
+            title: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: selected ? const Color(0xFF4F8EF7) : Colors.white,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.normal,
+              ),
+            ),
+            subtitle: subtitle != null
+                ? Text(
+                    subtitle,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      fontSize: 12,
+                    ),
+                  )
+                : null,
+            onTap: () async {
+              Navigator.pop(ctx);
+              await onTap();
+            },
+          );
+        }
+
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+                child: Row(
+                  children: [
+                    const Text(
+                      '选择歌词',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '外挂 ${lyricFiles.length} 个',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.6),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: Colors.white12),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    buildOption(
+                      icon: Icons.auto_awesome_outlined,
+                      title: '自动匹配',
+                      subtitle: '同名优先，未匹配项使用 Bigram Dice 模糊匹配',
+                      selected: currentOverride == null || currentOverride.isEmpty,
+                      onTap: () async {
+                        await LyricsService.instance.setOverride(item, null);
+                        await _loadLyrics(item, forceReload: true);
+                      },
+                    ),
+                    buildOption(
+                      icon: Icons.audio_file_outlined,
+                      title: '仅内嵌歌词',
+                      selected: currentOverride == LyricsService.overrideEmbedded,
+                      onTap: () async {
+                        await LyricsService.instance.setOverride(
+                          item,
+                          LyricsService.overrideEmbedded,
+                        );
+                        await _loadLyrics(item, forceReload: true);
+                      },
+                    ),
+                    buildOption(
+                      icon: Icons.subtitles_off_outlined,
+                      title: '关闭歌词',
+                      selected: currentOverride == LyricsService.overrideOff,
+                      onTap: () async {
+                        await LyricsService.instance.setOverride(
+                          item,
+                          LyricsService.overrideOff,
+                        );
+                        await _loadLyrics(item, forceReload: true);
+                      },
+                    ),
+                    if (lyricFiles.isNotEmpty) ...[
+                      const Divider(height: 1, color: Colors.white12),
+                      for (final lf in lyricFiles)
+                        buildOption(
+                          icon: Icons.lyrics_outlined,
+                          title: lf.name,
+                          subtitle: _lyrics?.matchedLyricKey == lf.cacheKey
+                              ? '当前已加载'
+                              : null,
+                          selected: currentOverride == lf.cacheKey ||
+                              (currentOverride == null &&
+                                  _lyrics?.matchedLyricKey == lf.cacheKey),
+                          onTap: () async {
+                            await LyricsService.instance.setOverride(
+                              item,
+                              lf.cacheKey,
+                            );
+                            await _loadLyrics(item, forceReload: true);
+                          },
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   void _showAudioPlaylistSheet() {
@@ -1312,6 +1460,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 unawaited(VolumeController.instance.setVolume(clamped));
               },
               onOpenPlaylist: _showAudioPlaylistSheet,
+              onPickLyrics: _showAudioLyricsSheet,
               onBack: _exitPlayer,
             )
           : Stack(

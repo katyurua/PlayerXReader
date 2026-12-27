@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import '../models/browser_item.dart';
+import 'app_database.dart';
 import 'app_logger.dart';
 import 'remote_server_repository.dart';
 
@@ -40,12 +41,14 @@ class LyricsDocument {
   final String? title;
   final String? artist;
   final String source;
+  final String? matchedLyricKey;
 
   const LyricsDocument({
     required this.lines,
     this.title,
     this.artist,
     required this.source,
+    this.matchedLyricKey,
   });
 
   bool get isEmpty => lines.isEmpty;
@@ -97,21 +100,203 @@ class LyricsService {
   static final RegExp _reAttrBegin = RegExp(r'begin="([^"]+)"', caseSensitive: false);
   static final RegExp _reAttrEnd = RegExp(r'end="([^"]+)"', caseSensitive: false);
   static final RegExp _reHtmlTags = RegExp(r'<[^>]+>');
+  static final RegExp _reLangSuffix = RegExp(
+    r'[._-](?:chs|cht|zh|cn|tw|hk|jpn|jp|ja|eng|en|kor|ko|tc|sc)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reLeadingTrack = RegExp(
+    r'^\s*(?:\[\d{1,3}\]|\d{1,3}\s*[-._\s]+)',
+  );
+  static final RegExp _reBracketNoise = RegExp(
+    r'[\[\(（【][^\]\)）】]*?(?:flac|mp3|wav|aac|alac|lossless|hi-?res|live|remaster(?:ed)?|acoustic|instrumental|ver\.?|version|edit|mix|ost|\d{4})[^\]\)）】]*?[\]\)）】]',
+    caseSensitive: false,
+  );
+  static final RegExp _reSeparators = RegExp(r'[-_.,、，。·\s]+');
+
+  static const Set<String> lyricExtensions = {'.elrc', '.lrc', '.ttml'};
+  static const String overrideOff = '__off__';
+  static const String overrideEmbedded = '__embedded__';
+  static const double defaultFuzzyThreshold = 0.55;
 
   final Map<String, LyricsDocument?> _cache = {};
+
+  static bool isLyricFile(BrowserItem item) =>
+      !item.isDirectory && lyricExtensions.contains(p.extension(item.name).toLowerCase());
+
+  static List<BrowserItem> listSiblingLyrics(List<BrowserItem> siblingItems) =>
+      siblingItems.where(isLyricFile).toList();
+
+  static String _overrideKvKey(String audioCacheKey) => 'lyric_override_$audioCacheKey';
+
+  Future<String?> getOverride(BrowserItem item) =>
+      AppDatabase.instance.getKv(_overrideKvKey(item.cacheKey));
+
+  Future<void> setOverride(BrowserItem item, String? value) async {
+    _cache.remove(item.cacheKey);
+    if (value == null || value.isEmpty) {
+      await AppDatabase.instance.removeKv(_overrideKvKey(item.cacheKey));
+    } else {
+      await AppDatabase.instance.setKv(_overrideKvKey(item.cacheKey), value);
+    }
+  }
+
+  /// 去除扩展名与末尾语言标记（用于第一轮精确同名匹配）。
+  static String exactStemOf(String fileName) {
+    final base = p.basenameWithoutExtension(fileName).trim().toLowerCase();
+    return base.replaceAll(_reLangSuffix, '').trim();
+  }
+
+  /// 清洗文件名用于 Bigram Dice 模糊匹配。
+  static String normalizeForMatch(String fileName) {
+    var s = p.basenameWithoutExtension(fileName).trim().toLowerCase();
+    s = s.replaceAll(_reLangSuffix, '');
+    s = s.replaceFirst(_reLeadingTrack, '');
+    s = s.replaceAll(_reBracketNoise, ' ');
+    s = s.replaceAll(_reSeparators, ' ').trim();
+    return s;
+  }
+
+  /// Bigram Dice 相似度系数（忽略空白字符，同时兼容中日文与英文）。
+  static double bigramDiceSimilarity(String rawA, String rawB) {
+    final a = rawA.replaceAll(RegExp(r'\s+'), '');
+    final b = rawB.replaceAll(RegExp(r'\s+'), '');
+    if (a.isEmpty || b.isEmpty) return 0.0;
+    if (a == b) return 1.0;
+    if (a.length < 2 || b.length < 2) return 0.0;
+
+    final bigramsA = <String, int>{};
+    for (int i = 0; i < a.length - 1; i++) {
+      final g = a.substring(i, i + 2);
+      bigramsA[g] = (bigramsA[g] ?? 0) + 1;
+    }
+
+    int intersection = 0;
+    final totalB = b.length - 1;
+    for (int i = 0; i < totalB; i++) {
+      final g = b.substring(i, i + 2);
+      final count = bigramsA[g] ?? 0;
+      if (count > 0) {
+        intersection++;
+        bigramsA[g] = count - 1;
+      }
+    }
+    return (2.0 * intersection) / ((a.length - 1) + totalB);
+  }
+
+  /// 两轮外挂歌词匹配：
+  /// 第一轮：精确同名匹配（含去语言后缀），已匹配的音频与歌词排除出第二轮；
+  /// 第二轮：对剩余项使用 Bigram Dice 计算相似度，按分数降序做 1 对 1 贪心匹配。
+  static Map<String, BrowserItem> matchDirectoryLyrics(
+    List<BrowserItem> siblingItems, {
+    double threshold = defaultFuzzyThreshold,
+  }) {
+    final audios = siblingItems.where((e) => e.isAudio).toList();
+    final lyrics = listSiblingLyrics(siblingItems);
+    if (audios.isEmpty || lyrics.isEmpty) return {};
+
+    // 按扩展名优先级排序：.elrc > .lrc > .ttml
+    int extRank(BrowserItem it) {
+      final e = p.extension(it.name).toLowerCase();
+      if (e == '.elrc') return 0;
+      if (e == '.lrc') return 1;
+      return 2;
+    }
+
+    lyrics.sort((a, b) => extRank(a).compareTo(extRank(b)));
+
+    final result = <String, BrowserItem>{};
+    final usedAudioKeys = <String>{};
+    final usedLyricKeys = <String>{};
+
+    // 第一轮：精确同名匹配
+    for (final audio in audios) {
+      final audioStem = p.basenameWithoutExtension(audio.name).trim().toLowerCase();
+      final audioCleanStem = exactStemOf(audio.name);
+      BrowserItem? hit;
+      for (final lyr in lyrics) {
+        if (usedLyricKeys.contains(lyr.cacheKey)) continue;
+        final lyrStem = p.basenameWithoutExtension(lyr.name).trim().toLowerCase();
+        if (lyrStem == audioStem || exactStemOf(lyr.name) == audioCleanStem) {
+          hit = lyr;
+          break;
+        }
+      }
+      if (hit != null) {
+        result[audio.cacheKey] = hit;
+        usedAudioKeys.add(audio.cacheKey);
+        usedLyricKeys.add(hit.cacheKey);
+      }
+    }
+
+    // 第二轮：仅对未匹配项执行 Bigram Dice 模糊匹配（1 对 1 贪心分配）
+    final remainAudios = audios.where((a) => !usedAudioKeys.contains(a.cacheKey)).toList();
+    final remainLyrics = lyrics.where((l) => !usedLyricKeys.contains(l.cacheKey)).toList();
+    if (remainAudios.isEmpty || remainLyrics.isEmpty) return result;
+
+    final candidates = <({BrowserItem audio, BrowserItem lyric, double score})>[];
+    for (final audio in remainAudios) {
+      final normA = normalizeForMatch(audio.name);
+      for (final lyr in remainLyrics) {
+        final normL = normalizeForMatch(lyr.name);
+        final score = bigramDiceSimilarity(normA, normL);
+        if (score >= threshold) {
+          candidates.add((audio: audio, lyric: lyr, score: score));
+        }
+      }
+    }
+
+    candidates.sort((a, b) {
+      final cmp = b.score.compareTo(a.score);
+      if (cmp != 0) return cmp;
+      return extRank(a.lyric).compareTo(extRank(b.lyric));
+    });
+
+    for (final c in candidates) {
+      if (usedAudioKeys.contains(c.audio.cacheKey) ||
+          usedLyricKeys.contains(c.lyric.cacheKey)) {
+        continue;
+      }
+      result[c.audio.cacheKey] = c.lyric;
+      usedAudioKeys.add(c.audio.cacheKey);
+      usedLyricKeys.add(c.lyric.cacheKey);
+      AppLogger.instance.log(
+        'LYRICS',
+        '模糊匹配歌词(Bigram Dice=${c.score.toStringAsFixed(2)}): ${c.audio.name} <-> ${c.lyric.name}',
+      );
+    }
+
+    return result;
+  }
 
   Future<LyricsDocument?> loadFor(
     BrowserItem item, {
     List<BrowserItem> siblingItems = const [],
+    bool forceReload = false,
   }) async {
     if (!item.isAudio) return null;
     final key = item.cacheKey;
-    if (_cache.containsKey(key)) return _cache[key];
+    if (!forceReload && _cache.containsKey(key)) return _cache[key];
 
     LyricsDocument? doc;
     try {
-      doc = await _tryExternalSibling(item, siblingItems);
-      doc ??= await _tryEmbeddedLyrics(item);
+      final override = await getOverride(item);
+      if (override == overrideOff) {
+        _cache[key] = null;
+        return null;
+      }
+      if (override == overrideEmbedded) {
+        doc = await _tryEmbeddedLyrics(item);
+      } else if (override != null && override.isNotEmpty) {
+        final picked = siblingItems.where((s) => s.cacheKey == override).toList();
+        if (picked.isNotEmpty) {
+          doc = await _loadExternalItem(picked.first, sourcePrefix: 'manual');
+        }
+      }
+
+      if (doc == null && override != overrideEmbedded) {
+        doc = await _tryExternalSibling(item, siblingItems);
+        doc ??= await _tryEmbeddedLyrics(item);
+      }
     } catch (e) {
       AppLogger.instance.log('LYRICS', '加载歌词异常(${item.name}): $e');
     }
@@ -129,40 +314,50 @@ class LyricsService {
     return doc;
   }
 
+  Future<LyricsDocument?> _loadExternalItem(
+    BrowserItem matched, {
+    String sourcePrefix = 'external',
+  }) async {
+    if (matched.size > _maxExternalBytes) return null;
+    final bytes = await RemoteServerRepository.instance.readFileBytes(matched);
+    if (bytes == null || bytes.isEmpty) return null;
+    final ext = p.extension(matched.name).toLowerCase();
+    final text = _decodeTextBytes(bytes);
+    final rawDoc = ext == '.ttml'
+        ? parseTtml(text, source: '$sourcePrefix:$ext')
+        : parseLrc(text, source: '$sourcePrefix:$ext');
+    if (rawDoc == null || rawDoc.lines.isEmpty) return null;
+    return LyricsDocument(
+      lines: rawDoc.lines,
+      title: rawDoc.title,
+      artist: rawDoc.artist,
+      source: rawDoc.source,
+      matchedLyricKey: matched.cacheKey,
+    );
+  }
+
   Future<LyricsDocument?> _tryExternalSibling(
     BrowserItem item,
     List<BrowserItem> siblingItems,
   ) async {
-    final baseName = p.basenameWithoutExtension(item.name).toLowerCase();
-    const exts = ['.elrc', '.lrc', '.ttml'];
+    final matches = matchDirectoryLyrics(siblingItems);
+    final matched = matches[item.cacheKey];
+    if (matched != null) {
+      final doc = await _loadExternalItem(matched);
+      if (doc != null) return doc;
+    }
 
-    for (final ext in exts) {
-      BrowserItem? matched;
-      for (final s in siblingItems) {
-        if (s.isDirectory) continue;
-        final sBase = p.basenameWithoutExtension(s.name).toLowerCase();
-        final sExt = p.extension(s.name).toLowerCase();
-        if (sBase == baseName && sExt == ext) {
-          matched = s;
-          break;
-        }
-      }
-
-      Uint8List? bytes;
-      if (matched != null && matched.size <= _maxExternalBytes) {
-        bytes = await RemoteServerRepository.instance.readFileBytes(matched);
-      } else if (item.sourceType == MediaSourceType.local) {
-        final dir = p.dirname(item.path);
-        final candidate = File(p.join(dir, '${p.basenameWithoutExtension(item.name)}$ext'));
-        if (await candidate.exists()) {
-          final len = await candidate.length();
-          if (len > 0 && len <= _maxExternalBytes) {
-            bytes = await candidate.readAsBytes();
-          }
-        }
-      }
-
-      if (bytes != null && bytes.isNotEmpty) {
+    // 兜底：本地目录直读同名外挂歌词（兼容未传全量 siblingItems 的场景）
+    if (item.sourceType == MediaSourceType.local) {
+      const exts = ['.elrc', '.lrc', '.ttml'];
+      final dir = p.dirname(item.path);
+      final base = p.basenameWithoutExtension(item.name);
+      for (final ext in exts) {
+        final candidate = File(p.join(dir, '$base$ext'));
+        if (!await candidate.exists()) continue;
+        final len = await candidate.length();
+        if (len <= 0 || len > _maxExternalBytes) continue;
+        final bytes = await candidate.readAsBytes();
         final text = _decodeTextBytes(bytes);
         final doc = ext == '.ttml'
             ? parseTtml(text, source: 'external:$ext')

@@ -34,6 +34,7 @@ class AudioPlayerView extends StatefulWidget {
   final VoidCallback onCycleMode;
   final ValueChanged<double> onVolumeChanged;
   final VoidCallback onOpenPlaylist;
+  final VoidCallback? onPickLyrics;
   final VoidCallback onBack;
 
   const AudioPlayerView({
@@ -57,6 +58,7 @@ class AudioPlayerView extends StatefulWidget {
     required this.onCycleMode,
     required this.onVolumeChanged,
     required this.onOpenPlaylist,
+    this.onPickLyrics,
     required this.onBack,
   });
 
@@ -549,6 +551,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
     final toggleBtn = InkWell(
       borderRadius: BorderRadius.circular(20),
       onTap: () => setState(() => _showLyrics = !_showLyrics),
+      onLongPress: widget.onPickLyrics,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.all(8),
@@ -577,11 +580,21 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
       tooltip: '播放列表',
     );
 
+    final pickLyricsBtn = widget.onPickLyrics != null
+        ? IconButton(
+            onPressed: widget.onPickLyrics,
+            icon: const Icon(Icons.subtitles_outlined, color: Colors.white),
+            iconSize: 21,
+            tooltip: '选择歌词',
+          )
+        : null;
+
     if (centered) {
       return Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           toggleBtn,
+          if (pickLyricsBtn != null) pickLyricsBtn,
           listBtn,
         ],
       );
@@ -590,7 +603,11 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         toggleBtn,
-        const SizedBox(width: 8),
+        if (pickLyricsBtn != null) ...[
+          const SizedBox(width: 4),
+          pickLyricsBtn,
+        ],
+        const SizedBox(width: 4),
         listBtn,
       ],
     );
