@@ -967,5 +967,11 @@
   "smbAvioDiskCacheTitle": "Keyframe Disk Cache Limit",
   "smbAvioClearCacheTitle": "Clear AVIO Keyframe Cache",
   "smbAvioClearCacheSub": "Delete cached SMB video keyframe previews",
-  "smbAvioCacheCleared": "AVIO keyframe cache cleared"
+  "smbAvioCacheCleared": "AVIO keyframe cache cleared",
+  "expCatAudioLyrics": "Audio & Online Lyrics",
+  "expNeteaseLyricDownloadTitle": "Experimental: Auto-Download Netease Lyrics",
+  "expNeteaseLyricDownloadSub": "When viewing lyrics with none available locally, fuzzy-search Netease using audio tags (falling back to filename/folder), pick the best match, and cache LRC locally with manual switching",
+  "expNeteaseLyricClearCacheTitle": "Clear Downloaded Online Lyrics",
+  "expNeteaseLyricClearCacheSub": "Delete locally cached Netease LRC lyric files",
+  "expNeteaseLyricCacheCleared": "Online lyric cache cleared"
 }

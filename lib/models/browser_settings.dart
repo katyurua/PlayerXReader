@@ -15,6 +15,7 @@ class BrowserSettings {
   final bool expComicThumbCompress;
   final bool expThumbSlimFfmpeg;
   final bool expThumbScrollDebounceCancel;
+  final bool expNeteaseLyricDownload;
 
   const BrowserSettings({
     this.listThumbWidth = 112.0,
@@ -27,6 +28,7 @@ class BrowserSettings {
     this.expComicThumbCompress = true,
     this.expThumbSlimFfmpeg = false,
     this.expThumbScrollDebounceCancel = false,
+    this.expNeteaseLyricDownload = false,
   });
 
   double get listThumbHeight => listThumbWidth * 9.0 / 16.0;
@@ -42,6 +44,7 @@ class BrowserSettings {
     bool? expComicThumbCompress,
     bool? expThumbSlimFfmpeg,
     bool? expThumbScrollDebounceCancel,
+    bool? expNeteaseLyricDownload,
   }) {
     return BrowserSettings(
       listThumbWidth: (listThumbWidth ?? this.listThumbWidth).clamp(80.0, 150.0),
@@ -60,6 +63,8 @@ class BrowserSettings {
       expThumbSlimFfmpeg: expThumbSlimFfmpeg ?? this.expThumbSlimFfmpeg,
       expThumbScrollDebounceCancel:
           expThumbScrollDebounceCancel ?? this.expThumbScrollDebounceCancel,
+      expNeteaseLyricDownload:
+          expNeteaseLyricDownload ?? this.expNeteaseLyricDownload,
     );
   }
 
@@ -134,6 +139,7 @@ class BrowserSettings {
         'expComicThumbCompress': expComicThumbCompress,
         'expThumbSlimFfmpeg': expThumbSlimFfmpeg,
         'expThumbScrollDebounceCancel': expThumbScrollDebounceCancel,
+        'expNeteaseLyricDownload': expNeteaseLyricDownload,
       };
 
   factory BrowserSettings.fromJson(Map<String, dynamic> json) {
@@ -156,6 +162,8 @@ class BrowserSettings {
       expThumbSlimFfmpeg: json['expThumbSlimFfmpeg'] as bool? ?? false,
       expThumbScrollDebounceCancel:
           json['expThumbScrollDebounceCancel'] as bool? ?? false,
+      expNeteaseLyricDownload:
+          json['expNeteaseLyricDownload'] as bool? ?? false,
     );
   }
 

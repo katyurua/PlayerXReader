@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:volume_controller/volume_controller.dart';
 
 import '../models/browser_item.dart';
+import '../models/browser_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/app_database.dart';
 import '../services/app_logger.dart';
 import '../services/background_playback_service.dart';
 import '../services/lyrics_service.dart';
+import '../services/netease_lyric_service.dart';
 import '../services/media3_audio_service.dart';
 import '../services/media_history_service.dart';
 import '../services/mini_audio_player_service.dart';
@@ -17,6 +19,7 @@ import '../services/playlist_controller.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/audio_player_view.dart';
+import '../widgets/netease_lyric_picker_sheet.dart';
 
 /// 专为 Android 纯音频打造的 Media3 (ExoPlayer) 播放页面。
 ///
@@ -51,6 +54,8 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
   Uint8List? _coverBytes;
   LyricsDocument? _lyrics;
   int _lyricsOffsetMs = 0;
+  bool _lyricsAutoDownloading = false;
+  final Set<String> _autoLyricAttemptedKeys = {};
 
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
@@ -327,10 +332,53 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       LyricsService.instance.getOffsetMs(item),
     ]);
     if (mounted && _currentItem.cacheKey == item.cacheKey) {
+      final doc = results[0] as LyricsDocument?;
       setState(() {
-        _lyrics = results[0] as LyricsDocument?;
+        _lyrics = doc;
         _lyricsOffsetMs = results[1] as int;
       });
+      if ((doc == null || doc.isEmpty) && _playbackSettings.audioShowLyrics) {
+        unawaited(_maybeAutoDownloadLyrics(item));
+      }
+    }
+  }
+
+  Future<void> _maybeAutoDownloadLyrics(BrowserItem item) async {
+    if (!item.isAudio || _isExiting) return;
+    final key = item.cacheKey;
+    if (_autoLyricAttemptedKeys.contains(key)) return;
+    final browser = await BrowserSettings.load();
+    if (!browser.expNeteaseLyricDownload) return;
+    if (!_playbackSettings.audioShowLyrics) return;
+    if (_lyrics != null && !_lyrics!.isEmpty) return;
+
+    final override = await LyricsService.instance.getOverride(item);
+    if (override == LyricsService.overrideOff || override == '__none__') return;
+    if (_isExiting || !mounted || _currentItem.cacheKey != key) return;
+
+    _autoLyricAttemptedKeys.add(key);
+    setState(() => _lyricsAutoDownloading = true);
+    try {
+      final saved = await NeteaseLyricService.instance.autoMatchAndDownload(
+        item,
+        playerDurationMs: _duration.inMilliseconds > 0
+            ? _duration.inMilliseconds
+            : null,
+      );
+      if (saved != null && !_isExiting && mounted && _currentItem.cacheKey == key) {
+        final reloaded = await LyricsService.instance.loadFor(
+          item,
+          siblingItems: widget.directoryItems,
+          forceReload: true,
+        );
+        if (mounted && _currentItem.cacheKey == key) {
+          setState(() => _lyrics = reloaded);
+        }
+      }
+    } finally {
+      if (mounted && _currentItem.cacheKey == key) {
+        setState(() => _lyricsAutoDownloading = false);
+      }
     }
   }
 
@@ -542,6 +590,8 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
     final item = _currentItem;
     final currentOverride = await LyricsService.instance.getOverride(item);
     final lyricFiles = LyricsService.listSiblingLyrics(widget.directoryItems);
+    final savedOnline = await NeteaseLyricService.instance.getSavedMeta(item);
+    final browser = await BrowserSettings.load();
     if (!mounted) return;
 
     await showModalBottomSheet<void>(
@@ -639,12 +689,38 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
                         await _loadLyrics(item, forceReload: true);
                       },
                     ),
+                    if (browser.expNeteaseLyricDownload || savedOnline != null)
+                      buildOption(
+                        icon: Icons.cloud_download_outlined,
+                        title: '在线搜索 / 更换歌词（网易云）',
+                        subtitle: savedOnline != null
+                            ? '已缓存：${savedOnline.title} - ${savedOnline.artist}（${savedOnline.matchPercent}%）'
+                            : '模糊搜索并保存到本地 LRC',
+                        selected: currentOverride == LyricsService.overrideNetease,
+                        onTap: () async {
+                          final changed = await NeteaseLyricPickerSheet.show(
+                            context,
+                            item: item,
+                            durationMs: _duration.inMilliseconds > 0
+                                ? _duration.inMilliseconds
+                                : null,
+                          );
+                          if (changed) {
+                            await LyricsService.instance.setOverride(item, null);
+                            await _loadLyrics(item, forceReload: true);
+                          }
+                        },
+                      ),
                     buildOption(
                       icon: Icons.subtitles_off_outlined,
                       title: '关闭歌词',
-                      selected: currentOverride == '__none__',
+                      selected: currentOverride == LyricsService.overrideOff ||
+                          currentOverride == '__none__',
                       onTap: () async {
-                        await LyricsService.instance.setOverride(item, '__none__');
+                        await LyricsService.instance.setOverride(
+                          item,
+                          LyricsService.overrideOff,
+                        );
                         await _loadLyrics(item, forceReload: true);
                       },
                     ),
@@ -886,11 +962,15 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
           lyricsLineSpacing: _playbackSettings.lyricsLineSpacing,
           lyricsCenterAlign: _playbackSettings.lyricsCenterAlign,
           lyricsOffsetMs: _lyricsOffsetMs,
+          lyricsAutoDownloading: _lyricsAutoDownloading,
           initialShowLyrics: _playbackSettings.audioShowLyrics,
           onToggleLyrics: (shown) {
             final next = _playbackSettings.copyWith(audioShowLyrics: shown);
             setState(() => _playbackSettings = next);
             unawaited(next.save());
+            if (shown && (_lyrics == null || _lyrics!.isEmpty)) {
+              unawaited(_maybeAutoDownloadLyrics(_currentItem));
+            }
           },
           onBack: _exitToMini,
         ),

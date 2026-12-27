@@ -967,5 +967,11 @@
   "smbAvioDiskCacheTitle": "关键帧磁盘缓存上限",
   "smbAvioClearCacheTitle": "清理 AVIO 关键帧缓存",
   "smbAvioClearCacheSub": "删除已保存的 SMB 视频关键帧预览图",
-  "smbAvioCacheCleared": "已清理 AVIO 关键帧缓存"
+  "smbAvioCacheCleared": "已清理 AVIO 关键帧缓存",
+  "expCatAudioLyrics": "音频与在线歌词",
+  "expNeteaseLyricDownloadTitle": "实验性：网易云歌词自动下载",
+  "expNeteaseLyricDownloadSub": "打开播放器歌词且本地无歌词时，优先用音频 Tag（缺失时退回文件名与目录名）模糊搜索网易云并按匹配率保存 LRC 到本地，支持手动更换",
+  "expNeteaseLyricClearCacheTitle": "清理已下载的在线歌词",
+  "expNeteaseLyricClearCacheSub": "删除本地缓存的网易云 LRC 歌词文件",
+  "expNeteaseLyricCacheCleared": "已清理本地在线歌词缓存"
 }

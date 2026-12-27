@@ -42,6 +42,7 @@ class AudioPlayerView extends StatefulWidget {
   final double lyricsLineSpacing;
   final bool lyricsCenterAlign;
   final int lyricsOffsetMs;
+  final bool lyricsAutoDownloading;
   final bool initialShowLyrics;
   final ValueChanged<bool>? onToggleLyrics;
   final VoidCallback onBack;
@@ -75,6 +76,7 @@ class AudioPlayerView extends StatefulWidget {
     this.lyricsLineSpacing = 10.0,
     this.lyricsCenterAlign = false,
     this.lyricsOffsetMs = 0,
+    this.lyricsAutoDownloading = false,
     this.initialShowLyrics = true,
     this.onToggleLyrics,
     required this.onBack,
@@ -254,6 +256,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                       letterSpacing: widget.lyricsLetterSpacing,
                       lineSpacing: widget.lyricsLineSpacing,
                       centerAlign: widget.lyricsCenterAlign,
+                      isAutoDownloading: widget.lyricsAutoDownloading,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -348,6 +351,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                         letterSpacing: widget.lyricsLetterSpacing,
                         lineSpacing: widget.lyricsLineSpacing,
                         centerAlign: widget.lyricsCenterAlign,
+                        isAutoDownloading: widget.lyricsAutoDownloading,
                       ),
                     )
                   : Center(
@@ -801,6 +805,7 @@ class _LyricsScrollPane extends StatefulWidget {
   final double letterSpacing;
   final double lineSpacing;
   final bool centerAlign;
+  final bool isAutoDownloading;
 
   const _LyricsScrollPane({
     required this.lyrics,
@@ -811,6 +816,7 @@ class _LyricsScrollPane extends StatefulWidget {
     required this.letterSpacing,
     required this.lineSpacing,
     required this.centerAlign,
+    this.isAutoDownloading = false,
   });
 
   @override
@@ -870,6 +876,32 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
   Widget build(BuildContext context) {
     final doc = widget.lyrics;
     if (doc == null || doc.lines.isEmpty) {
+      if (widget.isAutoDownloading) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: Colors.white70,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '正在后台搜索并下载歌词…',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.65),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
       return Center(
         child: Text(
           '暂无歌词',

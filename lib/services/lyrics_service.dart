@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../models/browser_item.dart';
 import 'app_database.dart';
 import 'app_logger.dart';
+import 'netease_lyric_service.dart';
 import 'remote_server_repository.dart';
 
 class LyricWord {
@@ -116,6 +117,7 @@ class LyricsService {
   static const Set<String> lyricExtensions = {'.elrc', '.lrc', '.ttml'};
   static const String overrideOff = '__off__';
   static const String overrideEmbedded = '__embedded__';
+  static const String overrideNetease = '__netease__';
   static const double defaultFuzzyThreshold = 0.55;
 
   final Map<String, LyricsDocument?> _cache = {};
@@ -144,6 +146,10 @@ class LyricsService {
 
   Future<String?> getOverride(BrowserItem item) =>
       AppDatabase.instance.getKv(_overrideKvKey(item.cacheKey));
+
+  void invalidateCache(String cacheKey) {
+    _cache.remove(cacheKey);
+  }
 
   Future<void> setOverride(BrowserItem item, String? value) async {
     _cache.remove(item.cacheKey);
@@ -294,22 +300,29 @@ class LyricsService {
     LyricsDocument? doc;
     try {
       final override = await getOverride(item);
-      if (override == overrideOff) {
+      if (override == overrideOff || override == '__none__') {
         _cache[key] = null;
         return null;
       }
       if (override == overrideEmbedded) {
         doc = await _tryEmbeddedLyrics(item);
+      } else if (override == overrideNetease) {
+        doc = await _tryNeteaseCached(item, sourcePrefix: 'manual:netease');
       } else if (override != null && override.isNotEmpty) {
-        final picked = siblingItems.where((s) => s.cacheKey == override).toList();
+        final picked = siblingItems
+            .where((s) => s.cacheKey == override || s.path == override)
+            .toList();
         if (picked.isNotEmpty) {
           doc = await _loadExternalItem(picked.first, sourcePrefix: 'manual');
         }
       }
 
       if (doc == null && override != overrideEmbedded) {
-        doc = await _tryExternalSibling(item, siblingItems);
-        doc ??= await _tryEmbeddedLyrics(item);
+        if (override != overrideNetease) {
+          doc = await _tryExternalSibling(item, siblingItems);
+          doc ??= await _tryEmbeddedLyrics(item);
+        }
+        doc ??= await _tryNeteaseCached(item);
       }
     } catch (e) {
       AppLogger.instance.log('LYRICS', '加载歌词异常(${item.name}): $e');
@@ -380,6 +393,17 @@ class LyricsService {
       }
     }
     return null;
+  }
+
+  Future<LyricsDocument?> _tryNeteaseCached(
+    BrowserItem item, {
+    String sourcePrefix = 'netease:lrc',
+  }) async {
+    final text = await NeteaseLyricService.instance.readCachedLrc(item);
+    if (text == null || text.isEmpty) return null;
+    final doc = parseLrc(text, source: sourcePrefix);
+    if (doc == null || doc.lines.isEmpty) return null;
+    return doc;
   }
 
   Future<LyricsDocument?> _tryEmbeddedLyrics(BrowserItem item) async {

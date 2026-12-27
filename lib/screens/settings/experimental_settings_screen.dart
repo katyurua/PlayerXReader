@@ -4,6 +4,7 @@ import '../../l10n/l10n_ext.dart';
 import '../../models/browser_settings.dart';
 import '../../models/comic_settings.dart';
 import '../../services/comic_downscale_service.dart';
+import '../../services/netease_lyric_service.dart';
 import '../../services/thumbnail_service.dart';
 
 /// 应用内部调优设置。SMB 传输与 FFmpeg AVIO 已是正式默认链路，
@@ -21,6 +22,8 @@ class _ExperimentalSettingsScreenState
   BrowserSettings _browser = const BrowserSettings();
   ComicSettings _comic = const ComicSettings();
   bool _loading = true;
+  int _lyricCacheCount = 0;
+  int _lyricCacheBytes = 0;
 
   @override
   void initState() {
@@ -32,11 +35,15 @@ class _ExperimentalSettingsScreenState
     final results = await Future.wait([
       BrowserSettings.load(forceRefresh: true),
       ComicSettings.load(),
+      NeteaseLyricService.instance.getCacheStats(),
     ]);
     if (!mounted) return;
+    final stats = results[2] as ({int fileCount, int totalBytes});
     setState(() {
       _browser = results[0] as BrowserSettings;
       _comic = results[1] as ComicSettings;
+      _lyricCacheCount = stats.fileCount;
+      _lyricCacheBytes = stats.totalBytes;
       _loading = false;
     });
   }
@@ -368,6 +375,50 @@ class _ExperimentalSettingsScreenState
                             }
                           },
                         ),
+                    ],
+                  ),
+                ),
+
+                // 分区 4：音频与在线歌词
+                _sectionHeader(Icons.lyrics_rounded, l.expCatAudioLyrics),
+                Card(
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        secondary: const Icon(Icons.cloud_download_rounded,
+                            color: Colors.amber),
+                        title: Text(l.expNeteaseLyricDownloadTitle),
+                        subtitle: Text(l.expNeteaseLyricDownloadSub),
+                        value: _browser.expNeteaseLyricDownload,
+                        onChanged: (v) => _updateBrowser(
+                          _browser.copyWith(expNeteaseLyricDownload: v),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.delete_sweep_outlined),
+                        title: Text(l.expNeteaseLyricClearCacheTitle),
+                        subtitle: Text(
+                          '${l.expNeteaseLyricClearCacheSub}'
+                          '（$_lyricCacheCount 个 · ${(_lyricCacheBytes / 1024).toStringAsFixed(1)} KB）',
+                        ),
+                        onTap: () async {
+                          final n = await NeteaseLyricService.instance
+                              .clearAllCache();
+                          if (!mounted) return;
+                          setState(() {
+                            _lyricCacheCount = 0;
+                            _lyricCacheBytes = 0;
+                          });
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                '${l.expNeteaseLyricCacheCleared}（$n）',
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
