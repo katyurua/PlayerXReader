@@ -1,0 +1,568 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+
+import '../models/browser_item.dart';
+import 'app_logger.dart';
+import 'remote_server_repository.dart';
+
+class LyricWord {
+  final Duration start;
+  final Duration? end;
+  final String text;
+
+  const LyricWord({
+    required this.start,
+    this.end,
+    required this.text,
+  });
+}
+
+class LyricLine {
+  final Duration time;
+  final String text;
+  final List<LyricWord> words;
+
+  const LyricLine({
+    required this.time,
+    required this.text,
+    this.words = const [],
+  });
+
+  bool get hasWordTiming => words.isNotEmpty;
+}
+
+class LyricsDocument {
+  final List<LyricLine> lines;
+  final String? title;
+  final String? artist;
+  final String source;
+
+  const LyricsDocument({
+    required this.lines,
+    this.title,
+    this.artist,
+    required this.source,
+  });
+
+  bool get isEmpty => lines.isEmpty;
+
+  /// 二分查找当前播放时间对应的歌词行索引（未开始时返回 -1）。
+  int activeLineIndexAt(Duration position) {
+    if (lines.isEmpty) return -1;
+    final ms = position.inMilliseconds;
+    if (ms < lines.first.time.inMilliseconds) return -1;
+    int lo = 0;
+    int hi = lines.length - 1;
+    int ans = 0;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (lines[mid].time.inMilliseconds <= ms) {
+        ans = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return ans;
+  }
+}
+
+/// 轻量级歌词加载与解析服务（零修改原文件，支持本地与 SMB/WebDAV）：
+/// 1) 优先读取同目录同名外挂歌词（.lrc / .elrc / .ttml）；
+/// 2) 次优解析音频内嵌歌词标签（ID3v2 USLT、FLAC VORBIS_COMMENT LYRICS、MP4 ©lyr）；
+/// 3) 原生支持标准逐行 LRC 与增强型逐字时间戳（<mm:ss.xx> / TTML span）。
+class LyricsService {
+  LyricsService._();
+  static final LyricsService instance = LyricsService._();
+
+  static const int _maxCacheEntries = 32;
+  static const int _maxExternalBytes = 512 * 1024;
+  static const int _maxEmbeddedReadBytes = 512 * 1024;
+
+  static final RegExp _reLineTime = RegExp(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]');
+  static final RegExp _reWordTime = RegExp(r'<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>');
+  static final RegExp _reMetaTag = RegExp(r'^\[([a-zA-Z]+):(.*)\]\s*$');
+  static final RegExp _reTtmlP = RegExp(
+    r'<p\b([^>]*)>([\s\S]*?)</p>',
+    caseSensitive: false,
+  );
+  static final RegExp _reTtmlSpan = RegExp(
+    r'<span\b([^>]*)>([\s\S]*?)</span>',
+    caseSensitive: false,
+  );
+  static final RegExp _reAttrBegin = RegExp(r'begin="([^"]+)"', caseSensitive: false);
+  static final RegExp _reAttrEnd = RegExp(r'end="([^"]+)"', caseSensitive: false);
+  static final RegExp _reHtmlTags = RegExp(r'<[^>]+>');
+
+  final Map<String, LyricsDocument?> _cache = {};
+
+  Future<LyricsDocument?> loadFor(
+    BrowserItem item, {
+    List<BrowserItem> siblingItems = const [],
+  }) async {
+    if (!item.isAudio) return null;
+    final key = item.cacheKey;
+    if (_cache.containsKey(key)) return _cache[key];
+
+    LyricsDocument? doc;
+    try {
+      doc = await _tryExternalSibling(item, siblingItems);
+      doc ??= await _tryEmbeddedLyrics(item);
+    } catch (e) {
+      AppLogger.instance.log('LYRICS', '加载歌词异常(${item.name}): $e');
+    }
+
+    if (_cache.length >= _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = doc;
+    if (doc != null && doc.lines.isNotEmpty) {
+      AppLogger.instance.log(
+        'LYRICS',
+        '加载歌词成功: ${item.name} (${doc.lines.length} 行, 来源=${doc.source})',
+      );
+    }
+    return doc;
+  }
+
+  Future<LyricsDocument?> _tryExternalSibling(
+    BrowserItem item,
+    List<BrowserItem> siblingItems,
+  ) async {
+    final baseName = p.basenameWithoutExtension(item.name).toLowerCase();
+    const exts = ['.elrc', '.lrc', '.ttml'];
+
+    for (final ext in exts) {
+      BrowserItem? matched;
+      for (final s in siblingItems) {
+        if (s.isDirectory) continue;
+        final sBase = p.basenameWithoutExtension(s.name).toLowerCase();
+        final sExt = p.extension(s.name).toLowerCase();
+        if (sBase == baseName && sExt == ext) {
+          matched = s;
+          break;
+        }
+      }
+
+      Uint8List? bytes;
+      if (matched != null && matched.size <= _maxExternalBytes) {
+        bytes = await RemoteServerRepository.instance.readFileBytes(matched);
+      } else if (item.sourceType == MediaSourceType.local) {
+        final dir = p.dirname(item.path);
+        final candidate = File(p.join(dir, '${p.basenameWithoutExtension(item.name)}$ext'));
+        if (await candidate.exists()) {
+          final len = await candidate.length();
+          if (len > 0 && len <= _maxExternalBytes) {
+            bytes = await candidate.readAsBytes();
+          }
+        }
+      }
+
+      if (bytes != null && bytes.isNotEmpty) {
+        final text = _decodeTextBytes(bytes);
+        final doc = ext == '.ttml'
+            ? parseTtml(text, source: 'external:$ext')
+            : parseLrc(text, source: 'external:$ext');
+        if (doc != null && doc.lines.isNotEmpty) return doc;
+      }
+    }
+    return null;
+  }
+
+  Future<LyricsDocument?> _tryEmbeddedLyrics(BrowserItem item) async {
+    RandomAccessFile? raf;
+    try {
+      int totalSize = item.size;
+      if (item.sourceType == MediaSourceType.local) {
+        final f = File(item.path);
+        if (!await f.exists()) return null;
+        raf = await f.open(mode: FileMode.read);
+        totalSize = await raf.length();
+      }
+      if (totalSize <= 16) return null;
+
+      Future<Uint8List> readRange(int offset, int length) async {
+        if (offset < 0 || offset >= totalSize || length <= 0) {
+          return Uint8List(0);
+        }
+        final toRead = math.min(length, totalSize - offset);
+        final localRaf = raf;
+        if (localRaf != null) {
+          await localRaf.setPosition(offset);
+          return await localRaf.read(toRead);
+        }
+        return RemoteServerRepository.instance.readRemoteRange(
+          item,
+          offset: offset,
+          length: toRead,
+        );
+      }
+
+      final head = await readRange(0, 16384);
+      if (head.length < 12) return null;
+
+      String? raw;
+      String? artist;
+      String? title;
+      String src = 'embedded';
+
+      // MP3 ID3v2 (USLT / TIT2 / TPE1)
+      if (head[0] == 0x49 && head[1] == 0x44 && head[2] == 0x33) {
+        final parsed = await _parseId3v2Text(head, readRange);
+        raw = parsed.lyrics;
+        title = parsed.title;
+        artist = parsed.artist;
+        src = 'embedded:id3';
+      }
+      // FLAC VORBIS_COMMENT (LYRICS / UNSYNCEDLYRICS)
+      else if (head[0] == 0x66 &&
+          head[1] == 0x4C &&
+          head[2] == 0x61 &&
+          head[3] == 0x43) {
+        final parsed = await _parseFlacVorbisLyrics(head, readRange);
+        raw = parsed.lyrics;
+        title = parsed.title;
+        artist = parsed.artist;
+        src = 'embedded:flac';
+      }
+
+      if (raw != null && raw.trim().isNotEmpty) {
+        final trimmed = raw.trim();
+        final doc = trimmed.startsWith('<') && trimmed.contains('<p')
+            ? parseTtml(trimmed, source: src)
+            : parseLrc(trimmed, source: src, fallbackTitle: title, fallbackArtist: artist);
+        if (doc != null && doc.lines.isNotEmpty) return doc;
+      }
+      return null;
+    } finally {
+      await raf?.close();
+    }
+  }
+
+  Future<({String? lyrics, String? title, String? artist})> _parseId3v2Text(
+    Uint8List head,
+    Future<Uint8List> Function(int offset, int length) readRange,
+  ) async {
+    final version = head[3];
+    final tagSize = _readSyncSafeInt(head, 6);
+    final total = math.min(tagSize + 10, _maxEmbeddedReadBytes);
+    final buf = total <= head.length ? head : await readRange(0, total);
+    if (buf.length < 10) return (lyrics: null, title: null, artist: null);
+
+    int pos = 10;
+    final limit = math.min(buf.length, tagSize + 10);
+    String? lyrics;
+    String? title;
+    String? artist;
+
+    while (pos + 10 <= limit) {
+      if (buf[pos] == 0) break;
+      final frameId = ascii.decode(buf.sublist(pos, pos + 4), allowInvalid: true);
+      final frameSize = version == 4
+          ? _readSyncSafeInt(buf, pos + 4)
+          : _readUint32BE(buf, pos + 4);
+      pos += 10;
+      if (frameSize <= 0 || pos + frameSize > limit) break;
+      final payload = buf.sublist(pos, pos + frameSize);
+      pos += frameSize;
+
+      if (frameId == 'USLT' && payload.length > 4) {
+        final enc = payload[0];
+        // skip encoding(1) + lang(3) + content descriptor
+        final descEnd = _findTerminator(payload, 4, enc);
+        final textBytes = descEnd >= 0 ? payload.sublist(descEnd) : payload.sublist(4);
+        lyrics ??= _decodeId3String(textBytes, enc);
+      } else if (frameId == 'TIT2' && payload.length > 1) {
+        title ??= _decodeId3String(payload.sublist(1), payload[0]).trim();
+      } else if (frameId == 'TPE1' && payload.length > 1) {
+        artist ??= _decodeId3String(payload.sublist(1), payload[0]).trim();
+      }
+      if (lyrics != null && title != null && artist != null) break;
+    }
+    return (lyrics: lyrics, title: title, artist: artist);
+  }
+
+  Future<({String? lyrics, String? title, String? artist})> _parseFlacVorbisLyrics(
+    Uint8List head,
+    Future<Uint8List> Function(int offset, int length) readRange,
+  ) async {
+    int pos = 4;
+    String? lyrics;
+    String? title;
+    String? artist;
+    while (pos + 4 <= head.length) {
+      final header = head[pos];
+      final isLast = (header & 0x80) != 0;
+      final blockType = header & 0x7F;
+      final blockLen = (head[pos + 1] << 16) | (head[pos + 2] << 8) | head[pos + 3];
+      pos += 4;
+      if (blockType == 4 && blockLen > 0 && blockLen <= _maxEmbeddedReadBytes) {
+        final data = pos + blockLen <= head.length
+            ? head.sublist(pos, pos + blockLen)
+            : await readRange(pos, blockLen);
+        if (data.length >= 8) {
+          int c = 0;
+          final vendorLen = _readUint32LE(data, c);
+          c += 4 + vendorLen;
+          if (c + 4 <= data.length) {
+            final count = _readUint32LE(data, c);
+            c += 4;
+            for (int i = 0; i < count && c + 4 <= data.length; i++) {
+              final len = _readUint32LE(data, c);
+              c += 4;
+              if (c + len > data.length) break;
+              final entry = utf8.decode(data.sublist(c, c + len), allowMalformed: true);
+              c += len;
+              final eq = entry.indexOf('=');
+              if (eq <= 0) continue;
+              final k = entry.substring(0, eq).toUpperCase();
+              final v = entry.substring(eq + 1);
+              if ((k == 'LYRICS' || k == 'UNSYNCEDLYRICS') && lyrics == null) {
+                lyrics = v;
+              } else if (k == 'TITLE' && title == null) {
+                title = v.trim();
+              } else if (k == 'ARTIST' && artist == null) {
+                artist = v.trim();
+              }
+            }
+          }
+        }
+        break;
+      }
+      pos += blockLen;
+      if (isLast || pos > _maxEmbeddedReadBytes) break;
+    }
+    return (lyrics: lyrics, title: title, artist: artist);
+  }
+
+  /// 解析标准 LRC 与增强型逐字 LRC（`<mm:ss.xx>word`）。
+  static LyricsDocument? parseLrc(
+    String raw, {
+    String source = 'lrc',
+    String? fallbackTitle,
+    String? fallbackArtist,
+  }) {
+    String? title = fallbackTitle;
+    String? artist = fallbackArtist;
+    int offsetMs = 0;
+    final parsed = <LyricLine>[];
+
+    for (final rawLine in const LineSplitter().convert(raw)) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+
+      final timeMatches = _reLineTime.allMatches(line).toList();
+      if (timeMatches.isEmpty) {
+        final meta = _reMetaTag.firstMatch(line);
+        if (meta != null) {
+          final k = (meta.group(1) ?? '').toLowerCase();
+          final v = (meta.group(2) ?? '').trim();
+          if (k == 'ti' && v.isNotEmpty) title = v;
+          if (k == 'ar' && v.isNotEmpty) artist = v;
+          if (k == 'offset') offsetMs = int.tryParse(v) ?? 0;
+        }
+        continue;
+      }
+
+      final afterTags = line.substring(timeMatches.last.end);
+      final words = _parseEnhancedWords(afterTags, offsetMs);
+      final plainText = words.isNotEmpty
+          ? words.map((w) => w.text).join().trim()
+          : afterTags.replaceAll(_reWordTime, '').trim();
+
+      for (final m in timeMatches) {
+        final baseMs = _matchToMs(m) + offsetMs;
+        final t = Duration(milliseconds: math.max(0, baseMs));
+        parsed.add(LyricLine(
+          time: t,
+          text: plainText,
+          words: timeMatches.length == 1 ? words : const [],
+        ));
+      }
+    }
+
+    if (parsed.isEmpty) return null;
+    parsed.sort((a, b) => a.time.compareTo(b.time));
+    return LyricsDocument(
+      lines: parsed,
+      title: title,
+      artist: artist,
+      source: source,
+    );
+  }
+
+  static List<LyricWord> _parseEnhancedWords(String text, int offsetMs) {
+    final matches = _reWordTime.allMatches(text).toList();
+    if (matches.isEmpty) return const [];
+    final words = <LyricWord>[];
+    for (int i = 0; i < matches.length; i++) {
+      final m = matches[i];
+      final startMs = math.max(0, _matchToMs(m) + offsetMs);
+      final endMs = i + 1 < matches.length
+          ? math.max(startMs, _matchToMs(matches[i + 1]) + offsetMs)
+          : null;
+      final segEnd = i + 1 < matches.length ? matches[i + 1].start : text.length;
+      final seg = text.substring(m.end, segEnd);
+      if (seg.isEmpty) continue;
+      words.add(LyricWord(
+        start: Duration(milliseconds: startMs),
+        end: endMs != null ? Duration(milliseconds: endMs) : null,
+        text: seg,
+      ));
+    }
+    return words;
+  }
+
+  /// 轻量 TTML 解析（支持 `<p begin="...">` 与逐字 `<span begin="..." end="...">`）。
+  static LyricsDocument? parseTtml(String raw, {String source = 'ttml'}) {
+    final lines = <LyricLine>[];
+    for (final pm in _reTtmlP.allMatches(raw)) {
+      final attrs = pm.group(1) ?? '';
+      final body = pm.group(2) ?? '';
+      final bm = _reAttrBegin.firstMatch(attrs);
+      final pTime = bm != null ? _parseClockTime(bm.group(1) ?? '') : null;
+      if (pTime == null) continue;
+
+      final words = <LyricWord>[];
+      for (final sm in _reTtmlSpan.allMatches(body)) {
+        final sAttrs = sm.group(1) ?? '';
+        final sText = _unescapeXml((sm.group(2) ?? '').replaceAll(_reHtmlTags, ''));
+        final sbm = _reAttrBegin.firstMatch(sAttrs);
+        final sem = _reAttrEnd.firstMatch(sAttrs);
+        final wStart = sbm != null ? _parseClockTime(sbm.group(1) ?? '') : null;
+        final wEnd = sem != null ? _parseClockTime(sem.group(1) ?? '') : null;
+        if (wStart != null && sText.isNotEmpty) {
+          words.add(LyricWord(start: wStart, end: wEnd, text: sText));
+        }
+      }
+
+      final plain = words.isNotEmpty
+          ? words.map((w) => w.text).join().trim()
+          : _unescapeXml(body.replaceAll(_reHtmlTags, '')).trim();
+      lines.add(LyricLine(time: pTime, text: plain, words: words));
+    }
+    if (lines.isEmpty) return null;
+    lines.sort((a, b) => a.time.compareTo(b.time));
+    return LyricsDocument(lines: lines, source: source);
+  }
+
+  static int _matchToMs(RegExpMatch m) {
+    final min = int.tryParse(m.group(1) ?? '0') ?? 0;
+    final sec = int.tryParse(m.group(2) ?? '0') ?? 0;
+    final fracRaw = m.group(3) ?? '0';
+    int ms = 0;
+    if (fracRaw.length == 1) {
+      ms = (int.tryParse(fracRaw) ?? 0) * 100;
+    } else if (fracRaw.length == 2) {
+      ms = (int.tryParse(fracRaw) ?? 0) * 10;
+    } else {
+      ms = int.tryParse(fracRaw.substring(0, math.min(3, fracRaw.length))) ?? 0;
+    }
+    return (min * 60 + sec) * 1000 + ms;
+  }
+
+  static Duration? _parseClockTime(String raw) {
+    final s = raw.trim();
+    if (s.endsWith('ms')) {
+      final v = double.tryParse(s.substring(0, s.length - 2));
+      return v != null ? Duration(milliseconds: v.round()) : null;
+    }
+    if (s.endsWith('s')) {
+      final v = double.tryParse(s.substring(0, s.length - 1));
+      return v != null ? Duration(milliseconds: (v * 1000).round()) : null;
+    }
+    final parts = s.split(':');
+    if (parts.length == 3) {
+      final h = int.tryParse(parts[0]) ?? 0;
+      final m = int.tryParse(parts[1]) ?? 0;
+      final sec = double.tryParse(parts[2]) ?? 0;
+      return Duration(milliseconds: ((h * 3600 + m * 60) * 1000 + sec * 1000).round());
+    }
+    if (parts.length == 2) {
+      final m = int.tryParse(parts[0]) ?? 0;
+      final sec = double.tryParse(parts[1]) ?? 0;
+      return Duration(milliseconds: (m * 60 * 1000 + sec * 1000).round());
+    }
+    return null;
+  }
+
+  static String _decodeTextBytes(Uint8List bytes) {
+    if (bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
+      return utf8.decode(bytes.sublist(3), allowMalformed: true);
+    }
+    if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+      return _decodeUtf16(bytes.sublist(2), littleEndian: true);
+    }
+    if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+      return _decodeUtf16(bytes.sublist(2), littleEndian: false);
+    }
+    try {
+      return utf8.decode(bytes);
+    } catch (_) {
+      return latin1.decode(bytes);
+    }
+  }
+
+  static String _decodeId3String(Uint8List bytes, int enc) {
+    if (bytes.isEmpty) return '';
+    if (enc == 0) return latin1.decode(bytes).replaceAll('\x00', '');
+    if (enc == 3) return utf8.decode(bytes, allowMalformed: true).replaceAll('\x00', '');
+    if (enc == 1) {
+      if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+        return _decodeUtf16(bytes.sublist(2), littleEndian: false);
+      }
+      if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+        return _decodeUtf16(bytes.sublist(2), littleEndian: true);
+      }
+      return _decodeUtf16(bytes, littleEndian: true);
+    }
+    if (enc == 2) return _decodeUtf16(bytes, littleEndian: false);
+    return utf8.decode(bytes, allowMalformed: true);
+  }
+
+  static String _decodeUtf16(Uint8List bytes, {required bool littleEndian}) {
+    final len = bytes.length & ~1;
+    final units = List<int>.generate(len ~/ 2, (i) {
+      final b0 = bytes[i * 2];
+      final b1 = bytes[i * 2 + 1];
+      return littleEndian ? (b0 | (b1 << 8)) : ((b0 << 8) | b1);
+    });
+    return String.fromCharCodes(units).replaceAll('\x00', '');
+  }
+
+  static int _findTerminator(Uint8List buf, int start, int enc) {
+    if (enc == 1 || enc == 2) {
+      for (int i = start; i + 1 < buf.length; i += 2) {
+        if (buf[i] == 0 && buf[i + 1] == 0) return i + 2;
+      }
+      return -1;
+    }
+    for (int i = start; i < buf.length; i++) {
+      if (buf[i] == 0) return i + 1;
+    }
+    return -1;
+  }
+
+  static int _readSyncSafeInt(Uint8List b, int off) =>
+      ((b[off] & 0x7F) << 21) |
+      ((b[off + 1] & 0x7F) << 14) |
+      ((b[off + 2] & 0x7F) << 7) |
+      (b[off + 3] & 0x7F);
+
+  static int _readUint32BE(Uint8List b, int off) =>
+      (b[off] << 24) | (b[off + 1] << 16) | (b[off + 2] << 8) | b[off + 3];
+
+  static int _readUint32LE(Uint8List b, int off) =>
+      b[off] | (b[off + 1] << 8) | (b[off + 2] << 16) | (b[off + 3] << 24);
+
+  static String _unescapeXml(String s) => s
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'");
+}

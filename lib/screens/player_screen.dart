@@ -16,6 +16,7 @@ import '../models/playback_settings.dart';
 import '../services/app_database.dart';
 import '../services/app_logger.dart';
 import '../services/audio_loudness_service.dart';
+import '../services/lyrics_service.dart';
 import '../services/background_playback_service.dart';
 import '../services/media_history_service.dart';
 import '../services/playlist_controller.dart';
@@ -72,6 +73,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   late final PlaylistController _playlistCtrl;
   DateTime _lastBgProgressSync = DateTime.fromMillisecondsSinceEpoch(0);
   Uint8List? _audioCoverBytes;
+  LyricsDocument? _lyrics;
   List<BrowserItem> _externalSubtitles = [];
   String? _activeExternalSubKey;
   bool _isSpeedLocked = false;
@@ -472,6 +474,87 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
   }
 
+  Future<void> _loadLyrics(BrowserItem item) async {
+    final doc = await LyricsService.instance.loadFor(
+      item,
+      siblingItems: widget.directoryItems,
+    );
+    if (mounted && _currentItem.cacheKey == item.cacheKey) {
+      setState(() => _lyrics = doc);
+    }
+  }
+
+  void _showAudioPlaylistSheet() {
+    final list = _playlistCtrl.playlist;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF181A24),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+              child: Row(
+                children: [
+                  const Text(
+                    '播放列表',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${list.length} 首',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.6),
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Colors.white12),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: list.length,
+                itemBuilder: (_, i) {
+                  final it = list[i];
+                  final active = i == _playlistCtrl.currentIndex;
+                  return ListTile(
+                    leading: Icon(
+                      active ? Icons.equalizer_rounded : Icons.music_note_rounded,
+                      color: active ? const Color(0xFF4F8EF7) : Colors.white54,
+                    ),
+                    title: Text(
+                      it.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: active ? const Color(0xFF4F8EF7) : Colors.white,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.normal,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      if (!active) unawaited(_playIndex(i));
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openCurrent() async {
     _openingMedia = true;
     final item = _currentItem;
@@ -483,12 +566,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (mounted) {
       setState(() {
         _audioCoverBytes = null;
+        _lyrics = null;
         _externalSubtitles = matchedExtSubs;
         _activeExternalSubKey = null;
       });
     }
     if (item.isAudio) {
       unawaited(_loadAudioCover(item));
+      unawaited(_loadLyrics(item));
     }
     try {
       _onDemandPreviewTimer?.cancel();
@@ -1203,16 +1288,36 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       },
       child: Scaffold(
       backgroundColor: Colors.black,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_currentItem.isAudio)
-            AudioPlayerView(
+      body: _currentItem.isAudio
+          ? AudioPlayerView(
               title: _currentItem.name,
               coverBytes: _audioCoverBytes,
+              lyrics: _lyrics,
+              isPlaying: _player.state.playing,
+              positionStream: _player.stream.position,
+              initialPosition: _position,
+              duration: _duration,
+              loopMode: _playlistCtrl.loopMode,
+              volume: _systemVolume,
+              canGoPrev: _playlistCtrl.canGoPrev,
+              canGoNext: _playlistCtrl.canGoNext,
+              onTogglePlay: () => _player.playOrPause(),
+              onSeek: (target) => _player.seek(target),
+              onPrev: _playlistCtrl.canGoPrev ? _playPrevious : null,
+              onNext: _playlistCtrl.canGoNext ? () => _playNext() : null,
+              onCycleMode: _cycleLoopMode,
+              onVolumeChanged: (v) {
+                final clamped = v.clamp(0.0, 1.0);
+                setState(() => _systemVolume = clamped);
+                unawaited(VolumeController.instance.setVolume(clamped));
+              },
+              onOpenPlaylist: _showAudioPlaylistSheet,
+              onBack: _exitPlayer,
             )
-          else
-            Center(
+          : Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
               child: Video(
                 controller: _controller,
                 fit: _boxFit,
