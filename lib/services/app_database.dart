@@ -2,6 +2,26 @@ import 'dart:async';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+class AudioLoudnessRecord {
+  final String cacheKey;
+  final String fingerprint;
+  final String albumKey;
+  final double integratedLufs;
+  final double truePeakDbtp;
+  final double lra;
+  final int scannedAtMs;
+
+  const AudioLoudnessRecord({
+    required this.cacheKey,
+    required this.fingerprint,
+    required this.albumKey,
+    required this.integratedLufs,
+    required this.truePeakDbtp,
+    required this.lra,
+    required this.scannedAtMs,
+  });
+}
+
 class ArchiveMetaRecord {
   final String cacheKey;
   final bool isComic;
@@ -46,7 +66,7 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _dbVersion = 3;
+  static const int _dbVersion = 4;
   Database? _db;
   Future<Database>? _opening;
 
@@ -129,6 +149,20 @@ class AppDatabase {
             v TEXT NOT NULL
           )
         ''');
+        await db.execute('''
+          CREATE TABLE audio_loudness (
+            cache_key TEXT PRIMARY KEY,
+            fingerprint TEXT NOT NULL,
+            album_key TEXT NOT NULL,
+            integrated_lufs REAL NOT NULL,
+            true_peak_dbtp REAL NOT NULL DEFAULT 0.0,
+            lra REAL NOT NULL DEFAULT 0.0,
+            scanned_at_ms INTEGER NOT NULL DEFAULT 0
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX idx_audio_loudness_album ON audio_loudness(album_key)',
+        );
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -165,6 +199,22 @@ class AppDatabase {
               'ALTER TABLE comic_progress ADD COLUMN total_pages INTEGER NOT NULL DEFAULT 0',
             );
           } catch (_) {}
+        }
+        if (oldVersion < 4) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS audio_loudness (
+              cache_key TEXT PRIMARY KEY,
+              fingerprint TEXT NOT NULL,
+              album_key TEXT NOT NULL,
+              integrated_lufs REAL NOT NULL,
+              true_peak_dbtp REAL NOT NULL DEFAULT 0.0,
+              lra REAL NOT NULL DEFAULT 0.0,
+              scanned_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+          ''');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_audio_loudness_album ON audio_loudness(album_key)',
+          );
         }
       },
     );
@@ -380,5 +430,74 @@ class AppDatabase {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  // ---- Audio Loudness (App-local ReplayGain / EBU R128 cache) ----
+
+  AudioLoudnessRecord _audioLoudnessFromRow(Map<String, Object?> r) {
+    return AudioLoudnessRecord(
+      cacheKey: r['cache_key'] as String,
+      fingerprint: r['fingerprint'] as String? ?? '',
+      albumKey: r['album_key'] as String? ?? '',
+      integratedLufs: (r['integrated_lufs'] as num?)?.toDouble() ?? -18.0,
+      truePeakDbtp: (r['true_peak_dbtp'] as num?)?.toDouble() ?? 0.0,
+      lra: (r['lra'] as num?)?.toDouble() ?? 0.0,
+      scannedAtMs: (r['scanned_at_ms'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Future<AudioLoudnessRecord?> getAudioLoudness(String cacheKey) async {
+    final db = await database;
+    final rows = await db.query(
+      'audio_loudness',
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _audioLoudnessFromRow(rows.first);
+  }
+
+  Future<List<AudioLoudnessRecord>> getAudioLoudnessByAlbum(
+    String albumKey,
+  ) async {
+    final db = await database;
+    final rows = await db.query(
+      'audio_loudness',
+      where: 'album_key = ?',
+      whereArgs: [albumKey],
+    );
+    return rows.map(_audioLoudnessFromRow).toList();
+  }
+
+  Future<void> upsertAudioLoudness(AudioLoudnessRecord record) async {
+    final db = await database;
+    await db.insert(
+      'audio_loudness',
+      {
+        'cache_key': record.cacheKey,
+        'fingerprint': record.fingerprint,
+        'album_key': record.albumKey,
+        'integrated_lufs': record.integratedLufs,
+        'true_peak_dbtp': record.truePeakDbtp,
+        'lra': record.lra,
+        'scanned_at_ms': record.scannedAtMs,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteAudioLoudness(String cacheKey) async {
+    final db = await database;
+    await db.delete(
+      'audio_loudness',
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+    );
+  }
+
+  Future<void> clearAudioLoudness() async {
+    final db = await database;
+    await db.delete('audio_loudness');
   }
 }

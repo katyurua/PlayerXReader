@@ -5,6 +5,8 @@ enum SeekPreviewLevel { off, conservative, balanced, aggressive }
 
 enum SeekPreviewQuality { accurate, balanced, performance }
 
+enum AudioLoudnessMode { off, track, album }
+
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';
   static const List<int> bufferSizeOptionsMb = [
@@ -13,6 +15,7 @@ class PlaybackSettings {
   static const List<int> seekPreviewCacheOptionsMb = [
     128, 256, 512, 1024, 1536, 2048,
   ];
+  static const List<double> loudnessTargetOptions = [-14.0, -16.0, -18.0];
 
   final int cacheSeconds;
   final int bufferSizeMb;
@@ -31,6 +34,12 @@ class PlaybackSettings {
 
   /// 偏好字幕语言（MKVToolNix / ISO 639-2 标准代码，逗号分隔按优先级排列，如 `chi,zho,eng`）。
   final String preferredSubtitleLangs;
+  final bool loudnessEnabled;
+  final AudioLoudnessMode loudnessMode;
+  final double loudnessTargetLufs;
+  final bool loudnessPreventClipping;
+  final bool loudnessFallbackDynaudnorm;
+  final bool loudnessAutoScanOnPlay;
 
   const PlaybackSettings({
     this.cacheSeconds = 15,
@@ -46,6 +55,12 @@ class PlaybackSettings {
     this.seekPreviewCacheMb = 1024,
     this.preferredAudioLangs = '',
     this.preferredSubtitleLangs = '',
+    this.loudnessEnabled = false,
+    this.loudnessMode = AudioLoudnessMode.track,
+    this.loudnessTargetLufs = -16.0,
+    this.loudnessPreventClipping = true,
+    this.loudnessFallbackDynaudnorm = false,
+    this.loudnessAutoScanOnPlay = false,
   });
 
   PlaybackSettings copyWith({
@@ -62,6 +77,12 @@ class PlaybackSettings {
     int? seekPreviewCacheMb,
     String? preferredAudioLangs,
     String? preferredSubtitleLangs,
+    bool? loudnessEnabled,
+    AudioLoudnessMode? loudnessMode,
+    double? loudnessTargetLufs,
+    bool? loudnessPreventClipping,
+    bool? loudnessFallbackDynaudnorm,
+    bool? loudnessAutoScanOnPlay,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
@@ -80,6 +101,15 @@ class PlaybackSettings {
       preferredAudioLangs: preferredAudioLangs ?? this.preferredAudioLangs,
       preferredSubtitleLangs:
           preferredSubtitleLangs ?? this.preferredSubtitleLangs,
+      loudnessEnabled: loudnessEnabled ?? this.loudnessEnabled,
+      loudnessMode: loudnessMode ?? this.loudnessMode,
+      loudnessTargetLufs: loudnessTargetLufs ?? this.loudnessTargetLufs,
+      loudnessPreventClipping:
+          loudnessPreventClipping ?? this.loudnessPreventClipping,
+      loudnessFallbackDynaudnorm:
+          loudnessFallbackDynaudnorm ?? this.loudnessFallbackDynaudnorm,
+      loudnessAutoScanOnPlay:
+          loudnessAutoScanOnPlay ?? this.loudnessAutoScanOnPlay,
     );
   }
 
@@ -97,6 +127,12 @@ class PlaybackSettings {
         'seekPreviewCacheMb': seekPreviewCacheMb,
         'preferredAudioLangs': preferredAudioLangs,
         'preferredSubtitleLangs': preferredSubtitleLangs,
+        'loudnessEnabled': loudnessEnabled,
+        'loudnessMode': loudnessMode.name,
+        'loudnessTargetLufs': loudnessTargetLufs,
+        'loudnessPreventClipping': loudnessPreventClipping,
+        'loudnessFallbackDynaudnorm': loudnessFallbackDynaudnorm,
+        'loudnessAutoScanOnPlay': loudnessAutoScanOnPlay,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -122,6 +158,17 @@ class PlaybackSettings {
           ((json['seekPreviewCacheMb'] as num?)?.toInt() ?? 1024).clamp(128, 2048),
       preferredAudioLangs: json['preferredAudioLangs'] as String? ?? '',
       preferredSubtitleLangs: json['preferredSubtitleLangs'] as String? ?? '',
+      loudnessEnabled: json['loudnessEnabled'] as bool? ?? false,
+      loudnessMode: AudioLoudnessMode.values.firstWhere(
+        (m) => m.name == (json['loudnessMode'] as String?),
+        orElse: () => AudioLoudnessMode.track,
+      ),
+      loudnessTargetLufs:
+          (json['loudnessTargetLufs'] as num?)?.toDouble() ?? -16.0,
+      loudnessPreventClipping: json['loudnessPreventClipping'] as bool? ?? true,
+      loudnessFallbackDynaudnorm:
+          json['loudnessFallbackDynaudnorm'] as bool? ?? false,
+      loudnessAutoScanOnPlay: json['loudnessAutoScanOnPlay'] as bool? ?? false,
     );
   }
 

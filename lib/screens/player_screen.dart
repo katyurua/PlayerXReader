@@ -15,6 +15,7 @@ import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/app_database.dart';
 import '../services/app_logger.dart';
+import '../services/audio_loudness_service.dart';
 import '../services/background_playback_service.dart';
 import '../services/media_history_service.dart';
 import '../services/playlist_controller.dart';
@@ -521,6 +522,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       );
       await _player.open(media);
       await _applyPlaybackRate(_speed);
+      unawaited(
+        AudioLoudnessService.instance.applyToPlayer(
+          _player.platform as NativePlayer,
+          item,
+          _playbackSettings,
+        ),
+      );
 
       final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
       final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);

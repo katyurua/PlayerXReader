@@ -11,6 +11,7 @@ import '../models/browser_settings.dart';
 import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
 import '../services/app_database.dart';
+import '../services/audio_loudness_service.dart';
 import '../services/media_history_service.dart';
 import '../services/remote_server_repository.dart';
 import '../services/streaming_zip_reader.dart';
@@ -658,6 +659,21 @@ class _BrowserScreenState extends State<BrowserScreen> {
               icon: const Icon(Icons.sort_rounded),
               tooltip: '排序设置（当前目录独立）',
               onSelected: (val) {
+                if (val == 'scan_loudness') {
+                  if (AudioLoudnessService.instance.progress.value.running) {
+                    AudioLoudnessService.instance.cancelScan();
+                    return;
+                  }
+                  final audioFiles = _items.where((e) => e.isAudio).toList();
+                  if (audioFiles.isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('当前目录没有可扫描的音频文件')),
+                    );
+                    return;
+                  }
+                  unawaited(AudioLoudnessService.instance.scanItems(audioFiles));
+                  return;
+                }
                 if (val == 'folders_first') {
                   _updateDirSortConfig(
                     _sortConfig.copyWith(foldersFirst: !_sortConfig.foldersFirst),
@@ -724,6 +740,29 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     checked: _sortConfig.foldersFirst,
                     child: Text(context.l10n.foldersAlwaysFirst),
                   ),
+                  if (_items.any((e) => e.isAudio) ||
+                      AudioLoudnessService.instance.progress.value.running) ...[
+                    const PopupMenuDivider(),
+                    PopupMenuItem<String>(
+                      value: 'scan_loudness',
+                      child: Row(
+                        children: [
+                          Icon(
+                            AudioLoudnessService.instance.progress.value.running
+                                ? Icons.stop_circle_outlined
+                                : Icons.graphic_eq_rounded,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            AudioLoudnessService.instance.progress.value.running
+                                ? '取消响度扫描'
+                                : '扫描当前目录响度',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ];
               },
             ),
@@ -732,6 +771,51 @@ class _BrowserScreenState extends State<BrowserScreen> {
         body: Stack(
         children: [
           _buildBody(),
+          ValueListenableBuilder<AudioLoudnessScanProgress>(
+            valueListenable: AudioLoudnessService.instance.progress,
+            builder: (context, p, _) {
+              if (!p.running) return const SizedBox.shrink();
+              final ratio = p.total > 0 ? p.completed / p.total : 0.0;
+              return Positioned(
+                left: 12,
+                right: 12,
+                bottom: 12,
+                child: Material(
+                  elevation: 4,
+                  borderRadius: BorderRadius.circular(12),
+                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.graphic_eq_rounded, size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '响度扫描 ${p.completed}/${p.total} · ${p.currentName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: AudioLoudnessService.instance.cancelScan,
+                              child: const Text('取消'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(value: ratio),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
           ValueListenableBuilder<bool>(
             valueListenable: ThumbnailService.instance.debugOverlayEnabled,
             builder: (_, enabled, __) =>
