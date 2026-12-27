@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_session.dart';
@@ -21,6 +20,32 @@ import 'cue_parser.dart';
 import 'lyrics_service.dart';
 import 'remote_server_repository.dart';
 import 'smb_stream_proxy.dart';
+
+List<({String name, String path, bool isDir, int size, int modMs})> _scanLocalFolderRawEntries(String targetPath) {
+  final dir = Directory(targetPath);
+  final out = <({String name, String path, bool isDir, int size, int modMs})>[];
+  if (!dir.existsSync()) return out;
+  for (final entity in dir.listSync(followLinks: false)) {
+    final fp = entity.path;
+    final slash = fp.lastIndexOf('/');
+    final name = slash >= 0 ? fp.substring(slash + 1) : fp;
+    if (BrowserItem.isHiddenSystemEntry(name, isDirectory: entity is Directory)) {
+      continue;
+    }
+    try {
+      final stat = entity.statSync();
+      final isDir = stat.type == FileSystemEntityType.directory;
+      out.add((
+        name: name,
+        path: fp,
+        isDir: isDir,
+        size: isDir ? 0 : stat.size,
+        modMs: stat.modified.millisecondsSinceEpoch,
+      ));
+    } catch (_) {}
+  }
+  return out;
+}
 
 class CachedAlbumInfo {
   final String albumId;
@@ -230,31 +255,7 @@ class MusicCacheService {
   }) async {
     if (folder.sourceType == MediaSourceType.local) {
       final targetPath = folder.path;
-      final rawEntries = await Isolate.run(() {
-        final dir = Directory(targetPath);
-        final out = <({String name, String path, bool isDir, int size, int modMs})>[];
-        if (!dir.existsSync()) return out;
-        for (final entity in dir.listSync(followLinks: false)) {
-          final fp = entity.path;
-          final slash = fp.lastIndexOf('/');
-          final name = slash >= 0 ? fp.substring(slash + 1) : fp;
-          if (BrowserItem.isHiddenSystemEntry(name, isDirectory: entity is Directory)) {
-            continue;
-          }
-          try {
-            final stat = entity.statSync();
-            final isDir = stat.type == FileSystemEntityType.directory;
-            out.add((
-              name: name,
-              path: fp,
-              isDir: isDir,
-              size: isDir ? 0 : stat.size,
-              modMs: stat.modified.millisecondsSinceEpoch,
-            ));
-          } catch (_) {}
-        }
-        return out;
-      });
+      final rawEntries = await compute(_scanLocalFolderRawEntries, targetPath);
       return rawEntries
           .map(
             (e) => BrowserItem(
