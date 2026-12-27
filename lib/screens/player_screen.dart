@@ -84,6 +84,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   String? _activeExternalSubKey;
   bool _isSpeedLocked = false;
   bool _longPressHandledToggle = false;
+  bool _longPressShowFeedback = false;
+  bool _longPressWillUnlock = false;
+  double _longPressSlideProgress = 0.0;
+  double _longPressActiveRate = 2.0;
   Timer? _hintClearTimer;
   GestureSettings _gestures = const GestureSettings();
   PlaybackSettings _playbackSettings = const PlaybackSettings();
@@ -1765,34 +1769,44 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         action == GestureAction.speed1_5x) {
                       _hintClearTimer?.cancel();
                       final rate = action == GestureAction.speed2x ? 2.0 : 1.5;
+                      final willUnlock =
+                          _isSpeedLocked || (_speed - 1.0).abs() >= 0.01;
                       _isLongPress2x = true;
                       _longPressHandledToggle = false;
-                      if (_isSpeedLocked || (_speed - 1.0).abs() >= 0.01) {
-                        setState(() => _gestureHint = context.l10n.speedingSwipeDownUnlock(formatPlaybackSpeed(_speed)));
-                      } else {
+                      _longPressShowFeedback = true;
+                      _longPressWillUnlock = willUnlock;
+                      _longPressSlideProgress = 0.0;
+                      _longPressActiveRate = willUnlock ? _speed : rate;
+                      if (!willUnlock) {
                         _applyPlaybackRate(rate);
-                        setState(() => _gestureHint = context.l10n.speedingSwipeDownLock(formatPlaybackSpeed(rate)));
                       }
+                      setState(() => _gestureHint = null);
                     }
                   },
                   onLongPressMoveUpdate: (details) {
                     if (!_isLongPress2x || _longPressHandledToggle) return;
-                    if (details.offsetFromOrigin.dy >= _longPressLockSlidePx) {
+                    final raw =
+                        (details.offsetFromOrigin.dy / _longPressLockSlidePx)
+                            .clamp(0.0, 1.0);
+                    if (raw >= 1.0) {
                       _longPressHandledToggle = true;
+                      _longPressSlideProgress = 1.0;
                       HapticFeedback.mediumImpact();
                       final action = _gestures.longPress;
                       final rate = action == GestureAction.speed2x ? 2.0 : 1.5;
-                      if (_isSpeedLocked || (_speed - 1.0).abs() >= 0.01) {
+                      if (_longPressWillUnlock) {
                         _isSpeedLocked = false;
                         _speed = 1.0;
                         _applyPlaybackRate(1.0);
-                        setState(() => _gestureHint = '已解除倍速，恢复 1x');
                       } else {
                         _isSpeedLocked = true;
                         _speed = rate;
                         _applyPlaybackRate(rate);
-                        setState(() => _gestureHint = '已锁定 ${formatPlaybackSpeed(rate)} 倍速');
                       }
+                      setState(() {});
+                    } else if ((raw - _longPressSlideProgress).abs() >= 0.015 ||
+                        raw == 0.0) {
+                      setState(() => _longPressSlideProgress = raw);
                     }
                   },
                   onLongPressEnd: (_) {
@@ -1801,15 +1815,22 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       _applyPlaybackRate(_speed);
                       if (_longPressHandledToggle) {
                         _hintClearTimer?.cancel();
-                        _hintClearTimer = Timer(const Duration(milliseconds: 900), () {
+                        _hintClearTimer = Timer(const Duration(milliseconds: 950), () {
                           if (mounted && !_isLongPress2x) {
-                            setState(() => _gestureHint = null);
+                            setState(() {
+                              _longPressShowFeedback = false;
+                              _longPressSlideProgress = 0.0;
+                              _longPressHandledToggle = false;
+                            });
                           }
                         });
                       } else {
-                        setState(() => _gestureHint = null);
+                        setState(() {
+                          _longPressShowFeedback = false;
+                          _longPressSlideProgress = 0.0;
+                          _longPressHandledToggle = false;
+                        });
                       }
-                      _longPressHandledToggle = false;
                     }
                   },
                   onLongPressCancel: () {
@@ -1817,7 +1838,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       _isLongPress2x = false;
                       _longPressHandledToggle = false;
                       _applyPlaybackRate(_speed);
-                      setState(() => _gestureHint = null);
+                      setState(() {
+                        _longPressShowFeedback = false;
+                        _longPressSlideProgress = 0.0;
+                      });
                     }
                   },
                   onHorizontalDragStart: (_) {
@@ -2046,7 +2070,19 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               imageBytes: _seekPreviewBytes,
             ),
 
-          if (_gestureHint != null)
+          if (_longPressShowFeedback)
+            IgnorePointer(
+              child: Center(
+                child: _LongPressSpeedLockIndicator(
+                  speedLabel: formatPlaybackSpeed(_longPressActiveRate),
+                  progress: _longPressSlideProgress,
+                  willUnlock: _longPressWillUnlock,
+                  triggered: _longPressHandledToggle,
+                ),
+              ),
+            ),
+
+          if (_gestureHint != null && !_longPressShowFeedback)
             IgnorePointer(
               child: Center(
                 child: Container(
@@ -2332,6 +2368,210 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             ),
         ],
       ),
+      ),
+    );
+  }
+}
+
+/// 长按倍速时的动态下滑锁定/解除视觉指示器。
+/// 通过实时进度轨道 + 位移光点 + 目标锁图标缩放反馈，明确提示用户还需下滑的距离。
+class _LongPressSpeedLockIndicator extends StatelessWidget {
+  final String speedLabel;
+  final double progress;
+  final bool willUnlock;
+  final bool triggered;
+
+  const _LongPressSpeedLockIndicator({
+    required this.speedLabel,
+    required this.progress,
+    required this.willUnlock,
+    required this.triggered,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = progress.clamp(0.0, 1.0);
+    final accent = willUnlock
+        ? const Color(0xFF34D399) // 解除倍速：翠绿色
+        : const Color(0xFF4F8EF7); // 锁定倍速：科技蓝
+    final borderColor = triggered
+        ? accent.withValues(alpha: 0.9)
+        : Colors.white.withValues(alpha: 0.16 + 0.35 * p);
+
+    final statusText = triggered
+        ? (willUnlock ? '已解除倍速，恢复 1x' : '已锁定 $speedLabel 倍速')
+        : (willUnlock ? '下滑解除 $speedLabel 倍速' : '$speedLabel 倍速中 · 下滑锁定');
+
+    const trackHeight = 46.0;
+    const thumbSize = 10.0;
+    final thumbTop = (trackHeight - thumbSize) * p;
+    final targetIcon = triggered
+        ? (willUnlock ? Icons.lock_open_rounded : Icons.lock_rounded)
+        : (willUnlock ? Icons.lock_open_rounded : Icons.lock_outline_rounded);
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOut,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.74),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: borderColor, width: triggered ? 1.5 : 1.0),
+        boxShadow: [
+          BoxShadow(
+            color: triggered
+                ? accent.withValues(alpha: 0.32)
+                : Colors.black.withValues(alpha: 0.4),
+            blurRadius: triggered ? 22 : 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                triggered
+                    ? (willUnlock
+                        ? Icons.check_circle_rounded
+                        : Icons.lock_rounded)
+                    : Icons.fast_forward_rounded,
+                color: triggered ? accent : Colors.white,
+                size: 18,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                statusText,
+                style: TextStyle(
+                  color: triggered ? accent : Colors.white,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          // 可视化下滑进度轨道 + 右侧百分比提示
+          SizedBox(
+            height: trackHeight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const SizedBox(width: 36),
+                SizedBox(
+                  width: 24,
+                  height: trackHeight,
+                  child: Stack(
+                    alignment: Alignment.topCenter,
+                    children: [
+                      // 背景轨道
+                      Container(
+                        width: 4,
+                        height: trackHeight,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      // 动态填充进度条
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: Container(
+                          width: 4,
+                          height: (trackHeight * p).clamp(4.0, trackHeight),
+                          decoration: BoxDecoration(
+                            color: accent,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      // 跟随手指下移的发光圆点
+                      Positioned(
+                        top: thumbTop,
+                        child: Container(
+                          width: thumbSize,
+                          height: thumbSize,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: accent.withValues(alpha: 0.85),
+                                blurRadius: 8,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 36,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: triggered
+                            ? accent
+                            : Colors.white.withValues(alpha: 0.5 + 0.5 * p),
+                        size: 16,
+                      ),
+                      Text(
+                        '${(p * 100).round()}%',
+                        style: TextStyle(
+                          color: triggered
+                              ? accent
+                              : Colors.white.withValues(alpha: 0.72),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          // 底部目标锁图标（到达阈值时放大高亮）
+          AnimatedScale(
+            scale: triggered ? 1.18 : (0.94 + 0.16 * p),
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutBack,
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: triggered
+                    ? accent.withValues(alpha: 0.24)
+                    : Colors.white.withValues(alpha: 0.06 + 0.14 * p),
+                border: Border.all(
+                  color: triggered
+                      ? accent
+                      : Colors.white.withValues(alpha: 0.25 + 0.5 * p),
+                  width: triggered ? 2.0 : 1.2,
+                ),
+              ),
+              child: Icon(
+                targetIcon,
+                size: 18,
+                color: triggered
+                    ? accent
+                    : Colors.white.withValues(alpha: 0.7 + 0.3 * p),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
