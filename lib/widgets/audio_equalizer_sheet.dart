@@ -15,8 +15,8 @@ import '../services/media3_audio_service.dart';
 /// - 系统图形均衡器：通过 `Media3AudioService` 调用 Android `android.media.audiofx.Equalizer`，
 ///   持久化在 `AppDatabase` (`audio_eq_v1`)。
 /// - 参数化 EQ 配置导入：支持 EqualizerAPO ParametricEq 与 Wavelet GraphicEq（文件导入或文本粘贴），
-///   由 ExoPlayer AudioSink 内置的 `ParametricEqAudioProcessor` 实时双精度 Biquad 处理，
-///   持久化在 `AppDatabase` (`audio_eq_profile_v1`)。
+///   可保存多个配置并一键快速切换，由 ExoPlayer AudioSink 内置的 `ParametricEqAudioProcessor`
+///   实时双精度 Biquad 处理，持久化在 `AppDatabase` (`audio_eq_profile_v1`)。
 class AudioEqualizerSheet extends StatefulWidget {
   const AudioEqualizerSheet({super.key});
 
@@ -24,6 +24,44 @@ class AudioEqualizerSheet extends StatefulWidget {
   static const String _profileKvKey = 'audio_eq_profile_v1';
   static const MethodChannel _filePickerChannel =
       MethodChannel('com.katyurua.playerxreader/eq_file_picker');
+
+  /// 解析持久化数据，兼容旧版单配置结构 (`profile`) 与新版多配置结构 (`profiles` + `activeIndex`)。
+  static ({
+    bool enabled,
+    int activeIndex,
+    List<EqProfile> profiles,
+  }) _decodeProfileStore(String? raw) {
+    if (raw == null || raw.isEmpty) {
+      return (enabled: false, activeIndex: -1, profiles: <EqProfile>[]);
+    }
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      final enabled = map['enabled'] == true;
+      final list = <EqProfile>[];
+      final rawList = map['profiles'];
+      if (rawList is List) {
+        for (final item in rawList) {
+          if (item is Map) {
+            list.add(EqProfile.fromJson(Map<String, dynamic>.from(item)));
+          }
+        }
+      } else {
+        final single = map['profile'];
+        if (single is Map) {
+          list.add(EqProfile.fromJson(Map<String, dynamic>.from(single)));
+        }
+      }
+      int activeIdx = (map['activeIndex'] as num?)?.toInt() ?? 0;
+      if (list.isEmpty) {
+        activeIdx = -1;
+      } else {
+        activeIdx = activeIdx.clamp(0, list.length - 1);
+      }
+      return (enabled: enabled, activeIndex: activeIdx, profiles: list);
+    } catch (_) {
+      return (enabled: false, activeIndex: -1, profiles: <EqProfile>[]);
+    }
+  }
 
   /// 启动或切歌后静默恢复已保存的 EQ 设置（含系统 EQ 与导入的参数化 EQ）。
   static Future<void> restoreSavedSettings() async {
@@ -48,20 +86,14 @@ class AudioEqualizerSheet extends StatefulWidget {
 
     try {
       final rawProfile = await AppDatabase.instance.getKv(_profileKvKey);
-      if (rawProfile != null && rawProfile.isNotEmpty) {
-        final map = jsonDecode(rawProfile) as Map<String, dynamic>;
-        final enabled = map['enabled'] == true;
-        final profileJson = map['profile'];
-        if (profileJson is Map) {
-          final profile = EqProfile.fromJson(
-            Map<String, dynamic>.from(profileJson),
-          );
-          await Media3AudioService.instance.setParametricEq(
-            enabled: enabled,
-            preampDb: profile.preampDb,
-            filters: profile.filters.map((f) => f.toJson()).toList(),
-          );
-        }
+      final store = _decodeProfileStore(rawProfile);
+      if (store.activeIndex >= 0 && store.activeIndex < store.profiles.length) {
+        final profile = store.profiles[store.activeIndex];
+        await Media3AudioService.instance.setParametricEq(
+          enabled: store.enabled,
+          preampDb: profile.preampDb,
+          filters: profile.filters.map((f) => f.toJson()).toList(),
+        );
       }
     } catch (_) {}
   }
@@ -91,9 +123,15 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
   List<({int index, int centerFreqHz, int levelMb})> _bands = [];
   List<String> _presets = [];
 
-  EqProfile? _importedProfile;
+  List<EqProfile> _profiles = [];
+  int _activeIndex = -1;
   bool _profileEnabled = false;
   String? _statusMessage;
+
+  EqProfile? get _activeProfile =>
+      (_activeIndex >= 0 && _activeIndex < _profiles.length)
+          ? _profiles[_activeIndex]
+          : null;
 
   @override
   void initState() {
@@ -103,20 +141,9 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
 
   Future<void> _loadInfo() async {
     final info = await Media3AudioService.instance.getEqualizerInfo();
-    EqProfile? savedProfile;
-    bool savedProfileEnabled = false;
-    try {
-      final rawProfile =
-          await AppDatabase.instance.getKv(AudioEqualizerSheet._profileKvKey);
-      if (rawProfile != null && rawProfile.isNotEmpty) {
-        final map = jsonDecode(rawProfile) as Map<String, dynamic>;
-        savedProfileEnabled = map['enabled'] == true;
-        final pj = map['profile'];
-        if (pj is Map) {
-          savedProfile = EqProfile.fromJson(Map<String, dynamic>.from(pj));
-        }
-      }
-    } catch (_) {}
+    final rawProfile =
+        await AppDatabase.instance.getKv(AudioEqualizerSheet._profileKvKey);
+    final store = AudioEqualizerSheet._decodeProfileStore(rawProfile);
     if (!mounted) return;
     setState(() {
       _supported = info.supported;
@@ -125,8 +152,9 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
       _maxMb = info.maxBandLevelMb;
       _bands = info.bands;
       _presets = info.presets;
-      _importedProfile = savedProfile;
-      _profileEnabled = savedProfileEnabled;
+      _profiles = store.profiles;
+      _activeIndex = store.activeIndex;
+      _profileEnabled = store.enabled;
       _loading = false;
     });
   }
@@ -141,9 +169,8 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
     );
   }
 
-  Future<void> _persistProfile() async {
-    final p = _importedProfile;
-    if (p == null) {
+  Future<void> _persistProfiles() async {
+    if (_profiles.isEmpty) {
       await AppDatabase.instance.setKv(AudioEqualizerSheet._profileKvKey, '');
       return;
     }
@@ -151,7 +178,8 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
       AudioEqualizerSheet._profileKvKey,
       jsonEncode({
         'enabled': _profileEnabled,
-        'profile': p.toJson(),
+        'activeIndex': _activeIndex,
+        'profiles': _profiles.map((p) => p.toJson()).toList(),
       }),
     );
   }
@@ -166,6 +194,19 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
       preampDb: profile.preampDb,
       filters: profile.filters.map((f) => f.toJson()).toList(),
     );
+  }
+
+  void _selectProfile(int index) {
+    if (index < 0 || index >= _profiles.length) return;
+    final profile = _profiles[index];
+    setState(() {
+      _activeIndex = index;
+      _profileEnabled = true;
+      _statusMessage =
+          '已切换至 ${profile.name}（${profile.format}，${profile.filters.length} 段滤波）';
+    });
+    unawaited(_applyProfileToEngine(profile, true));
+    unawaited(_persistProfiles());
   }
 
   Future<void> _importFromFile() async {
@@ -263,23 +304,41 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
       return;
     }
     setState(() {
-      _importedProfile = profile;
+      final existingIdx = _profiles.indexWhere(
+        (p) => p.name == profile.name && p.format == profile.format,
+      );
+      if (existingIdx >= 0) {
+        _profiles[existingIdx] = profile;
+        _activeIndex = existingIdx;
+      } else {
+        _profiles = [..._profiles, profile];
+        _activeIndex = _profiles.length - 1;
+      }
       _profileEnabled = true;
       _statusMessage =
           '已导入 ${profile.format}：${profile.filters.length} 段滤波，Preamp ${profile.preampDb.toStringAsFixed(2)} dB';
     });
     unawaited(_applyProfileToEngine(profile, true));
-    unawaited(_persistProfile());
+    unawaited(_persistProfiles());
   }
 
-  void _clearProfile() {
+  void _removeActiveProfile() {
+    if (_activeIndex < 0 || _activeIndex >= _profiles.length) return;
+    final removedName = _profiles[_activeIndex].name;
     setState(() {
-      _importedProfile = null;
-      _profileEnabled = false;
-      _statusMessage = '已清除导入的 EQ 配置';
+      _profiles.removeAt(_activeIndex);
+      if (_profiles.isEmpty) {
+        _activeIndex = -1;
+        _profileEnabled = false;
+        _statusMessage = '已移除 $removedName';
+      } else {
+        _activeIndex = _activeIndex.clamp(0, _profiles.length - 1);
+        _statusMessage = '已移除 $removedName，当前使用 ${_profiles[_activeIndex].name}';
+      }
     });
-    unawaited(_applyProfileToEngine(null, false));
-    unawaited(_persistProfile());
+    final next = _activeProfile;
+    unawaited(_applyProfileToEngine(next, _profileEnabled && next != null));
+    unawaited(_persistProfiles());
   }
 
   String _fmtFreq(int hz) {
@@ -474,14 +533,17 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
   }
 
   Widget _buildImportedProfileCard() {
-    final p = _importedProfile;
+    final active = _activeProfile;
+    final title = _profiles.length > 1
+        ? '导入 EQ 配置 (${_profiles.length})'
+        : '导入 EQ 配置 (EqualizerAPO / Wavelet)';
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.white.withOpacity(0.06),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: _profileEnabled && p != null
+          color: _profileEnabled && active != null
               ? const Color(0xFF6C8EFF).withOpacity(0.6)
               : Colors.white12,
         ),
@@ -497,29 +559,67 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
                 size: 18,
               ),
               const SizedBox(width: 6),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  '导入 EQ 配置 (EqualizerAPO / Wavelet)',
-                  style: TextStyle(
+                  title,
+                  style: const TextStyle(
                     color: Colors.white,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-              if (p != null)
+              if (active != null)
                 Switch(
                   value: _profileEnabled,
                   onChanged: (v) {
                     setState(() => _profileEnabled = v);
-                    unawaited(_applyProfileToEngine(p, v));
-                    unawaited(_persistProfile());
+                    unawaited(_applyProfileToEngine(active, v));
+                    unawaited(_persistProfiles());
                   },
                 ),
             ],
           ),
-          if (p != null) ...[
+          if (_profiles.isNotEmpty) ...[
             const SizedBox(height: 6),
+            SizedBox(
+              height: 36,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _profiles.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, i) {
+                  final p = _profiles[i];
+                  final selected = i == _activeIndex;
+                  return ChoiceChip(
+                    selected: selected,
+                    showCheckmark: false,
+                    label: Text(
+                      p.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: selected ? Colors.white : Colors.white70,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.normal,
+                      ),
+                    ),
+                    selectedColor: const Color(0xFF6C8EFF).withOpacity(0.35),
+                    backgroundColor: Colors.white.withOpacity(0.06),
+                    side: BorderSide(
+                      color: selected
+                          ? const Color(0xFF6C8EFF)
+                          : Colors.white24,
+                    ),
+                    onSelected: (_) => _selectProfile(i),
+                  );
+                },
+              ),
+            ),
+          ],
+          if (active != null) ...[
+            const SizedBox(height: 8),
             Row(
               children: [
                 Container(
@@ -530,7 +630,7 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
-                    p.format,
+                    active.format,
                     style: const TextStyle(
                       color: Color(0xFFB3C7FF),
                       fontSize: 10.5,
@@ -541,7 +641,7 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    p.name,
+                    active.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -552,9 +652,9 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
                   ),
                 ),
                 IconButton(
-                  tooltip: '移除导入配置',
+                  tooltip: '移除当前配置',
                   visualDensity: VisualDensity.compact,
-                  onPressed: _clearProfile,
+                  onPressed: _removeActiveProfile,
                   icon: const Icon(
                     Icons.delete_outline_rounded,
                     color: Colors.white60,
@@ -564,7 +664,7 @@ class _AudioEqualizerSheetState extends State<AudioEqualizerSheet> {
               ],
             ),
             Text(
-              '${p.filters.length} 段滤波 · Preamp ${p.preampDb >= 0 ? '+' : ''}${p.preampDb.toStringAsFixed(2)} dB · Media3 Biquad 实时处理',
+              '${active.filters.length} 段滤波 · Preamp ${active.preampDb >= 0 ? '+' : ''}${active.preampDb.toStringAsFixed(2)} dB · Media3 Biquad 实时处理',
               style: const TextStyle(color: Colors.white60, fontSize: 11.5),
             ),
           ] else
