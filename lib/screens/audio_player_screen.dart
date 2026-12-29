@@ -644,7 +644,6 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
     await _saveProgress();
 
     MiniAudioPlayerService.instance.attach(
-      useMedia3: true,
       item: _currentItem,
       playlist: _playlistCtrl.playlist,
       directoryItems: widget.directoryItems,

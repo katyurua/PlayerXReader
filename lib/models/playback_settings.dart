@@ -41,7 +41,6 @@ class PlaybackSettings {
   final AudioLoudnessMode loudnessMode;
   final double loudnessTargetLufs;
   final bool loudnessPreventClipping;
-  final bool loudnessFallbackDynaudnorm;
   final bool loudnessAutoScanOnPlay;
   final int loudnessScanConcurrency;
   final bool audioBackgroundPlayback;
@@ -73,7 +72,6 @@ class PlaybackSettings {
     this.loudnessMode = AudioLoudnessMode.track,
     this.loudnessTargetLufs = -16.0,
     this.loudnessPreventClipping = true,
-    this.loudnessFallbackDynaudnorm = false,
     this.loudnessAutoScanOnPlay = false,
     this.loudnessScanConcurrency = 4,
     this.audioBackgroundPlayback = true,
@@ -106,7 +104,6 @@ class PlaybackSettings {
     AudioLoudnessMode? loudnessMode,
     double? loudnessTargetLufs,
     bool? loudnessPreventClipping,
-    bool? loudnessFallbackDynaudnorm,
     bool? loudnessAutoScanOnPlay,
     int? loudnessScanConcurrency,
     bool? audioBackgroundPlayback,
@@ -142,8 +139,6 @@ class PlaybackSettings {
       loudnessTargetLufs: loudnessTargetLufs ?? this.loudnessTargetLufs,
       loudnessPreventClipping:
           loudnessPreventClipping ?? this.loudnessPreventClipping,
-      loudnessFallbackDynaudnorm:
-          loudnessFallbackDynaudnorm ?? this.loudnessFallbackDynaudnorm,
       loudnessAutoScanOnPlay:
           loudnessAutoScanOnPlay ?? this.loudnessAutoScanOnPlay,
       loudnessScanConcurrency:
@@ -184,7 +179,6 @@ class PlaybackSettings {
         'loudnessMode': loudnessMode.name,
         'loudnessTargetLufs': loudnessTargetLufs,
         'loudnessPreventClipping': loudnessPreventClipping,
-        'loudnessFallbackDynaudnorm': loudnessFallbackDynaudnorm,
         'loudnessAutoScanOnPlay': loudnessAutoScanOnPlay,
         'loudnessScanConcurrency': loudnessScanConcurrency,
         'audioBackgroundPlayback': audioBackgroundPlayback,
@@ -230,8 +224,6 @@ class PlaybackSettings {
       loudnessTargetLufs:
           (json['loudnessTargetLufs'] as num?)?.toDouble() ?? -16.0,
       loudnessPreventClipping: json['loudnessPreventClipping'] as bool? ?? true,
-      loudnessFallbackDynaudnorm:
-          json['loudnessFallbackDynaudnorm'] as bool? ?? false,
       loudnessAutoScanOnPlay: json['loudnessAutoScanOnPlay'] as bool? ?? false,
       loudnessScanConcurrency:
           ((json['loudnessScanConcurrency'] as num?)?.toInt() ?? 4).clamp(1, 8),
