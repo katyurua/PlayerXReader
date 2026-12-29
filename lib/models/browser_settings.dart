@@ -12,6 +12,8 @@ class BrowserSettings {
   final bool autoAlbumKeywordEnabled;
   final String albumKeywords;
   final bool autoAlbumByFilesEnabled;
+  final bool autoAlbumByFilesCheckSubDir;
+  final String autoAlbumSubDirWhitelist;
   final bool expComicThumbCompress;
   final bool expThumbSlimFfmpeg;
   final bool expThumbScrollDebounceCancel;
@@ -28,6 +30,8 @@ class BrowserSettings {
     this.autoAlbumKeywordEnabled = false,
     this.albumKeywords = '',
     this.autoAlbumByFilesEnabled = false,
+    this.autoAlbumByFilesCheckSubDir = true,
+    this.autoAlbumSubDirWhitelist = '',
     this.expComicThumbCompress = true,
     this.expThumbSlimFfmpeg = false,
     this.expThumbScrollDebounceCancel = false,
@@ -47,6 +51,8 @@ class BrowserSettings {
     bool? autoAlbumKeywordEnabled,
     String? albumKeywords,
     bool? autoAlbumByFilesEnabled,
+    bool? autoAlbumByFilesCheckSubDir,
+    String? autoAlbumSubDirWhitelist,
     bool? expComicThumbCompress,
     bool? expThumbSlimFfmpeg,
     bool? expThumbScrollDebounceCancel,
@@ -67,6 +73,10 @@ class BrowserSettings {
       albumKeywords: albumKeywords ?? this.albumKeywords,
       autoAlbumByFilesEnabled:
           autoAlbumByFilesEnabled ?? this.autoAlbumByFilesEnabled,
+      autoAlbumByFilesCheckSubDir:
+          autoAlbumByFilesCheckSubDir ?? this.autoAlbumByFilesCheckSubDir,
+      autoAlbumSubDirWhitelist:
+          autoAlbumSubDirWhitelist ?? this.autoAlbumSubDirWhitelist,
       expComicThumbCompress:
           expComicThumbCompress ?? this.expComicThumbCompress,
       expThumbSlimFfmpeg: expThumbSlimFfmpeg ?? this.expThumbSlimFfmpeg,
@@ -86,12 +96,22 @@ class BrowserSettings {
   /// 按行匹配关键词（支持普通关键词/符号、通配符 `*`/`?`、正则表达式 `/.../` 或 `regex:` 或 `^...$`）。
   /// 全部规则均不区分大小写。
   bool matchesAlbumKeyword(String folderName) {
-    if (!autoAlbumKeywordEnabled || albumKeywords.trim().isEmpty) return false;
+    if (!autoAlbumKeywordEnabled) return false;
+    return matchesKeywordRules(albumKeywords, folderName);
+  }
+
+  /// 模式 2 子文件夹名关键词白名单匹配（语法与模式 1 完全一致）。
+  bool matchesAlbumSubDirWhitelist(String folderName) {
+    return matchesKeywordRules(autoAlbumSubDirWhitelist, folderName);
+  }
+
+  static bool matchesKeywordRules(String rawRules, String folderName) {
+    if (rawRules.trim().isEmpty) return false;
     final target = folderName.trim();
     if (target.isEmpty) return false;
     final targetLower = target.toLowerCase();
 
-    for (final rawLine in albumKeywords.split('\n')) {
+    for (final rawLine in rawRules.split('\n')) {
       final rule = rawLine.trim();
       if (rule.isEmpty) continue;
 
@@ -151,6 +171,8 @@ class BrowserSettings {
         'autoAlbumKeywordEnabled': autoAlbumKeywordEnabled,
         'albumKeywords': albumKeywords,
         'autoAlbumByFilesEnabled': autoAlbumByFilesEnabled,
+        'autoAlbumByFilesCheckSubDir': autoAlbumByFilesCheckSubDir,
+        'autoAlbumSubDirWhitelist': autoAlbumSubDirWhitelist,
         'expComicThumbCompress': expComicThumbCompress,
         'expThumbSlimFfmpeg': expThumbSlimFfmpeg,
         'expThumbScrollDebounceCancel': expThumbScrollDebounceCancel,
@@ -175,6 +197,10 @@ class BrowserSettings {
       albumKeywords: json['albumKeywords'] as String? ?? '',
       autoAlbumByFilesEnabled:
           json['autoAlbumByFilesEnabled'] as bool? ?? false,
+      autoAlbumByFilesCheckSubDir:
+          json['autoAlbumByFilesCheckSubDir'] as bool? ?? true,
+      autoAlbumSubDirWhitelist:
+          json['autoAlbumSubDirWhitelist'] as String? ?? '',
       expComicThumbCompress:
           json['expComicThumbCompress'] as bool? ?? true,
       expThumbSlimFfmpeg: json['expThumbSlimFfmpeg'] as bool? ?? false,

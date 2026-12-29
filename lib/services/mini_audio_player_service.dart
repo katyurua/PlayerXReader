@@ -14,6 +14,7 @@ import 'media3_audio_service.dart';
 import 'media_history_service.dart';
 import 'playlist_controller.dart';
 import 'smb_stream_proxy.dart';
+import 'thumbnail_service.dart';
 
 class MiniAudioState {
   final BrowserItem item;
@@ -442,6 +443,7 @@ class MiniAudioPlayerService {
       } else {
         await _player!.open(Media(uri));
       }
+      unawaited(_loadCoverFor(item));
       _syncNotification(includeArtwork: true);
     } finally {
       _advancing = false;
@@ -490,6 +492,7 @@ class MiniAudioPlayerService {
         'MINI_AUDIO',
         '同步后台无缝切换($reason): ${item.name} (gain=${info.gainLabel})',
       );
+      unawaited(_loadCoverFor(item));
       unawaited(_prepareNextMedia3Track());
       _syncNotification(includeArtwork: true);
     } finally {
@@ -574,6 +577,23 @@ class MiniAudioPlayerService {
         'MINI_AUDIO',
         '已完全停止并关闭后台音频 (${wasMedia3 ? "Media3" : "mpv"}): $prevName',
       );
+    }
+  }
+
+  Future<void> _loadCoverFor(BrowserItem item) async {
+    try {
+      final bytes = await ThumbnailService.instance.getAudioCoverForPlayer(item);
+      if (bytes == null || bytes.isEmpty) return;
+      final cur = state.value;
+      if (cur == null || cur.item.cacheKey != item.cacheKey) return;
+      state.value = cur.copyWith(coverBytes: bytes);
+      unawaited(_syncNotification(includeArtwork: true));
+      AppLogger.instance.log(
+        'MINI_AUDIO',
+        '后台切歌封面加载完成并刷新通知栏: ${item.name} (${bytes.length} B)',
+      );
+    } catch (e) {
+      AppLogger.instance.log('MINI_AUDIO', '后台切歌封面加载失败(${item.name}): $e');
     }
   }
 

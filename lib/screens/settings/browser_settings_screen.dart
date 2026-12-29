@@ -17,6 +17,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
   PlaybackSettings _pbSettings = const PlaybackSettings();
   bool _loading = true;
   final TextEditingController _keywordsCtrl = TextEditingController();
+  final TextEditingController _subDirWhitelistCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -27,6 +28,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
   @override
   void dispose() {
     _keywordsCtrl.dispose();
+    _subDirWhitelistCtrl.dispose();
     super.dispose();
   }
 
@@ -38,6 +40,7 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
         _settings = loaded;
         _pbSettings = pbLoaded;
         _keywordsCtrl.text = loaded.albumKeywords;
+        _subDirWhitelistCtrl.text = loaded.autoAlbumSubDirWhitelist;
         _loading = false;
       });
     }
@@ -291,6 +294,64 @@ class _BrowserSettingsScreenState extends State<BrowserSettingsScreen> {
                           _settings.copyWith(autoAlbumByFilesEnabled: v),
                         ),
                       ),
+                      if (_settings.autoAlbumByFilesEnabled) ...[
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          title: const Text('检查子文件夹'),
+                          subtitle: const Text(
+                            '开启时存在子文件夹则不判为专辑（匹配白名单的子文件夹除外）',
+                          ),
+                          value: _settings.autoAlbumByFilesCheckSubDir,
+                          onChanged: (v) => _update(
+                            _settings.copyWith(autoAlbumByFilesCheckSubDir: v),
+                          ),
+                        ),
+                        if (_settings.autoAlbumByFilesCheckSubDir)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '子文件夹名关键词白名单（每行一条，语法同模式 1）',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: _openPatternHelp,
+                                      icon: const Icon(
+                                        Icons.help_outline_rounded,
+                                        size: 16,
+                                      ),
+                                      label: Text(context.l10n.albumSyntaxHelp),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                TextField(
+                                  controller: _subDirWhitelistCtrl,
+                                  maxLines: 5,
+                                  minLines: 3,
+                                  decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    hintText: 'Scans\nCovers\nBooklet\n*cd*\n/^disc\\s*\\d+/',
+                                    isDense: true,
+                                  ),
+                                  onChanged: (val) => _update(
+                                    _settings.copyWith(
+                                      autoAlbumSubDirWhitelist: val,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
                     ],
                   ),
                 ),

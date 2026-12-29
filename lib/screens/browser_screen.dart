@@ -337,10 +337,19 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
     }
     if (_browserSettings.autoAlbumByFilesEnabled) {
-      final hasSubDir = loaded.any((e) => e.isDirectory);
       final hasAudio = loaded.any((e) => e.isAudio);
       final hasVideo = loaded.any((e) => e.isVideo);
-      if (!hasSubDir && hasAudio && !hasVideo) {
+      final bool subDirBlocked;
+      if (!_browserSettings.autoAlbumByFilesCheckSubDir) {
+        subDirBlocked = false;
+      } else {
+        subDirBlocked = loaded.any(
+          (e) =>
+              e.isDirectory &&
+              !_browserSettings.matchesAlbumSubDirWhitelist(e.name),
+        );
+      }
+      if (!subDirBlocked && hasAudio && !hasVideo) {
         return _ViewMode.album;
       }
     }
