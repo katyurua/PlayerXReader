@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/playback_settings.dart';
 import '../../services/audio_loudness_service.dart';
+import '../../services/media3_audio_service.dart';
 
 /// 独立音频设置页：与视频播放设置完全分离。
 /// 包含：音频后台播放、记忆进度、响度标准化、默认歌词排版。
@@ -101,6 +102,67 @@ class _AudioSettingsScreenState extends State<AudioSettingsScreen> {
                         value: _settings.rememberAudioPosition,
                         onChanged: (v) => _update(
                           _settings.copyWith(rememberAudioPosition: v),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.skip_next_rounded),
+                        title: const Text('Gapless 无缝切歌'),
+                        subtitle: const Text('预队列下一首，由 ExoPlayer 原生采样级无缝衔接'),
+                        value: _settings.audioGaplessEnabled,
+                        onChanged: (v) async {
+                          await _update(_settings.copyWith(audioGaplessEnabled: v));
+                          await Media3AudioService.instance.configurePlaybackOptions(
+                            gaplessEnabled: v,
+                          );
+                        },
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.tune_rounded),
+                        title: const Text('交叉淡入淡出（Crossfade）'),
+                        subtitle: Text(
+                          _settings.audioCrossfadeMs == 0
+                              ? '关闭（推荐，保留纯净 Gapless）'
+                              : '${(_settings.audioCrossfadeMs / 1000).toStringAsFixed(1)} 秒（等功率 sin/cos 叠加淡化）',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickIntOption(
+                          title: '选择交叉淡入淡出时长',
+                          options: PlaybackSettings.audioCrossfadeOptionsMs,
+                          current: _settings.audioCrossfadeMs,
+                          unit: 'ms',
+                          onSelected: (v) async {
+                            await _update(_settings.copyWith(audioCrossfadeMs: v));
+                            await Media3AudioService.instance.configurePlaybackOptions(
+                              crossfadeMs: v,
+                            );
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.blur_on_rounded),
+                        title: const Text('播放 / 暂停微淡入淡出'),
+                        subtitle: Text(
+                          _settings.audioFadeOnPlayPauseMs == 0
+                              ? '关闭'
+                              : '${_settings.audioFadeOnPlayPauseMs} ms（防止启停爆音）',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickIntOption(
+                          title: '选择播放 / 暂停淡化时长',
+                          options: PlaybackSettings.audioFadeOptionsMs,
+                          current: _settings.audioFadeOnPlayPauseMs,
+                          unit: 'ms',
+                          onSelected: (v) async {
+                            await _update(
+                              _settings.copyWith(audioFadeOnPlayPauseMs: v),
+                            );
+                            await Media3AudioService.instance.configurePlaybackOptions(
+                              fadeOnPlayPauseMs: v,
+                            );
+                          },
                         ),
                       ),
                     ],

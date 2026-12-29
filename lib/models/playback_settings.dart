@@ -17,6 +17,8 @@ class PlaybackSettings {
   ];
   static const List<double> loudnessTargetOptions = [-14.0, -16.0, -18.0];
   static const List<int> loudnessConcurrencyOptions = [1, 2, 3, 4, 6, 8];
+  static const List<int> audioCrossfadeOptionsMs = [0, 1500, 3000, 5000, 8000];
+  static const List<int> audioFadeOptionsMs = [0, 120, 250, 500];
 
   final int cacheSeconds;
   final int bufferSizeMb;
@@ -43,6 +45,9 @@ class PlaybackSettings {
   final bool loudnessAutoScanOnPlay;
   final int loudnessScanConcurrency;
   final bool audioBackgroundPlayback;
+  final bool audioGaplessEnabled;
+  final int audioCrossfadeMs;
+  final int audioFadeOnPlayPauseMs;
   final double lyricsFontSize;
   final double lyricsLineHeight;
   final double lyricsLetterSpacing;
@@ -72,6 +77,9 @@ class PlaybackSettings {
     this.loudnessAutoScanOnPlay = false,
     this.loudnessScanConcurrency = 4,
     this.audioBackgroundPlayback = true,
+    this.audioGaplessEnabled = true,
+    this.audioCrossfadeMs = 0,
+    this.audioFadeOnPlayPauseMs = 120,
     this.lyricsFontSize = 25.0,
     this.lyricsLineHeight = 1.28,
     this.lyricsLetterSpacing = -0.2,
@@ -102,6 +110,9 @@ class PlaybackSettings {
     bool? loudnessAutoScanOnPlay,
     int? loudnessScanConcurrency,
     bool? audioBackgroundPlayback,
+    bool? audioGaplessEnabled,
+    int? audioCrossfadeMs,
+    int? audioFadeOnPlayPauseMs,
     double? lyricsFontSize,
     double? lyricsLineHeight,
     double? lyricsLetterSpacing,
@@ -139,6 +150,11 @@ class PlaybackSettings {
           (loudnessScanConcurrency ?? this.loudnessScanConcurrency).clamp(1, 8),
       audioBackgroundPlayback:
           audioBackgroundPlayback ?? this.audioBackgroundPlayback,
+      audioGaplessEnabled: audioGaplessEnabled ?? this.audioGaplessEnabled,
+      audioCrossfadeMs:
+          (audioCrossfadeMs ?? this.audioCrossfadeMs).clamp(0, 12000),
+      audioFadeOnPlayPauseMs:
+          (audioFadeOnPlayPauseMs ?? this.audioFadeOnPlayPauseMs).clamp(0, 1500),
       lyricsFontSize: (lyricsFontSize ?? this.lyricsFontSize).clamp(16.0, 38.0),
       lyricsLineHeight: (lyricsLineHeight ?? this.lyricsLineHeight).clamp(1.0, 2.0),
       lyricsLetterSpacing:
@@ -172,6 +188,9 @@ class PlaybackSettings {
         'loudnessAutoScanOnPlay': loudnessAutoScanOnPlay,
         'loudnessScanConcurrency': loudnessScanConcurrency,
         'audioBackgroundPlayback': audioBackgroundPlayback,
+        'audioGaplessEnabled': audioGaplessEnabled,
+        'audioCrossfadeMs': audioCrossfadeMs,
+        'audioFadeOnPlayPauseMs': audioFadeOnPlayPauseMs,
         'lyricsFontSize': lyricsFontSize,
         'lyricsLineHeight': lyricsLineHeight,
         'lyricsLetterSpacing': lyricsLetterSpacing,
@@ -217,6 +236,12 @@ class PlaybackSettings {
       loudnessScanConcurrency:
           ((json['loudnessScanConcurrency'] as num?)?.toInt() ?? 4).clamp(1, 8),
       audioBackgroundPlayback: json['audioBackgroundPlayback'] as bool? ?? true,
+      audioGaplessEnabled: json['audioGaplessEnabled'] as bool? ?? true,
+      audioCrossfadeMs:
+          ((json['audioCrossfadeMs'] as num?)?.toInt() ?? 0).clamp(0, 12000),
+      audioFadeOnPlayPauseMs:
+          ((json['audioFadeOnPlayPauseMs'] as num?)?.toInt() ?? 120)
+              .clamp(0, 1500),
       lyricsFontSize: ((json['lyricsFontSize'] as num?)?.toDouble() ?? 25.0).clamp(16.0, 38.0),
       lyricsLineHeight: ((json['lyricsLineHeight'] as num?)?.toDouble() ?? 1.28).clamp(1.0, 2.0),
       lyricsLetterSpacing: ((json['lyricsLetterSpacing'] as num?)?.toDouble() ?? -0.2).clamp(-1.0, 4.0),

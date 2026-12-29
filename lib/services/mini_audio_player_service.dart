@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import '../models/browser_item.dart';
 import '../models/playback_settings.dart';
 import 'app_logger.dart';
+import 'audio_loudness_service.dart';
 import 'background_playback_service.dart';
 import 'lyrics_service.dart';
 import 'media3_audio_service.dart';
@@ -184,11 +185,22 @@ class MiniAudioPlayerService {
         if (cur == null) return;
         state.value = cur.copyWith(duration: dur);
       }));
+      _subs.add(m3.mediaItemTransitionStream.listen((evt) {
+        if (_advancing) return;
+        final ctrl = _playlistCtrl;
+        final cur = state.value;
+        final mediaId = evt.mediaId;
+        if (ctrl == null || cur == null || mediaId == null || mediaId.isEmpty) return;
+        final idx = ctrl.playlist.indexWhere((e) => e.cacheKey == mediaId);
+        if (idx < 0 || idx == ctrl.currentIndex) return;
+        unawaited(_onMedia3AutoTransition(idx, evt.reason));
+      }));
       _subs.add(m3.completedStream.listen((done) {
         if (done && !_advancing) {
           unawaited(playNext(fromCompletion: true));
         }
       }));
+      unawaited(_prepareNextMedia3Track());
     } else if (player != null) {
       _subs.add(player.stream.playing.listen((playing) {
         final cur = state.value;
@@ -406,7 +418,18 @@ class MiniAudioPlayerService {
         duration: Duration.zero,
       );
       if (_useMedia3) {
-        await Media3AudioService.instance.open(uri, playWhenReady: true);
+        final ps = await PlaybackSettings.load();
+        final info = await AudioLoudnessService.instance.resolveForMedia3(item, ps);
+        await Media3AudioService.instance.open(
+          uri,
+          mediaId: item.cacheKey,
+          playWhenReady: true,
+          gainDb: info.appliedGainDb,
+          gaplessEnabled: ps.audioGaplessEnabled,
+          crossfadeMs: ps.audioCrossfadeMs,
+          fadeOnPlayPauseMs: ps.audioFadeOnPlayPauseMs,
+        );
+        unawaited(_prepareNextMedia3Track());
       } else {
         await _player!.open(Media(uri));
       }
@@ -419,6 +442,87 @@ class MiniAudioPlayerService {
   /// 完全停止并释放音频播放会话（关闭控制栏按钮或切换新会话前调用）。
   /// [cancelProxyStreams] 与 [stopForegroundService] 在“立即切换新曲目”场景可置为 false，
   /// 避免异步销毁误杀新曲目的流或前台服务。
+
+  Future<void> _onMedia3AutoTransition(int index, String reason) async {
+    final ctrl = _playlistCtrl;
+    final cur = state.value;
+    if (ctrl == null || cur == null || !_useMedia3) return;
+    _advancing = true;
+    try {
+      ctrl.currentIndex = index;
+      final item = ctrl.currentItem;
+      final ps = await PlaybackSettings.load();
+      final info = await AudioLoudnessService.instance.resolveForMedia3(item, ps);
+      unawaited(Media3AudioService.instance.setLoudnessGain(info.appliedGainDb));
+      final lyrics = await LyricsService.instance.loadFor(
+        item,
+        siblingItems: cur.directoryItems,
+      );
+      state.value = MiniAudioState(
+        item: item,
+        title: item.name.trim().isNotEmpty
+            ? item.name
+            : (lyrics?.title?.trim() ?? item.name),
+        artist: lyrics?.artist?.trim().isNotEmpty == true
+            ? lyrics!.artist!.trim()
+            : null,
+        coverBytes: null,
+        lyrics: lyrics,
+        playlist: cur.playlist,
+        directoryItems: cur.directoryItems,
+        currentIndex: index,
+        loopMode: ctrl.loopMode,
+        isPlaying: true,
+        position: Duration.zero,
+        duration: Duration.zero,
+      );
+      AppLogger.instance.log(
+        'MINI_AUDIO',
+        '同步后台无缝切换($reason): ${item.name} (gain=${info.gainLabel})',
+      );
+      unawaited(_prepareNextMedia3Track());
+      _syncNotification(includeArtwork: true);
+    } finally {
+      _advancing = false;
+    }
+  }
+
+  Future<void> _prepareNextMedia3Track() async {
+    final ctrl = _playlistCtrl;
+    if (!_useMedia3 || ctrl == null) return;
+    final ps = await PlaybackSettings.load();
+    final needPreQueue = ps.audioGaplessEnabled || ps.audioCrossfadeMs > 0;
+    if (!needPreQueue) {
+      await Media3AudioService.instance.setNextMediaItem();
+      return;
+    }
+    final target = ctrl.resolveNextIndex(fromCompletion: true);
+    if (target == null || target == -1 || target == ctrl.currentIndex) {
+      await Media3AudioService.instance.setNextMediaItem();
+      return;
+    }
+    final nextItem = ctrl.playlist[target];
+    final nextGain = await AudioLoudnessService.instance.resolveForMedia3(
+      nextItem,
+      ps,
+      triggerAutoScan: false,
+      updateCurrent: false,
+    );
+    final nextUri = nextItem.sourceType == MediaSourceType.local
+        ? nextItem.path
+        : SmbStreamProxy.instance.buildUrl(
+            serverId: nextItem.smbServerId!,
+            smbPath: nextItem.path,
+            size: nextItem.size,
+            isWebDav: nextItem.sourceType == MediaSourceType.webdav,
+          );
+    await Media3AudioService.instance.setNextMediaItem(
+      uri: nextUri,
+      mediaId: nextItem.cacheKey,
+      gainDb: nextGain.appliedGainDb,
+    );
+  }
+
   Future<void> stopAndDispose({
     bool cancelProxyStreams = true,
     bool stopForegroundService = true,

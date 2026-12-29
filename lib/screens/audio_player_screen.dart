@@ -9,6 +9,7 @@ import '../models/browser_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/app_database.dart';
 import '../services/app_logger.dart';
+import '../services/audio_loudness_service.dart';
 import '../services/background_playback_service.dart';
 import '../services/lyrics_service.dart';
 import '../services/netease_lyric_service.dart';
@@ -19,6 +20,7 @@ import '../services/playlist_controller.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
 import '../widgets/audio_player_view.dart';
+import '../widgets/audio_signal_path_sheet.dart';
 import '../widgets/netease_lyric_picker_sheet.dart';
 
 /// 专为 Android 纯音频打造的 Media3 (ExoPlayer) 播放页面。
@@ -129,6 +131,11 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
           unawaited(_loadLyrics(_currentItem));
         }
         _syncBackgroundNotification(includeArtwork: true);
+        unawaited(
+          AudioLoudnessService.instance
+              .resolveForMedia3(_currentItem, ps, triggerAutoScan: false)
+              .then((_) => _prepareNextTrack()),
+        );
       }());
     } else {
       unawaited(_initAndOpen());
@@ -240,6 +247,15 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       _syncBackgroundNotification(includeArtwork: false);
     }));
 
+    _subs.add(_audio.mediaItemTransitionStream.listen((evt) {
+      if (!mounted || _isExiting) return;
+      final mediaId = evt.mediaId;
+      if (mediaId == null || mediaId.isEmpty) return;
+      final nextIdx = _playlistCtrl.playlist.indexWhere((e) => e.cacheKey == mediaId);
+      if (nextIdx < 0 || nextIdx == _playlistCtrl.currentIndex) return;
+      unawaited(_onNativeAutoTransition(nextIdx, evt.reason));
+    }));
+
     _subs.add(_audio.completedStream.listen((done) {
       if (done && !_opening) {
         _position = Duration.zero;
@@ -318,19 +334,90 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
           ? Duration(milliseconds: saved.positionMs)
           : Duration.zero;
 
+      final loudnessInfo = await AudioLoudnessService.instance.resolveForMedia3(
+        item,
+        _playbackSettings,
+      );
+      if (_isExiting || !mounted || _currentItem.cacheKey != item.cacheKey) return;
+
       final uri = _resolveUri(item);
       await _audio.open(
         uri,
+        mediaId: item.cacheKey,
         startPosition: startPos,
         playWhenReady: true,
+        gainDb: loudnessInfo.appliedGainDb,
+        gaplessEnabled: _playbackSettings.audioGaplessEnabled,
+        crossfadeMs: _playbackSettings.audioCrossfadeMs,
+        fadeOnPlayPauseMs: _playbackSettings.audioFadeOnPlayPauseMs,
       );
       if (_isExiting || !mounted || _currentItem.cacheKey != item.cacheKey) return;
       unawaited(_loadCover(item));
       unawaited(_loadLyrics(item));
+      unawaited(_prepareNextTrack());
       _syncBackgroundNotification(includeArtwork: true);
     } finally {
       _opening = false;
     }
+  }
+
+
+  Future<void> _onNativeAutoTransition(int nextIdx, String reason) async {
+    await _saveProgress();
+    _playlistCtrl.currentIndex = nextIdx;
+    final item = _currentItem;
+    if (mounted) {
+      setState(() {
+        _coverBytes = null;
+        _lyrics = null;
+        _lyricsAutoDownloading = false;
+        _position = Duration.zero;
+        _duration = Duration.zero;
+      });
+    }
+    AppLogger.instance.log(
+      'MEDIA3',
+      '同步原生无缝切换($reason): idx=$nextIdx ${item.name}',
+    );
+    final info = await AudioLoudnessService.instance.resolveForMedia3(
+      item,
+      _playbackSettings,
+    );
+    // 确保原生端收到最新响度增益（跨模式/专辑均值或后台补扫更新时也能准确生效）
+    unawaited(_audio.setLoudnessGain(info.appliedGainDb));
+    unawaited(_loadCover(item));
+    unawaited(_loadLyrics(item));
+    unawaited(_prepareNextTrack());
+    _syncBackgroundNotification(includeArtwork: true);
+  }
+
+  Future<void> _prepareNextTrack() async {
+    if (_isExiting || !mounted) return;
+    final needPreQueue = _playbackSettings.audioGaplessEnabled ||
+        _playbackSettings.audioCrossfadeMs > 0;
+    if (!needPreQueue) {
+      await _audio.setNextMediaItem();
+      return;
+    }
+    final target = _playlistCtrl.resolveNextIndex(fromCompletion: true);
+    if (target == null || target == -1 || target == _playlistCtrl.currentIndex) {
+      await _audio.setNextMediaItem();
+      return;
+    }
+    final nextItem = _playlistCtrl.playlist[target];
+    final nextGain = await AudioLoudnessService.instance.resolveForMedia3(
+      nextItem,
+      _playbackSettings,
+      triggerAutoScan: false,
+      updateCurrent: false,
+    );
+    if (_isExiting || !mounted) return;
+    final nextUri = _resolveUri(nextItem);
+    await _audio.setNextMediaItem(
+      uri: nextUri,
+      mediaId: nextItem.cacheKey,
+      gainDb: nextGain.appliedGainDb,
+    );
   }
 
   Future<void> _loadCover(BrowserItem item) async {
@@ -542,6 +629,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
     final next = _playlistCtrl.cycleMode();
     setState(() {});
     unawaited(AppDatabase.instance.setKv('player_loop_mode_v1', next.name));
+    unawaited(_prepareNextTrack());
   }
 
   Future<void> _exitToMini() async {
@@ -1029,6 +1117,14 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
           onOpenPlaylist: _showPlaylistSheet,
           onPickLyrics: _showLyricsSheet,
           onOpenSettings: _showAppearanceSheet,
+          onOpenAudioInfo: () => unawaited(
+            showAudioSignalPathSheet(
+              context,
+              item: _currentItem,
+              settings: _playbackSettings,
+              duration: _duration,
+            ),
+          ),
           lyricsFontSize: _playbackSettings.lyricsFontSize,
           lyricsLineHeight: _playbackSettings.lyricsLineHeight,
           lyricsLetterSpacing: _playbackSettings.lyricsLetterSpacing,

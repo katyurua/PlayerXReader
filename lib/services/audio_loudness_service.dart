@@ -41,6 +41,47 @@ class AudioLoudnessScanProgress {
 /// 2. 结果按元数据指纹持久化到 SQLite（`audio_loudness` 表）；
 /// 3. 批量扫描使用独立并发队列（本地 3 路、SMB/WebDAV 2 路），支持精准取消单个会话；
 /// 4. 播放时通过 mpv `@pxr_rg:` 命名音频滤镜零算力应用固定增益或可选 `dynaudnorm` 兜底。
+
+/// Media3 响度增益解析快照，用于应用增益与音频链路详情展示。
+class AudioLoudnessAppliedInfo {
+  final String cacheKey;
+  final bool enabled;
+  final AudioLoudnessMode mode;
+  final double targetLufs;
+  final double? measuredLufs;
+  final double? truePeakDbtp;
+  final double? lra;
+  final double rawGainDb;
+  final double appliedGainDb;
+  final bool clippingLimited;
+  final String source; // 'off' | 'track' | 'album' | 'unscanned'
+
+  const AudioLoudnessAppliedInfo({
+    required this.cacheKey,
+    required this.enabled,
+    required this.mode,
+    required this.targetLufs,
+    this.measuredLufs,
+    this.truePeakDbtp,
+    this.lra,
+    this.rawGainDb = 0.0,
+    this.appliedGainDb = 0.0,
+    this.clippingLimited = false,
+    required this.source,
+  });
+
+  String get modeLabel {
+    if (!enabled || mode == AudioLoudnessMode.off) return '已关闭';
+    return mode == AudioLoudnessMode.album ? '专辑模式' : '单曲模式';
+  }
+
+  String get gainLabel {
+    if (appliedGainDb.abs() < 0.01) return '0.00 dB';
+    final sign = appliedGainDb > 0 ? '+' : '';
+    return '$sign${appliedGainDb.toStringAsFixed(2)} dB';
+  }
+}
+
 class AudioLoudnessService {
   AudioLoudnessService._();
   static final AudioLoudnessService instance = AudioLoudnessService._();
@@ -66,6 +107,8 @@ class AudioLoudnessService {
   final ValueNotifier<AudioLoudnessScanProgress> progress =
       ValueNotifier(const AudioLoudnessScanProgress());
   final ValueNotifier<int> version = ValueNotifier<int>(0);
+  final ValueNotifier<AudioLoudnessAppliedInfo?> lastMedia3Applied =
+      ValueNotifier<AudioLoudnessAppliedInfo?>(null);
 
   bool _batchCancelled = false;
   bool _hasManagedFilter = false;
@@ -510,6 +553,90 @@ class AudioLoudnessService {
         }),
       );
     }
+  }
+
+
+  /// 解析供 Media3 (ExoPlayer) 使用的固定响度增益与完整链路信息。
+  Future<AudioLoudnessAppliedInfo> resolveForMedia3(
+    BrowserItem item,
+    PlaybackSettings settings, {
+    bool triggerAutoScan = true,
+    bool updateCurrent = true,
+  }) async {
+    if (!item.isAudio ||
+        !settings.loudnessEnabled ||
+        settings.loudnessMode == AudioLoudnessMode.off) {
+      final info = AudioLoudnessAppliedInfo(
+        cacheKey: item.cacheKey,
+        enabled: false,
+        mode: settings.loudnessMode,
+        targetLufs: settings.loudnessTargetLufs,
+        source: 'off',
+      );
+      if (updateCurrent) lastMedia3Applied.value = info;
+      return info;
+    }
+
+    final record = await getValid(item);
+    if (record != null) {
+      double? albumLufs;
+      if (settings.loudnessMode == AudioLoudnessMode.album) {
+        albumLufs = await getAlbumIntegratedLufs(item);
+      }
+      final measured = albumLufs ?? record.integratedLufs;
+      final rawGain = settings.loudnessTargetLufs - measured;
+      final appliedGain = computeGainDb(
+        record,
+        targetLufs: settings.loudnessTargetLufs,
+        preventClipping: settings.loudnessPreventClipping,
+        overrideIntegratedLufs: albumLufs,
+      );
+      final clippingLimited =
+          settings.loudnessPreventClipping && (rawGain - appliedGain).abs() > 0.05;
+      final info = AudioLoudnessAppliedInfo(
+        cacheKey: item.cacheKey,
+        enabled: true,
+        mode: settings.loudnessMode,
+        targetLufs: settings.loudnessTargetLufs,
+        measuredLufs: measured,
+        truePeakDbtp: record.truePeakDbtp,
+        lra: record.lra,
+        rawGainDb: rawGain,
+        appliedGainDb: appliedGain,
+        clippingLimited: clippingLimited,
+        source: albumLufs != null ? 'album' : 'track',
+      );
+      if (updateCurrent) lastMedia3Applied.value = info;
+      AppLogger.instance.log(
+        'LOUDNESS',
+        'Media3 响度增益解析(${info.source}): ${item.name} -> ${info.gainLabel} '
+        '(目标=${settings.loudnessTargetLufs.toStringAsFixed(0)} LUFS, '
+        '实测=${measured.toStringAsFixed(1)} LUFS, '
+        'Peak=${record.truePeakDbtp.toStringAsFixed(1)} dBTP, '
+        '防削波限制=$clippingLimited)',
+      );
+      return info;
+    }
+
+    final info = AudioLoudnessAppliedInfo(
+      cacheKey: item.cacheKey,
+      enabled: true,
+      mode: settings.loudnessMode,
+      targetLufs: settings.loudnessTargetLufs,
+      source: 'unscanned',
+    );
+    if (updateCurrent) lastMedia3Applied.value = info;
+
+    if (triggerAutoScan && settings.loudnessAutoScanOnPlay && !progress.value.running) {
+      unawaited(
+        scanItem(item).then((scanned) {
+          if (scanned != null) {
+            AppLogger.instance.log('LOUDNESS', 'Media3 后台单曲响度补扫完成: ${item.name}');
+          }
+        }),
+      );
+    }
+    return info;
   }
 
   /// 供文件浏览器展示用：按当前模式返回单曲响度或专辑平均响度文案（未扫描返回 null）。

@@ -36,6 +36,7 @@ class AudioPlayerView extends StatefulWidget {
   final VoidCallback onOpenPlaylist;
   final VoidCallback? onPickLyrics;
   final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenAudioInfo;
   final double lyricsFontSize;
   final double lyricsLineHeight;
   final double lyricsLetterSpacing;
@@ -70,6 +71,7 @@ class AudioPlayerView extends StatefulWidget {
     required this.onOpenPlaylist,
     this.onPickLyrics,
     this.onOpenSettings,
+    this.onOpenAudioInfo,
     this.lyricsFontSize = 25.0,
     this.lyricsLineHeight = 1.28,
     this.lyricsLetterSpacing = -0.2,
@@ -628,6 +630,15 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
           )
         : null;
 
+    final audioInfoBtn = widget.onOpenAudioInfo != null
+        ? IconButton(
+            onPressed: widget.onOpenAudioInfo,
+            icon: const Icon(Icons.graphic_eq_rounded, color: Colors.white),
+            iconSize: 21,
+            tooltip: '音频链路详情',
+          )
+        : null;
+
     final settingsBtn = widget.onOpenSettings != null
         ? IconButton(
             onPressed: widget.onOpenSettings,
@@ -643,6 +654,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
         children: [
           toggleBtn,
           if (pickLyricsBtn != null) pickLyricsBtn,
+          if (audioInfoBtn != null) audioInfoBtn,
           if (settingsBtn != null) settingsBtn,
         ],
       );
@@ -654,6 +666,10 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
         if (pickLyricsBtn != null) ...[
           const SizedBox(width: 4),
           pickLyricsBtn,
+        ],
+        if (audioInfoBtn != null) ...[
+          const SizedBox(width: 4),
+          audioInfoBtn,
         ],
         if (settingsBtn != null) ...[
           const SizedBox(width: 4),
