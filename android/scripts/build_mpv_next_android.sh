@@ -53,6 +53,13 @@ if [[ -f "${DEPINFO}" ]]; then
   rm -f "${DEPINFO}.bak"
   echo "==> Pinned FFmpeg in depinfo.sh to ${FFMPEG_TAG}"
 fi
+# 修复 arm64-v8a 静态 libmbedtls.a 链接进共享库时报 R_AARCH64_ADR_PREL_PG_HI21 (需 -fPIC)
+MBEDTLS_SCRIPT="${WORK_DIR}/buildscripts/scripts/mbedtls.sh"
+if [[ -f "${MBEDTLS_SCRIPT}" ]]; then
+  sed -i.bak 's/make -j\$cores no_test/make -j$cores CFLAGS="-O3 -fPIC" no_test/' "${MBEDTLS_SCRIPT}"
+  rm -f "${MBEDTLS_SCRIPT}.bak"
+  echo "==> Patched mbedtls.sh with -O3 -fPIC"
+fi
 
 # 启用 FFmpeg 9.1 的 mediacodec 与常用性能参数（若 scripts/ffmpeg.sh 存在）
 FF_SCRIPT="${WORK_DIR}/buildscripts/scripts/ffmpeg.sh"
