@@ -15,7 +15,13 @@ import 'services/video_engine_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
+  String? mediaKitInitError;
+  try {
+    MediaKit.ensureInitialized();
+  } catch (e, st) {
+    mediaKitInitError = '$e';
+    debugPrint('MediaKit.ensureInitialized failed: $e\n$st');
+  }
   final (_, _, _, _, pb, bs, _) = await (
     AppVersionService.instance.init(),
     AppLogger.instance.init(),
@@ -25,6 +31,12 @@ Future<void> main() async {
     BrowserSettings.load(),
     SmbStreamProxy.instance.start(),
   ).wait;
+  if (mediaKitInitError != null) {
+    AppLogger.instance.log(
+      'ENGINE',
+      'MediaKit.ensureInitialized 异常（已拦截避免启动黑屏）: $mediaKitInitError',
+    );
+  }
   await VideoEngineService.instance.init(playbackSettings: pb);
   ThumbnailService.instance.syncSettings(pb, bs);
   runApp(const SmbVideoPlayerApp());

@@ -5,8 +5,9 @@ set -euo pipefail
 # 以及 libplayer.so (mpv-android JNI 桥接库)，输出至:
 #   android/app/src/main/jniLibs/<ABI>/
 #
-# 用法:
-#   bash android/scripts/build_mpv_next_android.sh arm64-v8a /path/to/mpv-android-2026-09-17.tar.gz
+# 关键点：
+#   - 必须把 libmpv.so 的全部 DT_NEEDED 非系统 .so 依赖（含 libplacebo/libass/dav1d/curl/freetype 等）
+#     一并拷贝到 jniLibs/<ABI>/，否则 dlopen("libmpv.so") 会直接失败导致启动黑屏！
 
 ABI="${1:-arm64-v8a}"
 MPV_ANDROID_TAR="${2:-}"
@@ -89,10 +90,7 @@ else:
         1,
     )
 p.write_text(src, encoding='utf-8')
-print("==> Patched mbedtls.sh:")
-for line in src.splitlines():
-    if 'make' in line or 'CFLAGS' in line:
-        print("   ", line)
+print("==> Patched mbedtls.sh")
 PY
 fi
 
@@ -128,7 +126,7 @@ fi
 ./download.sh || true
 ./buildall.sh --arch "${MPV_ARCH}" mpv-android
 
-# 拷贝生成的共享库到 jniLibs/<ABI>/（覆盖 app/src/main/libs 与 prefix/usr/local/lib）
+# 全量拷贝生成的共享库 (*.so) 到 jniLibs/<ABI>/（解引用软链，确保所有传递依赖都在 APK 里）
 FOUND=0
 for libdir in \
   "${WORK_DIR}/app/src/main/libs/${ABI}" \
@@ -138,11 +136,11 @@ for libdir in \
   "${WORK_DIR}/buildscripts/prefix/${ABI}/usr/local/lib" \
   "${WORK_DIR}/buildscripts/${PREFIX_SUB}/lib"; do
   if [[ -d "${libdir}" ]]; then
-    for so in libmpv.so libplayer.so libavcodec.so libavformat.so libavutil.so libavfilter.so libswscale.so libswresample.so; do
-      if [[ -f "${libdir}/${so}" ]]; then
-        cp -f "${libdir}/${so}" "${OUT_DIR}/${so}"
-        FOUND=1
-      fi
+    for so in "${libdir}"/*.so; do
+      [[ -e "${so}" ]] || continue
+      base="$(basename "${so}")"
+      cp -fL "${so}" "${OUT_DIR}/${base}"
+      FOUND=1
     done
   fi
 done
@@ -155,5 +153,16 @@ fi
 echo "==> Installed mpv-next shared libraries for ${ABI}:"
 ls -lh "${OUT_DIR}"/*.so
 
-# 清理临时构建目录（避免残留非点号目录）
+# 打印 libmpv.so / libplayer.so 的 NEEDED 依赖列表，方便排查缺库导致的启动黑屏
+READELF="$(command -v llvm-readelf || command -v readelf || true)"
+if [[ -n "${READELF}" ]]; then
+  for target in libmpv.so libplayer.so; do
+    if [[ -f "${OUT_DIR}/${target}" ]]; then
+      echo "==> NEEDED dependencies for ${target} (${ABI}):"
+      "${READELF}" -d "${OUT_DIR}/${target}" | grep NEEDED || true
+    fi
+  done
+fi
+
+# 清理临时构建目录
 rm -rf "${WORK_DIR}"
