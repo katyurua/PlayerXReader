@@ -119,6 +119,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   double _brightness = 0.5;
   bool _brightnessModified = false;
   String? _gestureHint;
+  Offset? _lastDoubleTapPos;
 
   // Horizontal drag seek state
   static const double _seekDragThresholdPx = 28.0;
@@ -1853,13 +1854,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           if (!_locked)
             Builder(
               builder: (_) {
-                Offset? doubleTapPos;
                 return GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => _runTapAction(_gestures.singleTap),
-                  onDoubleTapDown: (d) => doubleTapPos = d.localPosition,
+                  onDoubleTapDown: (d) => _lastDoubleTapPos = d.localPosition,
                   onDoubleTap: () {
-                    final dx = doubleTapPos?.dx ?? (size.width / 2);
+                    final dx = _lastDoubleTapPos?.dx ?? (size.width / 2);
                     final sideW = size.width * (_gestures.doubleTapSideWidthPercent / 100.0);
                     final action = dx < sideW
                         ? _gestures.doubleTapLeft
