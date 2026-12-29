@@ -75,7 +75,10 @@ jobs:
         if: inputs.enable_mpv_next == true && steps.cache-mpv-next.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm pkg-config make cmake ninja-build meson autoconf automake libtool gettext autopoint gperf
+          sudo apt-get install -y nasm pkg-config make cmake ninja-build python3-pip autoconf automake libtool gettext autopoint gperf
+          sudo apt-get remove -y meson || true
+          sudo python3 -m pip install --break-system-packages -U "meson>=1.11.0"
+          meson --version
           chmod +x android/scripts/build_mpv_next_android.sh
           bash android/scripts/build_mpv_next_android.sh arm64-v8a
           bash android/scripts/build_mpv_next_android.sh armeabi-v7a
