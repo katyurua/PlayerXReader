@@ -12,7 +12,8 @@ ABI="${1:-arm64-v8a}"
 MPV_ANDROID_TAR="${2:-}"
 FFMPEG_TAG="${FFMPEG_TAG:-n9.1}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-WORK_DIR="${ROOT_DIR}/.build_mpv_next_${ABI}"
+# 注意：目录名不能以 '.' 开头，否则 Gradle 会报错
+WORK_DIR="${ROOT_DIR}/build_mpv_next_${ABI}"
 OUT_DIR="${ROOT_DIR}/app/src/main/jniLibs/${ABI}"
 
 case "${ABI}" in
@@ -83,10 +84,6 @@ if old in src:
     src = src.replace(old, new)
 else:
     src = src.replace(
-        'make DESTDIR=',
-        'make DESTDIR=',
-    )
-    src = src.replace(
         'make ',
         'CC="$CC -fPIC" CFLAGS="-O3 -fPIC" OFLAGS="-O3 -fPIC" LOCAL_CFLAGS="-fPIC" make CC="$CC -fPIC" ',
         1,
@@ -99,12 +96,24 @@ for line in src.splitlines():
 PY
 fi
 
-# 启用 FFmpeg 9.1 的 mediacodec 与常用性能参数（若 scripts/ffmpeg.sh 存在）
-FF_SCRIPT="${WORK_DIR}/buildscripts/scripts/ffmpeg.sh"
-if [[ -f "${FF_SCRIPT}" ]]; then
-  if ! grep -q "enable-jni" "${FF_SCRIPT}"; then
-    echo "==> Note: verify --enable-jni --enable-mediacodec in ${FF_SCRIPT}"
-  fi
+# 3. 跳过 mpv-android.sh 中的 ./gradlew assembleDebug assembleRelease（我们只需要 ndk-build 产出的 .so）
+MPV_ANDROID_SCRIPT="${WORK_DIR}/buildscripts/scripts/mpv-android.sh"
+if [[ -f "${MPV_ANDROID_SCRIPT}" ]]; then
+  python3 - "${MPV_ANDROID_SCRIPT}" << 'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+src = p.read_text(encoding='utf-8')
+marker = '### Java parts'
+if marker in src and 'echo "==> Skipping Gradle APK build' not in src:
+    src = src.replace(
+        marker,
+        'echo "==> Skipping Gradle APK build (only .so libraries are needed)"\nexit 0\n\n### Java parts',
+        1,
+    )
+    p.write_text(src, encoding='utf-8')
+    print("==> Patched mpv-android.sh to skip Gradle APK build after ndk-build")
+PY
 fi
 
 # 构建依赖与 libmpv + libplayer JNI
@@ -119,11 +128,14 @@ fi
 ./download.sh || true
 ./buildall.sh --arch "${MPV_ARCH}" mpv-android
 
-# 拷贝生成的共享库到 jniLibs/<ABI>/
+# 拷贝生成的共享库到 jniLibs/<ABI>/（覆盖 app/src/main/libs 与 prefix/usr/local/lib）
 FOUND=0
 for libdir in \
   "${WORK_DIR}/app/src/main/libs/${ABI}" \
+  "${WORK_DIR}/buildscripts/prefix/${MPV_ARCH}/lib" \
+  "${WORK_DIR}/buildscripts/prefix/${MPV_ARCH}/usr/local/lib" \
   "${WORK_DIR}/buildscripts/prefix/${ABI}/lib" \
+  "${WORK_DIR}/buildscripts/prefix/${ABI}/usr/local/lib" \
   "${WORK_DIR}/buildscripts/${PREFIX_SUB}/lib"; do
   if [[ -d "${libdir}" ]]; then
     for so in libmpv.so libplayer.so libavcodec.so libavformat.so libavutil.so libavfilter.so libswscale.so libswresample.so; do
@@ -142,3 +154,6 @@ fi
 
 echo "==> Installed mpv-next shared libraries for ${ABI}:"
 ls -lh "${OUT_DIR}"/*.so
+
+# 清理临时构建目录（避免残留非点号目录）
+rm -rf "${WORK_DIR}"
