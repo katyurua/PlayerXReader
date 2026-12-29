@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 基于 mpv-android (2026-09-17) buildscripts 编译新版 libmpv + libplacebo (gpu-next) + FFmpeg 9.1
+# 以及 libplayer.so (mpv-android JNI 桥接库)，输出至:
+#   android/app/src/main/jniLibs/<ABI>/
+#
+# 用法:
+#   bash android/scripts/build_mpv_next_android.sh arm64-v8a /path/to/mpv-android-2026-09-17.tar.gz
+#
+# 说明:
+#   - 强制将 FFmpeg 分支切换为 n9.1，与项目现有 FFmpeg 9.1 保持同代版本；
+#   - 包含 libswresample / libavfilter / mediacodec / libass / harfbuzz / freetype / libplacebo / dav1d；
+#   - 配合 android/app/build.gradle.kts 的 jniLibs.pickFirsts 覆盖 media_kit 自带的老版本 libmpv.so，
+#     同一套新版 libmpv.so 同时驱动 media_kit (自定义核心) 与 NativeMpvPlatformView (SurfaceView + gpu-next)。
+
+ABI="${1:-arm64-v8a}"
+MPV_ANDROID_TAR="${2:-}"
+FFMPEG_TAG="${FFMPEG_TAG:-n9.1}"
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+WORK_DIR="${ROOT_DIR}/.build_mpv_next_${ABI}"
+OUT_DIR="${ROOT_DIR}/app/src/main/jniLibs/${ABI}"
+
+case "${ABI}" in
+  arm64-v8a)
+    MPV_ARCH="arm64"
+    PREFIX_SUB="prefix-arm64-v8a"
+    ;;
+  armeabi-v7a)
+    MPV_ARCH="armv7l"
+    PREFIX_SUB="prefix-armeabi-v7a"
+    ;;
+  *)
+    echo "Unsupported ABI: ${ABI}" >&2
+    exit 1
+    ;;
+esac
+
+mkdir -p "${WORK_DIR}" "${OUT_DIR}"
+
+if [[ -n "${MPV_ANDROID_TAR}" && -f "${MPV_ANDROID_TAR}" ]]; then
+  echo "==> Extracting mpv-android archive: ${MPV_ANDROID_TAR}"
+  tar -xf "${MPV_ANDROID_TAR}" -C "${WORK_DIR}" --strip-components=1
+elif [[ ! -d "${WORK_DIR}/buildscripts" ]]; then
+  echo "==> Cloning mpv-android repository..."
+  git clone --depth 1 https://github.com/mpv-android/mpv-android.git "${WORK_DIR}"
+fi
+
+# 强制将 CI FFmpeg 版本升级到 n9.1
+DEPINFO="${WORK_DIR}/buildscripts/include/depinfo.sh"
+if [[ -f "${DEPINFO}" ]]; then
+  sed -i.bak "s/^v_ci_ffmpeg=.*/v_ci_ffmpeg=${FFMPEG_TAG}/" "${DEPINFO}"
+  rm -f "${DEPINFO}.bak"
+  echo "==> Pinned FFmpeg in depinfo.sh to ${FFMPEG_TAG}"
+fi
+
+# 启用 FFmpeg 9.1 的 mediacodec 与常用性能参数（若 scripts/ffmpeg.sh 存在）
+FF_SCRIPT="${WORK_DIR}/buildscripts/scripts/ffmpeg.sh"
+if [[ -f "${FF_SCRIPT}" ]]; then
+  if ! grep -q "enable-jni" "${FF_SCRIPT}"; then
+    echo "==> Note: verify --enable-jni --enable-mediacodec in ${FF_SCRIPT}"
+  fi
+fi
+
+# 构建依赖与 libmpv + libplayer JNI
+cd "${WORK_DIR}/buildscripts"
+if [[ -n "${ANDROID_SDK_ROOT:-}" ]]; then
+  export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+fi
+if [[ -n "${ANDROID_NDK_HOME:-}" ]]; then
+  echo "==> Using NDK: ${ANDROID_NDK_HOME}"
+fi
+
+./download.sh || true
+./buildall.sh --arch "${MPV_ARCH}" mpv-android
+
+# 拷贝生成的共享库到 jniLibs/<ABI>/
+FOUND=0
+for libdir in \
+  "${WORK_DIR}/app/src/main/libs/${ABI}" \
+  "${WORK_DIR}/buildscripts/prefix/${ABI}/lib" \
+  "${WORK_DIR}/buildscripts/${PREFIX_SUB}/lib"; do
+  if [[ -d "${libdir}" ]]; then
+    for so in libmpv.so libplayer.so libavcodec.so libavformat.so libavutil.so libavfilter.so libswscale.so libswresample.so; do
+      if [[ -f "${libdir}/${so}" ]]; then
+        cp -f "${libdir}/${so}" "${OUT_DIR}/${so}"
+        FOUND=1
+      fi
+    done
+  fi
+done
+
+if [[ "${FOUND}" -eq 0 ]]; then
+  echo "ERROR: No built .so files found for ${ABI}" >&2
+  exit 1
+fi
+
+echo "==> Installed mpv-next shared libraries for ${ABI}:"
+ls -lh "${OUT_DIR}"/*.so

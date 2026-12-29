@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../models/browser_settings.dart';
 import '../../models/comic_settings.dart';
+import '../../models/playback_settings.dart';
+import '../../services/video_engine_service.dart';
 import '../../services/comic_downscale_service.dart';
 import '../../services/netease_lyric_service.dart';
 import '../../services/thumbnail_service.dart';
@@ -95,6 +97,231 @@ class _ExperimentalSettingsScreenState
     if (chosen != null) onSelected(chosen);
   }
 
+  Future<void> _onSelectVideoEngineCore(VideoEngineCore core) async {
+    final svc = VideoEngineService.instance;
+    if (core == svc.selectedCore && !svc.needsRestart) return;
+
+    await svc.selectCore(core);
+    if (!mounted) return;
+    setState(() {});
+
+    if (core == svc.bootCore) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已恢复为当前运行核心：${core.label}')),
+      );
+      return;
+    }
+
+    // 强制要求重启：不可点击空白处或返回键关闭
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.restart_alt_rounded, color: Colors.amber),
+              SizedBox(width: 8),
+              Expanded(child: Text('需要重启应用')),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('已选择视频核心：${core.label}'),
+              const SizedBox(height: 8),
+              const Text(
+                '切换视频核心必须冷启动重启 App 后才能生效。请点击下方按钮一键重启。',
+                style: TextStyle(fontSize: 13),
+              ),
+              if (!core.isReadyInBuild) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: Colors.amber.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Text(
+                    '提示：该核心当前状态为「${core.statusLabel}」，重启后会保留您的选择，并在原生库/适配层集成前自动安全回退到默认 media_kit。',
+                    style: const TextStyle(fontSize: 12, color: Colors.amber),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await svc.revertToBootCore();
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) setState(() {});
+              },
+              child: const Text('取消切换'),
+            ),
+            FilledButton.icon(
+              onPressed: () async {
+                final ok = await svc.restartApp();
+                if (!ok && ctx.mounted) {
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('请手动完全退出并重新打开 App')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.restart_alt_rounded),
+              label: const Text('立即重启 App'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideoEngineSection() {
+    final svc = VideoEngineService.instance;
+    final selected = svc.selectedCore;
+    final boot = svc.bootCore;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHeader(Icons.memory_rounded, '视频播放核心（需重启）'),
+        if (svc.needsRestart)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.amber.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.amber.withValues(alpha: 0.55)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.warning_amber_rounded,
+                    color: Colors.amber, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '已切换至「${selected.shortLabel}」（当前运行：${boot.shortLabel}），请重启 App 生效。',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => svc.restartApp(),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  child: const Text('重启'),
+                ),
+              ],
+            ),
+          ),
+        Card(
+          child: Column(
+            children: [
+              for (int i = 0; i < VideoEngineCore.values.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                Builder(
+                  builder: (ctx) {
+                    final core = VideoEngineCore.values[i];
+                    final isSelected = core == selected;
+                    final statusColor = core.isReadyInBuild
+                        ? const Color(0xFF4CAF50)
+                        : Colors.amber;
+                    return ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 4,
+                      ),
+                      leading: Icon(
+                        isSelected
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        color: isSelected
+                            ? Theme.of(ctx).colorScheme.primary
+                            : null,
+                      ),
+                      title: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            core.label,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (core.isDefault)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Theme.of(ctx)
+                                    .colorScheme
+                                    .primary
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                '默认',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: Theme.of(ctx).colorScheme.primary,
+                                ),
+                              ),
+                            ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              core.statusLabel,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: statusColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          core.description,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      onTap: () => _onSelectVideoEngineCore(core),
+                    );
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _sectionHeader(IconData icon, String title, {bool experimental = true}) {
     return Container(
       margin: const EdgeInsets.only(top: 16, bottom: 8),
@@ -149,6 +376,8 @@ class _ExperimentalSettingsScreenState
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
               children: [
+                _buildVideoEngineSection(),
+
                 // 分区 1：仍属实验项的本地/WebDAV 缩略图调度
                 _sectionHeader(Icons.movie_filter_rounded, l.expCatVideoPreview),
                 Card(

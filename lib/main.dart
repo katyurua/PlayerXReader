@@ -11,6 +11,7 @@ import 'services/locale_service.dart';
 import 'services/theme_service.dart';
 import 'services/thumbnail_service.dart';
 import 'services/smb_stream_proxy.dart';
+import 'services/video_engine_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,6 +25,7 @@ Future<void> main() async {
     BrowserSettings.load(),
     SmbStreamProxy.instance.start(),
   ).wait;
+  await VideoEngineService.instance.init(playbackSettings: pb);
   ThumbnailService.instance.syncSettings(pb, bs);
   runApp(const SmbVideoPlayerApp());
 }

@@ -47,6 +47,19 @@ extensions.configure<ApplicationExtension>("android") {
     }
 
     packaging {
+        jniLibs {
+            // 当 CI 开启 enable_mpv_next / enable_fvp 时，优先采用新版自编译 libmpv/FFmpeg 共享库避免冲突
+            pickFirsts += listOf(
+                "**/libmpv.so",
+                "**/libavcodec.so",
+                "**/libavformat.so",
+                "**/libavutil.so",
+                "**/libavfilter.so",
+                "**/libswscale.so",
+                "**/libswresample.so",
+                "**/libc++_shared.so"
+            )
+        }
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES",

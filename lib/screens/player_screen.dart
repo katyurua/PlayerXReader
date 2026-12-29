@@ -28,6 +28,7 @@ import '../services/seek_preview_service.dart';
 import '../services/smb2_avio_service.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
+import '../services/video_engine_service.dart';
 import '../widgets/audio_player_view.dart';
 import '../widgets/netease_lyric_picker_sheet.dart';
 import '../widgets/player_sheets.dart';
@@ -436,6 +437,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           '${ps.bufferSizeMb * 1024 * 1024}',
         );
       }
+    }
+    final engineSvc = VideoEngineService.instance;
+    if (engineSvc.usingFallback && mounted) {
+      AppLogger.instance.log(
+        'ENGINE',
+        '当前选择的视频核心 ${engineSvc.bootCore.name} 尚未在构建中集成，已安全回退至 ${engineSvc.activeEffectiveCore.name}',
+      );
+      _showHintTemporarily(
+        '「${engineSvc.bootCore.shortLabel}」待集成，已回退默认 media_kit',
+      );
     }
     await _openCurrent();
   }
@@ -1647,6 +1658,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         duration: _duration,
         useHardwareDecode: _useHardwareDecode,
         formatDuration: _fmt,
+        engineBadge: VideoEngineService.instance.usingFallback
+            ? '${VideoEngineService.instance.activeEffectiveCore.shortLabel} (回退)'
+            : VideoEngineService.instance.activeEffectiveCore.shortLabel,
       );
       if (mounted && _showStats) {
         setState(() => _statsSnapshot = snap);
