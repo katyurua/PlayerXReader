@@ -37,10 +37,6 @@ class MainActivity : FlutterActivity() {
             applicationContext,
             flutterEngine.dartExecutor.binaryMessenger,
         )
-        flutterEngine.platformViewsController.registry.registerViewFactory(
-            "com.katyurua.playerxreader/native_mpv_view",
-            NativeMpvPlatformViewFactory(flutterEngine.dartExecutor.binaryMessenger),
-        )
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
 
@@ -121,28 +117,6 @@ class MainActivity : FlutterActivity() {
                         result.success(pInfo.versionName ?: "")
                     } catch (_: Throwable) {
                         result.success("")
-                    }
-                }
-                "restartApp" -> {
-                    try {
-                        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-                        val component = launchIntent?.component
-                        if (component != null) {
-                            val restartIntent = Intent.makeRestartActivityTask(component)
-                            restartIntent.addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                            )
-                            startActivity(restartIntent)
-                            result.success(true)
-                            finishAffinity()
-                            mainHandler.postDelayed({
-                                Runtime.getRuntime().exit(0)
-                            }, 120L)
-                        } else {
-                            result.success(false)
-                        }
-                    } catch (_: Throwable) {
-                        result.success(false)
                     }
                 }
                 "stop" -> {

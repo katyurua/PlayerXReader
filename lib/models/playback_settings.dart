@@ -7,95 +7,6 @@ enum SeekPreviewQuality { accurate, balanced, performance }
 
 enum AudioLoudnessMode { off, track, album }
 
-/// 可选的视频播放核心（切换后必须冷启动重启 App）。
-enum VideoEngineCore {
-  /// 默认：media_kit 官方预编译 libmpv
-  mediaKitDefault,
-
-  /// 1：自编译更新版 libmpv + 完整 FFmpeg 9.1（需独立原生库构建）
-  mediaKitCustomMpv,
-
-  /// 2：fvp（底层 libmdk，需接入依赖与全功能适配层）
-  fvpMdk,
-
-  /// 3：Android 原生 SurfaceView + gpu-next + 新版 libmpv（参考 mpv-android）
-  nativeMpvGpuNext;
-
-  static VideoEngineCore fromStorageKey(String? raw) {
-    for (final v in VideoEngineCore.values) {
-      if (v.name == raw) return v;
-    }
-    return VideoEngineCore.mediaKitDefault;
-  }
-
-  bool get isDefault => this == VideoEngineCore.mediaKitDefault;
-
-  /// 当前 APK 构建管线中是否已实际编译链接对应底层核心。
-  bool get isReadyInBuild {
-    switch (this) {
-      case VideoEngineCore.mediaKitDefault:
-        return true;
-      case VideoEngineCore.mediaKitCustomMpv:
-      case VideoEngineCore.nativeMpvGpuNext:
-        return const bool.fromEnvironment('ENABLE_MPV_NEXT', defaultValue: false);
-      case VideoEngineCore.fvpMdk:
-        return const bool.fromEnvironment('ENABLE_FVP', defaultValue: false);
-    }
-  }
-
-  String get label {
-    switch (this) {
-      case VideoEngineCore.mediaKitDefault:
-        return 'media_kit（默认 · libmpv）';
-      case VideoEngineCore.mediaKitCustomMpv:
-        return '自编译 libmpv + FFmpeg 9.1';
-      case VideoEngineCore.fvpMdk:
-        return 'fvp（libmdk）';
-      case VideoEngineCore.nativeMpvGpuNext:
-        return '原生 SurfaceView + gpu-next（mpv-android）';
-    }
-  }
-
-  String get shortLabel {
-    switch (this) {
-      case VideoEngineCore.mediaKitDefault:
-        return 'media_kit';
-      case VideoEngineCore.mediaKitCustomMpv:
-        return 'custom-mpv';
-      case VideoEngineCore.fvpMdk:
-        return 'fvp/mdk';
-      case VideoEngineCore.nativeMpvGpuNext:
-        return 'native-gpu-next';
-    }
-  }
-
-  String get description {
-    switch (this) {
-      case VideoEngineCore.mediaKitDefault:
-        return '当前项目内置的 media_kit 1.2.6 + libmpv 稳定链路，完整兼容全部倍速、字幕、响度均衡与统计功能。';
-      case VideoEngineCore.mediaKitCustomMpv:
-        return '基于独立构建的完整版 FFmpeg 9.1（含 swresample/avfilter/mediacodec）+ 新版 libmpv。注：现有 FFmpeg 9.1 为裁剪静态库，需单独编译共享库后生效。';
-      case VideoEngineCore.fvpMdk:
-        return '基于 libmdk + FFmpeg，支持 Vulkan/OpenGL/Impeller、Tunnel 模式与杜比视界；需接入 fvp 依赖及全兼容适配层后生效。';
-      case VideoEngineCore.nativeMpvGpuNext:
-        return '直接以 Android SurfaceView 承载新版 libmpv（gpu-next / libplacebo），绕过 Flutter 纹理合成开销；需解决与 media_kit 的 libmpv.so SONAME 冲突后生效。';
-    }
-  }
-
-  String get statusLabel {
-    switch (this) {
-      case VideoEngineCore.mediaKitDefault:
-        return '已就绪';
-      case VideoEngineCore.mediaKitCustomMpv:
-        return '待构建原生库';
-      case VideoEngineCore.fvpMdk:
-        return '待接入适配层';
-      case VideoEngineCore.nativeMpvGpuNext:
-        return '待集成 JNI';
-    }
-  }
-}
-
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';
   static const List<int> bufferSizeOptionsMb = [
@@ -138,7 +49,6 @@ class PlaybackSettings {
   final double lyricsLineSpacing;
   final bool lyricsCenterAlign;
   final bool audioShowLyrics;
-  final VideoEngineCore videoEngineCore;
 
   const PlaybackSettings({
     this.cacheSeconds = 15,
@@ -168,7 +78,6 @@ class PlaybackSettings {
     this.lyricsLineSpacing = 10.0,
     this.lyricsCenterAlign = false,
     this.audioShowLyrics = true,
-    this.videoEngineCore = VideoEngineCore.mediaKitDefault,
   });
 
   PlaybackSettings copyWith({
@@ -199,7 +108,6 @@ class PlaybackSettings {
     double? lyricsLineSpacing,
     bool? lyricsCenterAlign,
     bool? audioShowLyrics,
-    VideoEngineCore? videoEngineCore,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
@@ -239,7 +147,6 @@ class PlaybackSettings {
           (lyricsLineSpacing ?? this.lyricsLineSpacing).clamp(2.0, 28.0),
       lyricsCenterAlign: lyricsCenterAlign ?? this.lyricsCenterAlign,
       audioShowLyrics: audioShowLyrics ?? this.audioShowLyrics,
-      videoEngineCore: videoEngineCore ?? this.videoEngineCore,
     );
   }
 
@@ -271,7 +178,6 @@ class PlaybackSettings {
         'lyricsLineSpacing': lyricsLineSpacing,
         'lyricsCenterAlign': lyricsCenterAlign,
         'audioShowLyrics': audioShowLyrics,
-        'videoEngineCore': videoEngineCore.name,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -317,7 +223,6 @@ class PlaybackSettings {
       lyricsLineSpacing: ((json['lyricsLineSpacing'] as num?)?.toDouble() ?? 10.0).clamp(2.0, 28.0),
       lyricsCenterAlign: json['lyricsCenterAlign'] as bool? ?? false,
       audioShowLyrics: json['audioShowLyrics'] as bool? ?? true,
-      videoEngineCore: VideoEngineCore.fromStorageKey(json['videoEngineCore'] as String?),
     );
   }
 

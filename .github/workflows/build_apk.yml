@@ -11,16 +11,6 @@ on:
         required: false
         default: ''
         type: string
-      enable_mpv_next:
-        description: '实验：编译新版 libmpv + libplacebo (gpu-next) + FFmpeg 9.1（首次较慢）'
-        required: false
-        default: false
-        type: boolean
-      enable_fvp:
-        description: '实验：在构建中接入 fvp (libmdk) 依赖并开启 ENABLE_FVP'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
@@ -64,40 +54,8 @@ jobs:
             echo "=== Verified ${abi} ==="
             ls -lh "${dir}"/*.a
           done
-      - name: Cache prebuilt mpv-next (libmpv + libplacebo + FFmpeg 9.1)
-        if: inputs.enable_mpv_next == true
-        id: cache-mpv-next
-        uses: actions/cache@v4
-        with:
-          path: android/app/src/main/jniLibs
-          key: mpv-next-n9.1-${{ hashFiles('android/scripts/build_mpv_next_android.sh') }}
-      - name: Build mpv-next (libmpv + libplacebo + FFmpeg 9.1)
-        if: inputs.enable_mpv_next == true && steps.cache-mpv-next.outputs.cache-hit != 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y nasm pkg-config make cmake ninja-build python3-pip autoconf automake libtool gettext autopoint gperf
-          sudo apt-get remove -y meson || true
-          sudo python3 -m pip install --break-system-packages -U "meson>=1.11.0"
-          meson --version
-          chmod +x android/scripts/build_mpv_next_android.sh
-          bash android/scripts/build_mpv_next_android.sh arm64-v8a
-          bash android/scripts/build_mpv_next_android.sh armeabi-v7a
-          rm -rf android/.build_mpv_next_*
-      - name: Enable optional fvp (libmdk) dependency
-        if: inputs.enable_fvp == true
-        run: |
-          flutter pub add fvp:^0.41.0
       - run: flutter pub get
-      - name: Build release APK
-        run: |
-          EXTRA_DEFINES=""
-          if [ "${{ inputs.enable_mpv_next }}" = "true" ]; then
-            EXTRA_DEFINES="${EXTRA_DEFINES} --dart-define=ENABLE_MPV_NEXT=true"
-          fi
-          if [ "${{ inputs.enable_fvp }}" = "true" ]; then
-            EXTRA_DEFINES="${EXTRA_DEFINES} --dart-define=ENABLE_FVP=true"
-          fi
-          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 --android-skip-build-dependency-validation ${EXTRA_DEFINES}
+      - run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 --android-skip-build-dependency-validation
       - name: Prepare Release Metadata & Rename APKs
         id: meta
         run: |

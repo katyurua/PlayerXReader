@@ -32,7 +32,6 @@ class PlayerStatsSnapshot {
   final bool isHwActive;
   final String speedBadge;
   final bool isFrameSkipActive;
-  final String engineBadge;
 
   final List<_StatSection> fileSections;
   final List<_StatSection> videoSections;
@@ -49,7 +48,6 @@ class PlayerStatsSnapshot {
     required this.isHwActive,
     required this.speedBadge,
     required this.isFrameSkipActive,
-    required this.engineBadge,
     required this.fileSections,
     required this.videoSections,
     required this.colorVoSections,
@@ -59,82 +57,6 @@ class PlayerStatsSnapshot {
     required this.audioSections,
     required this.subSections,
   });
-
-  /// 供非 media_kit 核心（原生 mpv-android JNI / fvp libmdk）快速构造统一统计快照。
-  factory PlayerStatsSnapshot.simple({
-    required String titleLine,
-    required String engineBadge,
-    required String hwBadge,
-    required bool isHwActive,
-    required String speedBadge,
-    required bool isFrameSkipActive,
-    required String fileSummary,
-    required String videoSummary,
-    required String syncSummary,
-    required String dropSummary,
-    required String cacheSummary,
-    required String audioSummary,
-    required String voSummary,
-  }) {
-    return PlayerStatsSnapshot(
-      titleLine: titleLine,
-      engineBadge: engineBadge,
-      hwBadge: hwBadge,
-      isHwActive: isHwActive,
-      speedBadge: speedBadge,
-      isFrameSkipActive: isFrameSkipActive,
-      fileSections: [
-        _StatSection(
-          title: 'FILE / MEDIA',
-          accent: const Color(0xFF56CCF2),
-          rows: [_StatRow('摘要', fileSummary)],
-        ),
-      ],
-      videoSections: [
-        _StatSection(
-          title: 'VIDEO / DECODER',
-          accent: const Color(0xFF7CE38B),
-          rows: [_StatRow('摘要', videoSummary)],
-        ),
-      ],
-      colorVoSections: [
-        _StatSection(
-          title: 'COLOR / VO',
-          accent: const Color(0xFF9B8CFF),
-          rows: [_StatRow('渲染', voSummary)],
-        ),
-      ],
-      syncSections: [
-        _StatSection(
-          title: 'SPEED & A/V SYNC',
-          accent: const Color(0xFFFFC857),
-          rows: [_StatRow('同步', syncSummary)],
-        ),
-      ],
-      dropSections: [
-        _StatSection(
-          title: 'DROPPED FRAMES',
-          accent: const Color(0xFFFF6B6B),
-          rows: [_StatRow('丢帧', dropSummary)],
-        ),
-      ],
-      cacheSections: [
-        _StatSection(
-          title: 'CACHE / DEMUXER',
-          accent: const Color(0xFF4F8EF7),
-          rows: [_StatRow('缓冲', cacheSummary)],
-        ),
-      ],
-      audioSections: [
-        _StatSection(
-          title: 'AUDIO',
-          accent: const Color(0xFF64DFDF),
-          rows: [_StatRow('摘要', audioSummary)],
-        ),
-      ],
-      subSections: const [],
-    );
-  }
 }
 
 /// 并发采集 mpv 运行时统计属性，构建 [PlayerStatsSnapshot]。
@@ -148,7 +70,6 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
   required Duration duration,
   required bool useHardwareDecode,
   required String Function(Duration) formatDuration,
-  String engineBadge = 'media_kit',
 }) async {
   final st = player.state;
   final Map<String, String> p = {};
@@ -497,7 +418,6 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
     isHwActive: hwActive,
     speedBadge: isFrameSkipActive ? '$speedStr (跳帧)' : speedStr,
     isFrameSkipActive: isFrameSkipActive,
-    engineBadge: engineBadge,
     fileSections: [
       _StatSection(
         title: 'FILE / MEDIA',
@@ -742,13 +662,6 @@ class PlayerStatsOverlay extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        _badge(
-          snapshot.engineBadge,
-          const Color(0xFF1F3B73).withValues(alpha: 0.65),
-          const Color(0xFF9AC5FF),
-          fontSize - 1.0,
-        ),
-        const SizedBox(width: 4),
         _badge(
           snapshot.hwBadge,
           snapshot.isHwActive
