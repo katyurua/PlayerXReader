@@ -1087,6 +1087,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF181A24),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
@@ -1094,7 +1095,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.6,
+            maxHeight: MediaQuery.of(ctx).size.height * 0.96,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
