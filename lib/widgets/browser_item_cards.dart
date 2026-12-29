@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../models/browser_settings.dart';
+import '../services/album_folder_cover_service.dart';
 import '../services/app_database.dart';
 import '../services/audio_loudness_service.dart';
 import '../services/media_history_service.dart';
@@ -18,6 +20,7 @@ class VideoThumbnailBox extends StatefulWidget {
   final double height;
   final BoxFit imageFit;
   final bool albumMode;
+  final String? folderKey;
   final VoidCallback? onLoaded;
 
   const VideoThumbnailBox({
@@ -27,6 +30,7 @@ class VideoThumbnailBox extends StatefulWidget {
     required this.height,
     this.imageFit = BoxFit.cover,
     this.albumMode = false,
+    this.folderKey,
     this.onLoaded,
   });
 
@@ -80,15 +84,15 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
   @override
   Widget build(BuildContext context) {
     if (widget.item.isDirectory) {
-      return Container(
-        width: widget.width,
-        height: widget.height,
-        decoration: BoxDecoration(
-          color: const Color(0xFF1E2433),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Icon(Icons.folder_rounded, color: Color(0xFFFFC857), size: 34),
-      );
+      final fk = widget.folderKey;
+      if (fk != null && fk.isNotEmpty) {
+        return _AlbumFolderCoverOrIcon(
+          folderKey: fk,
+          width: widget.width,
+          height: widget.height,
+        );
+      }
+      return _buildDefaultFolderIcon(widget.width, widget.height);
     }
 
     if (!widget.item.isVideo && !widget.item.isComic && !widget.item.isAudio && !widget.item.isImage) {
@@ -345,6 +349,7 @@ class BrowserListItemTile extends StatefulWidget {
   final bool isHighlighted;
   final BrowserSettings browserSettings;
   final bool albumMode;
+  final String? folderKey;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
@@ -354,6 +359,7 @@ class BrowserListItemTile extends StatefulWidget {
     required this.isHighlighted,
     required this.browserSettings,
     this.albumMode = false,
+    this.folderKey,
     required this.onTap,
     this.onLongPress,
   });
@@ -394,6 +400,7 @@ class BrowserListItemTileState extends State<BrowserListItemTile> {
               width: thumbW,
               height: thumbH,
               albumMode: widget.albumMode,
+              folderKey: widget.folderKey,
               onLoaded: () {
                 if (mounted) setState(() => _localNonce++);
               },
@@ -439,6 +446,7 @@ class BrowserGridItemCard extends StatefulWidget {
   final int refreshNonce;
   final bool isHighlighted;
   final bool isBookshelf;
+  final String? folderKey;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
@@ -447,6 +455,7 @@ class BrowserGridItemCard extends StatefulWidget {
     required this.refreshNonce,
     required this.isHighlighted,
     this.isBookshelf = false,
+    this.folderKey,
     required this.onTap,
     this.onLongPress,
   });
@@ -479,6 +488,7 @@ class BrowserGridItemCardState extends State<BrowserGridItemCard> {
                   height: double.infinity,
                   imageFit:
                       widget.isBookshelf ? BoxFit.contain : BoxFit.cover,
+                  folderKey: widget.folderKey,
                   onLoaded: () {
                     if (mounted) setState(() => _localNonce++);
                   },
@@ -513,3 +523,55 @@ class BrowserGridItemCardState extends State<BrowserGridItemCard> {
 }
 
 
+
+Widget _buildDefaultFolderIcon(double width, double height) {
+  return Container(
+    width: width,
+    height: height,
+    decoration: BoxDecoration(
+      color: const Color(0xFF1E2433),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: const Icon(Icons.folder_rounded, color: Color(0xFFFFC857), size: 34),
+  );
+}
+
+class _AlbumFolderCoverOrIcon extends StatelessWidget {
+  final String folderKey;
+  final double width;
+  final double height;
+
+  const _AlbumFolderCoverOrIcon({
+    required this.folderKey,
+    required this.width,
+    required this.height,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: AlbumFolderCoverService.instance.version,
+      builder: (context, _, __) {
+        final coverPath = AlbumFolderCoverService.instance.getCoverPath(folderKey);
+        if (coverPath == null) {
+          return _buildDefaultFolderIcon(width, height);
+        }
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            width: width,
+            height: height,
+            color: const Color(0xFF1A1E29),
+            child: Image.file(
+              File(coverPath),
+              fit: BoxFit.cover,
+              cacheWidth: 256,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => _buildDefaultFolderIcon(width, height),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

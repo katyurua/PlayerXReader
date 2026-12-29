@@ -189,87 +189,131 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
     final showLyricsPane = _showLyrics;
     final title = _displayTitle();
     final artist = _displayArtist();
+    final totalW = constraints.maxWidth;
+    final targetRightW = totalW * 0.55;
 
-    return Row(
-      children: [
-        Expanded(
-          flex: showLyricsPane ? 45 : 100,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(28, 12, 24, 20),
-            child: Column(
-              crossAxisAlignment: showLyricsPane
-                  ? CrossAxisAlignment.start
-                  : CrossAxisAlignment.center,
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: IconButton(
-                    onPressed: widget.onBack,
-                    icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
-                    iconSize: 30,
-                    tooltip: '返回',
-                  ),
-                ),
-                Expanded(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: showLyricsPane ? 360 : 420,
-                        maxHeight: constraints.maxHeight * 0.56,
-                      ),
-                      child: _ArtworkFrame(
-                        coverBytes: widget.coverBytes,
-                        softBottomFade: showLyricsPane,
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: showLyricsPane ? 1.0 : 0.0),
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeInOutCubic,
+      builder: (context, t, _) {
+        final leftW = totalW - targetRightW * t;
+        final rightW = targetRightW * t;
+        final coverMaxW = lerpDouble(420.0, 360.0, t)!;
+        final headerAlignment = Alignment.lerp(
+          Alignment.center,
+          Alignment.centerLeft,
+          t,
+        )!;
+        final leftUtilityOpacity = (1.0 - t * 1.4).clamp(0.0, 1.0);
+        final rightPaneOpacity = ((t - 0.12) / 0.88).clamp(0.0, 1.0);
+
+        return Row(
+          children: [
+            SizedBox(
+              width: leftW,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(28, 12, 24, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: IconButton(
+                        onPressed: widget.onBack,
+                        icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
+                        iconSize: 30,
+                        tooltip: '返回',
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _buildTrackHeader(title, artist, centered: !showLyricsPane),
-                const SizedBox(height: 10),
-                _buildSeekBar(),
-                const SizedBox(height: 12),
-                _buildTransportRow(compact: true),
-                const SizedBox(height: 12),
-                _buildVolumeRow(),
-                if (!showLyricsPane) ...[
-                  const SizedBox(height: 8),
-                  _buildBottomUtilityBar(centered: true),
-                ],
-              ],
-            ),
-          ),
-        ),
-        if (showLyricsPane)
-          Expanded(
-            flex: 55,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 20, 28, 16),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: _LyricsScrollPane(
-                      lyrics: widget.lyrics,
-                      position: _pos + Duration(milliseconds: widget.lyricsOffsetMs),
-                      onSeek: (t) {
-                        final adj = t - Duration(milliseconds: widget.lyricsOffsetMs);
-                        widget.onSeek(adj.isNegative ? Duration.zero : adj);
-                      },
-                      fontSize: widget.lyricsFontSize + 3,
-                      lineHeight: widget.lyricsLineHeight,
-                      letterSpacing: widget.lyricsLetterSpacing,
-                      lineSpacing: widget.lyricsLineSpacing,
-                      centerAlign: widget.lyricsCenterAlign,
-                      isAutoDownloading: widget.lyricsAutoDownloading,
+                    Expanded(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: coverMaxW,
+                            maxHeight: constraints.maxHeight * 0.56,
+                          ),
+                          child: _ArtworkFrame(
+                            coverBytes: widget.coverBytes,
+                            softBottomFade: showLyricsPane,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  _buildBottomUtilityBar(centered: false),
-                ],
+                    const SizedBox(height: 14),
+                    Align(
+                      alignment: headerAlignment,
+                      child: _buildTrackHeader(title, artist, centered: !showLyricsPane),
+                    ),
+                    const SizedBox(height: 10),
+                    _buildSeekBar(),
+                    const SizedBox(height: 12),
+                    _buildTransportRow(compact: true),
+                    const SizedBox(height: 12),
+                    _buildVolumeRow(),
+                    if (t < 0.999)
+                      ClipRect(
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          heightFactor: 1.0 - t,
+                          child: Opacity(
+                            opacity: leftUtilityOpacity,
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: _buildBottomUtilityBar(centered: true),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-      ],
+            if (t > 0.001)
+              SizedBox(
+                width: rightW,
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.centerLeft,
+                    minWidth: targetRightW,
+                    maxWidth: targetRightW,
+                    child: Opacity(
+                      opacity: rightPaneOpacity,
+                      child: Transform.translate(
+                        offset: Offset(20.0 * (1.0 - t), 0),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 20, 28, 16),
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: _LyricsScrollPane(
+                                  lyrics: widget.lyrics,
+                                  position: _pos + Duration(milliseconds: widget.lyricsOffsetMs),
+                                  onSeek: (pos) {
+                                    final adj = pos - Duration(milliseconds: widget.lyricsOffsetMs);
+                                    widget.onSeek(adj.isNegative ? Duration.zero : adj);
+                                  },
+                                  fontSize: widget.lyricsFontSize + 3,
+                                  lineHeight: widget.lyricsLineHeight,
+                                  letterSpacing: widget.lyricsLetterSpacing,
+                                  lineSpacing: widget.lyricsLineSpacing,
+                                  centerAlign: widget.lyricsCenterAlign,
+                                  isAutoDownloading: widget.lyricsAutoDownloading,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              _buildBottomUtilityBar(centered: false),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -281,64 +325,101 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
       padding: const EdgeInsets.fromLTRB(22, 6, 22, 16),
       child: Column(
         children: [
-          if (_showLyrics)
-            Row(
-              children: [
-                IconButton(
-                  onPressed: widget.onBack,
-                  icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
-                  iconSize: 28,
-                ),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: _ArtworkMini(coverBytes: widget.coverBytes),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (artist.isNotEmpty)
-                        Text(
-                          artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.72),
-                            fontSize: 13,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            )
-          else
-            Align(
-              alignment: Alignment.centerLeft,
-              child: IconButton(
+          Row(
+            children: [
+              IconButton(
                 onPressed: widget.onBack,
                 icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
-                iconSize: 30,
+                iconSize: _showLyrics ? 28 : 30,
               ),
-            ),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  layoutBuilder: (currentChild, previousChildren) {
+                    return Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        ...previousChildren,
+                        if (currentChild != null) currentChild,
+                      ],
+                    );
+                  },
+                  transitionBuilder: (child, animation) {
+                    return FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0, -0.18),
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: _showLyrics
+                      ? Row(
+                          key: const ValueKey('top-mini-header'),
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: SizedBox(
+                                width: 44,
+                                height: 44,
+                                child: _ArtworkMini(coverBytes: widget.coverBytes),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (artist.isNotEmpty)
+                                    Text(
+                                      artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.72),
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      : const SizedBox.shrink(key: ValueKey('top-empty-header')),
+                ),
+              ),
+            ],
+          ),
           Expanded(
             child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 260),
+              duration: const Duration(milliseconds: 300),
+              switchInCurve: Curves.easeInOutCubic,
+              switchOutCurve: Curves.easeInOutCubic,
+              transitionBuilder: (child, animation) {
+                return FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.96, end: 1.0).animate(animation),
+                    child: child,
+                  ),
+                );
+              },
               child: _showLyrics
                   ? Padding(
                       key: const ValueKey('lyrics'),
@@ -373,10 +454,39 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                     ),
             ),
           ),
-          if (!_showLyrics) ...[
-            _buildTrackHeader(title, artist, centered: false),
-            const SizedBox(height: 12),
-          ],
+          AnimatedSize(
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeInOutCubic,
+            alignment: Alignment.topCenter,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 240),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) {
+                return FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.16),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                );
+              },
+              child: !_showLyrics
+                  ? Column(
+                      key: const ValueKey('bottom-track-header'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildTrackHeader(title, artist, centered: false),
+                        const SizedBox(height: 12),
+                      ],
+                    )
+                  : const SizedBox.shrink(key: ValueKey('bottom-track-header-hidden')),
+            ),
+          ),
           _buildSeekBar(),
           const SizedBox(height: 14),
           _buildTransportRow(compact: false),

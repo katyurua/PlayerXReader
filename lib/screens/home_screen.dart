@@ -81,8 +81,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (resume == null) return;
                 Navigator.of(context, rootNavigator: true).push(
                   PageRouteBuilder<bool>(
-                    transitionDuration: const Duration(milliseconds: 300),
-                    reverseTransitionDuration: const Duration(milliseconds: 260),
+                    transitionDuration: const Duration(milliseconds: 380),
+                    reverseTransitionDuration: const Duration(milliseconds: 320),
                     pageBuilder: (_, __, ___) => resume.useMedia3
                         ? AudioPlayerScreen(
                             playlist: resume.playlist,
@@ -99,15 +99,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     transitionsBuilder: (_, animation, __, child) {
                       final curved = CurvedAnimation(
                         parent: animation,
-                        curve: Curves.easeOutCubic,
-                        reverseCurve: Curves.easeInCubic,
+                        curve: Curves.easeInOutCubic,
+                        reverseCurve: Curves.easeInOutCubic,
                       );
                       return SlideTransition(
                         position: Tween<Offset>(
                           begin: const Offset(0.0, 1.0),
                           end: Offset.zero,
                         ).animate(curved),
-                        child: child,
+                        child: FadeTransition(
+                          opacity: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+                          child: child,
+                        ),
                       );
                     },
                   ),

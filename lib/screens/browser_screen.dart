@@ -10,6 +10,7 @@ import '../models/browser_item.dart';
 import '../models/browser_settings.dart';
 import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
+import '../services/album_folder_cover_service.dart';
 import '../services/app_database.dart';
 import '../services/audio_loudness_service.dart';
 import '../services/media_history_service.dart';
@@ -138,7 +139,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
   VoidCallback? _dismissUnsupportedTip;
 
   String get _dirScrollKey =>
-      '${widget.sourceType.name}:${_activeSmbServer?.id ?? ''}:${_activeSmbServer?.share ?? ''}:$_currentPath';
+      AlbumFolderCoverService.buildDirKey(
+        sourceType: widget.sourceType,
+        smbServerId: _activeSmbServer?.id,
+        smbShare: _activeSmbServer?.share,
+        path: _currentPath,
+      );
+
+  String? _folderKeyForItem(BrowserItem item) {
+    if (!item.isDirectory) return null;
+    return AlbumFolderCoverService.buildDirKey(
+      sourceType: item.sourceType,
+      smbServerId: item.smbServerId ?? _activeSmbServer?.id,
+      smbShare: _activeSmbServer?.share,
+      path: item.path,
+    );
+  }
 
   void _saveCurrentScroll({String? keyOverride}) {
     final key = keyOverride ?? _dirScrollKey;
@@ -188,6 +204,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         _savedScrollOffsets[_dirScrollKey] = initCtrl.offset;
       }
     });
+    unawaited(AlbumFolderCoverService.instance.ensureInitialized());
     _loadBrowserSettings();
     _loadDirectory();
   }
@@ -272,6 +289,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _sortItems(loaded);
       if (isRefresh) {
         await ThumbnailService.instance.clearBrokenForItems(loaded);
+        if (resolvedViewMode == _ViewMode.album) {
+          unawaited(
+            AlbumFolderCoverService.instance.refreshOnManualPull(
+              dirKey: _dirScrollKey,
+              items: loaded,
+              isAlbumView: true,
+            ),
+          );
+        }
       }
       if (mounted) {
         final targetKey = _dirScrollKey;
@@ -697,6 +723,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<bool> _handleBack() async {
     if (_history.isNotEmpty) {
+      if (!_loading) {
+        unawaited(
+          AlbumFolderCoverService.instance.maybeUpdateOnExit(
+            dirKey: _dirScrollKey,
+            items: _items,
+            isAlbumView: _viewMode == _ViewMode.album,
+          ),
+        );
+      }
       _saveCurrentScroll();
       _navDir = -1;
       final prev = _history.removeLast();
@@ -717,6 +752,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
           _handleBack();
+        } else if (!_loading) {
+          unawaited(
+            AlbumFolderCoverService.instance.maybeUpdateOnExit(
+              dirKey: _dirScrollKey,
+              items: _items,
+              isAlbumView: _viewMode == _ViewMode.album,
+            ),
+          );
         }
       },
       child: Scaffold(
@@ -761,6 +804,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 _savedViewModes[key] = next;
                 setState(() => _viewMode = next);
                 unawaited(AppDatabase.instance.setKv('dir_view_$key', next.name));
+                unawaited(
+                  AlbumFolderCoverService.instance.setFolderCoverEnabled(
+                    key,
+                    enabled: next == _ViewMode.album,
+                  ),
+                );
               },
             ),
             PopupMenuButton<String>(
@@ -1410,6 +1459,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 isHighlighted: _isItemHighlighted(_items[i]),
                 browserSettings: _browserSettings,
                 albumMode: true,
+                folderKey: _folderKeyForItem(_items[i]),
                 onTap: () => _openItem(_items[i]),
                 onLongPress: () => _onItemLongPress(_items[i]),
               ),
@@ -1431,6 +1481,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 refreshNonce: _refreshNonce,
                 isHighlighted: _isItemHighlighted(_items[i]),
                 isBookshelf: true,
+                folderKey: _folderKeyForItem(_items[i]),
                 onTap: () => _openItem(_items[i]),
                 onLongPress: () => _onItemLongPress(_items[i]),
               ),
@@ -1452,6 +1503,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     refreshNonce: _refreshNonce,
                     isHighlighted: _isItemHighlighted(_items[i]),
                     isBookshelf: false,
+                    folderKey: _folderKeyForItem(_items[i]),
                     onTap: () => _openItem(_items[i]),
                     onLongPress: () => _onItemLongPress(_items[i]),
                   ),
@@ -1466,6 +1518,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     refreshNonce: _refreshNonce,
                     isHighlighted: _isItemHighlighted(_items[i]),
                     browserSettings: _browserSettings,
+                    folderKey: _folderKeyForItem(_items[i]),
                     onTap: () => _openItem(_items[i]),
                     onLongPress: () => _onItemLongPress(_items[i]),
                   ),
