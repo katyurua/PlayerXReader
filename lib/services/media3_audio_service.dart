@@ -371,4 +371,107 @@ class Media3AudioService {
     _bufferingCtrl.add(false);
     await _channel.invokeMethod('release');
   }
+
+  Future<({
+    bool supported,
+    bool enabled,
+    int minBandLevelMb,
+    int maxBandLevelMb,
+    List<({int index, int centerFreqHz, int levelMb})> bands,
+    List<String> presets,
+  })> _parseEqInfo(dynamic raw) async {
+    if (raw is! Map) {
+      return (
+        supported: false,
+        enabled: false,
+        minBandLevelMb: -1500,
+        maxBandLevelMb: 1500,
+        bands: <({int index, int centerFreqHz, int levelMb})>[],
+        presets: <String>[],
+      );
+    }
+    final bandsRaw = raw['bands'];
+    final bands = <({int index, int centerFreqHz, int levelMb})>[];
+    if (bandsRaw is List) {
+      for (final b in bandsRaw) {
+        if (b is Map) {
+          bands.add((
+            index: (b['index'] as num?)?.toInt() ?? 0,
+            centerFreqHz: (b['centerFreqHz'] as num?)?.toInt() ?? 0,
+            levelMb: (b['levelMb'] as num?)?.toInt() ?? 0,
+          ));
+        }
+      }
+    }
+    final presetsRaw = raw['presets'];
+    final presets = <String>[
+      if (presetsRaw is List)
+        for (final p in presetsRaw) p.toString(),
+    ];
+    return (
+      supported: raw['supported'] == true,
+      enabled: raw['enabled'] == true,
+      minBandLevelMb: (raw['minBandLevelMb'] as num?)?.toInt() ?? -1500,
+      maxBandLevelMb: (raw['maxBandLevelMb'] as num?)?.toInt() ?? 1500,
+      bands: bands,
+      presets: presets,
+    );
+  }
+
+  Future<({
+    bool supported,
+    bool enabled,
+    int minBandLevelMb,
+    int maxBandLevelMb,
+    List<({int index, int centerFreqHz, int levelMb})> bands,
+    List<String> presets,
+  })> getEqualizerInfo() async {
+    if (!Platform.isAndroid) return _parseEqInfo(null);
+    _ensureInit();
+    final res = await _channel.invokeMethod('getEqualizerInfo');
+    return _parseEqInfo(res);
+  }
+
+  Future<void> setEqualizerEnabled(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    _ensureInit();
+    await _channel.invokeMethod('setEqualizerEnabled', enabled);
+  }
+
+  Future<void> setEqualizerBandLevel(int band, int levelMb) async {
+    if (!Platform.isAndroid) return;
+    _ensureInit();
+    await _channel.invokeMethod(
+      'setEqualizerBandLevel',
+      {'band': band, 'levelMb': levelMb},
+    );
+  }
+
+  Future<({
+    bool supported,
+    bool enabled,
+    int minBandLevelMb,
+    int maxBandLevelMb,
+    List<({int index, int centerFreqHz, int levelMb})> bands,
+    List<String> presets,
+  })> setEqualizerPreset(int presetIndex) async {
+    if (!Platform.isAndroid) return _parseEqInfo(null);
+    _ensureInit();
+    final res = await _channel.invokeMethod('setEqualizerPreset', presetIndex);
+    return _parseEqInfo(res);
+  }
+
+  Future<({
+    bool supported,
+    bool enabled,
+    int minBandLevelMb,
+    int maxBandLevelMb,
+    List<({int index, int centerFreqHz, int levelMb})> bands,
+    List<String> presets,
+  })> resetEqualizer() async {
+    if (!Platform.isAndroid) return _parseEqInfo(null);
+    _ensureInit();
+    final res = await _channel.invokeMethod('resetEqualizer');
+    return _parseEqInfo(res);
+  }
 }

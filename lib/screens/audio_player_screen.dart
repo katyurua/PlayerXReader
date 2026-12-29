@@ -19,6 +19,7 @@ import '../services/mini_audio_player_service.dart';
 import '../services/playlist_controller.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
+import '../widgets/audio_equalizer_sheet.dart';
 import '../widgets/audio_player_view.dart';
 import '../widgets/audio_signal_path_sheet.dart';
 import '../widgets/netease_lyric_picker_sheet.dart';
@@ -1120,6 +1121,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
           onOpenPlaylist: _showPlaylistSheet,
           onPickLyrics: _showLyricsSheet,
           onOpenSettings: _showAppearanceSheet,
+          onOpenEqualizer: () => unawaited(AudioEqualizerSheet.show(context)),
           onOpenAudioInfo: () => unawaited(
             showAudioSignalPathSheet(
               context,

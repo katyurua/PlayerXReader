@@ -37,6 +37,7 @@ class AudioPlayerView extends StatefulWidget {
   final VoidCallback? onPickLyrics;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenAudioInfo;
+  final VoidCallback? onOpenEqualizer;
   final double lyricsFontSize;
   final double lyricsLineHeight;
   final double lyricsLetterSpacing;
@@ -72,6 +73,7 @@ class AudioPlayerView extends StatefulWidget {
     this.onPickLyrics,
     this.onOpenSettings,
     this.onOpenAudioInfo,
+    this.onOpenEqualizer,
     this.lyricsFontSize = 25.0,
     this.lyricsLineHeight = 1.28,
     this.lyricsLetterSpacing = -0.2,
@@ -740,6 +742,15 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
           )
         : null;
 
+    final eqBtn = widget.onOpenEqualizer != null
+        ? IconButton(
+            onPressed: widget.onOpenEqualizer,
+            icon: const Icon(Icons.equalizer_rounded, color: Colors.white),
+            iconSize: 21,
+            tooltip: '均衡器 (EQ)',
+          )
+        : null;
+
     final audioInfoBtn = widget.onOpenAudioInfo != null
         ? IconButton(
             onPressed: widget.onOpenAudioInfo,
@@ -764,6 +775,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
         children: [
           toggleBtn,
           if (pickLyricsBtn != null) pickLyricsBtn,
+          if (eqBtn != null) eqBtn,
           if (audioInfoBtn != null) audioInfoBtn,
           if (settingsBtn != null) settingsBtn,
         ],
@@ -776,6 +788,10 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
         if (pickLyricsBtn != null) ...[
           const SizedBox(width: 4),
           pickLyricsBtn,
+        ],
+        if (eqBtn != null) ...[
+          const SizedBox(width: 4),
+          eqBtn,
         ],
         if (audioInfoBtn != null) ...[
           const SizedBox(width: 4),

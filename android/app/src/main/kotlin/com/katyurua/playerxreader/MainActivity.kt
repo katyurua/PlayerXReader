@@ -1,6 +1,11 @@
 package com.katyurua.playerxreader
 
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.util.Rational
+import android.view.KeyEvent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -11,10 +16,15 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.katyurua.playerxreader/bg_playback"
+        private const val PIP_CHANNEL = "com.katyurua.playerxreader/pip"
+        private const val VOLUME_KEY_CHANNEL = "com.katyurua.playerxreader/volume_keys"
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
+    private var pipChannel: MethodChannel? = null
+    private var volumeKeyChannel: MethodChannel? = null
+    private var interceptVolumeKeys: Boolean = false
     private var comicDownscaleHandler: ComicDownscaleHandler? = null
     private var nativeSmbAvioHandler: NativeSmbAvioHandler? = null
     private var nativeHttpProxyHandler: NativeHttpProxyHandler? = null
@@ -37,6 +47,54 @@ class MainActivity : FlutterActivity() {
             applicationContext,
             flutterEngine.dartExecutor.binaryMessenger,
         )
+
+        val pChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PIP_CHANNEL)
+        pipChannel = pChannel
+        pChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isSupported" -> {
+                    val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                    result.success(supported)
+                }
+                "enterPip" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                    ) {
+                        try {
+                            val args = call.arguments as? Map<*, *>
+                            val w = (args?.get("width") as? Number)?.toInt() ?: 16
+                            val h = (args?.get("height") as? Number)?.toInt() ?: 9
+                            val rawRatio = if (h > 0) w.toFloat() / h.toFloat() else (16f / 9f)
+                            val clamped = rawRatio.coerceIn(0.42f, 2.38f)
+                            val num = (clamped * 100).toInt().coerceAtLeast(1)
+                            val params = PictureInPictureParams.Builder()
+                                .setAspectRatio(Rational(num, 100))
+                                .build()
+                            result.success(enterPictureInPictureMode(params))
+                        } catch (e: Throwable) {
+                            result.success(false)
+                        }
+                    } else {
+                        result.success(false)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val vChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VOLUME_KEY_CHANNEL)
+        volumeKeyChannel = vChannel
+        vChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setIntercept" -> {
+                    interceptVolumeKeys = (call.arguments as? Boolean) ?: false
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
 
@@ -128,6 +186,30 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        mainHandler.post {
+            pipChannel?.invokeMethod("onPipModeChanged", isInPictureInPictureMode)
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (interceptVolumeKeys &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            val dir = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) "up" else "down"
+            mainHandler.post {
+                volumeKeyChannel?.invokeMethod("onVolumeKey", dir)
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onDestroy() {
         PlaybackForegroundService.onMediaCommand = null
         PlaybackForegroundService.onDebugLog = null
@@ -144,6 +226,11 @@ class MainActivity : FlutterActivity() {
         musicCacheNativeHandler = null
         nativeSmbAvioHandler?.dispose()
         nativeSmbAvioHandler = null
+        pipChannel?.setMethodCallHandler(null)
+        pipChannel = null
+        volumeKeyChannel?.setMethodCallHandler(null)
+        volumeKeyChannel = null
+        interceptVolumeKeys = false
         methodChannel?.setMethodCallHandler(null)
         methodChannel = null
         super.onDestroy()

@@ -96,6 +96,7 @@ class _DirSortConfig {
 }
 
 enum _ViewMode { list, grid, bookshelf, album }
+enum _TypeFilter { all, folder, video, audio, comic, image }
 
 class BrowserScreen extends StatefulWidget {
   final String title;
@@ -125,6 +126,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   int _navDir = 1;
   String? _error;
   _ViewMode _viewMode = _ViewMode.list;
+  bool _searchOpen = false;
+  String _searchQuery = '';
+  _TypeFilter _typeFilter = _TypeFilter.all;
+  final TextEditingController _searchCtrl = TextEditingController();
   BrowserSettings _browserSettings = const BrowserSettings();
   _DirSortConfig _sortConfig = const _DirSortConfig();
   static final Map<String, _DirSortConfig> _savedSortConfigs = {};
@@ -213,6 +218,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void dispose() {
     _dismissUnsupportedTip?.call();
     _saveCurrentScroll();
+    _searchCtrl.dispose();
     _scrollController.dispose();
     for (final c in _retiredControllers) {
       c.dispose();
@@ -462,6 +468,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         );
         _currentPath = '';
       } else {
+        _resetSearchFilter();
         _currentPath = item.path;
       }
       _rotateScrollControllerFor(_dirScrollKey);
@@ -735,6 +742,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _saveCurrentScroll();
       _navDir = -1;
       final prev = _history.removeLast();
+      _resetSearchFilter();
       _currentPath = prev.path;
       _activeSmbServer = prev.server;
       _rotateScrollControllerFor(_dirScrollKey);
@@ -780,6 +788,23 @@ class _BrowserScreenState extends State<BrowserScreen> {
             ],
           ),
           actions: [
+            IconButton(
+              icon: Icon(
+                _searchOpen || _searchQuery.isNotEmpty || _typeFilter != _TypeFilter.all
+                    ? Icons.search_off_rounded
+                    : Icons.search_rounded,
+              ),
+              tooltip: '筛选当前目录',
+              onPressed: () {
+                setState(() {
+                  if (_searchOpen) {
+                    _resetSearchFilter();
+                  } else {
+                    _searchOpen = true;
+                  }
+                });
+              },
+            ),
             IconButton(
               icon: Icon(
                 _viewMode == _ViewMode.list
@@ -1400,6 +1425,107 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
+  List<BrowserItem> get _displayItems {
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isEmpty && _typeFilter == _TypeFilter.all) return _items;
+    return _items.where((item) {
+      if (q.isNotEmpty && !item.name.toLowerCase().contains(q)) {
+        return false;
+      }
+      switch (_typeFilter) {
+        case _TypeFilter.all:
+          return true;
+        case _TypeFilter.folder:
+          return item.isDirectory;
+        case _TypeFilter.video:
+          return item.isVideo;
+        case _TypeFilter.audio:
+          return item.isAudio;
+        case _TypeFilter.comic:
+          return item.isComic;
+        case _TypeFilter.image:
+          return item.isImage;
+      }
+    }).toList(growable: false);
+  }
+
+  void _resetSearchFilter() {
+    if (!_searchOpen && _searchQuery.isEmpty && _typeFilter == _TypeFilter.all) {
+      return;
+    }
+    _searchCtrl.clear();
+    _searchOpen = false;
+    _searchQuery = '';
+    _typeFilter = _TypeFilter.all;
+  }
+
+  Widget _buildFilterBar() {
+    if (!_searchOpen && _typeFilter == _TypeFilter.all && _searchQuery.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    const labels = [
+      (_TypeFilter.all, '全部'),
+      (_TypeFilter.folder, '文件夹'),
+      (_TypeFilter.video, '视频'),
+      (_TypeFilter.audio, '音频'),
+      (_TypeFilter.comic, '漫画'),
+      (_TypeFilter.image, '图片'),
+    ];
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_searchOpen)
+              TextField(
+                controller: _searchCtrl,
+                autofocus: true,
+                onChanged: (v) => setState(() => _searchQuery = v),
+                decoration: InputDecoration(
+                  hintText: '筛选当前目录文件名…',
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  suffixIcon: _searchQuery.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                        ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 32,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: labels.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (_, i) {
+                  final entry = labels[i];
+                  final selected = _typeFilter == entry.$1;
+                  return ChoiceChip(
+                    label: Text(entry.$2, style: const TextStyle(fontSize: 12)),
+                    selected: selected,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _typeFilter = entry.$1),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildBody() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
@@ -1438,6 +1564,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
 
     final activeCtrl = _scrollController;
+    final displayItems = _displayItems;
+    if (displayItems.isEmpty) {
+      return Center(
+        child: Text('当前筛选条件下没有匹配项'),
+      );
+    }
+
     return RefreshIndicator(
       onRefresh: () => _loadDirectory(isRefresh: true),
       child: Scrollbar(
@@ -1451,17 +1584,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
           ? ListView.separated(
               controller: activeCtrl,
               physics: const AlwaysScrollableScrollPhysics(),
-              itemCount: _items.length,
+              itemCount: displayItems.length,
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (_, i) => BrowserListItemTile(
-                item: _items[i],
+                item: displayItems[i],
                 refreshNonce: _refreshNonce,
-                isHighlighted: _isItemHighlighted(_items[i]),
+                isHighlighted: _isItemHighlighted(displayItems[i]),
                 browserSettings: _browserSettings,
                 albumMode: true,
-                folderKey: _folderKeyForItem(_items[i]),
-                onTap: () => _openItem(_items[i]),
-                onLongPress: () => _onItemLongPress(_items[i]),
+                folderKey: _folderKeyForItem(displayItems[i]),
+                onTap: () => _openItem(displayItems[i]),
+                onLongPress: () => _onItemLongPress(displayItems[i]),
               ),
             )
           : _viewMode == _ViewMode.bookshelf
@@ -1475,15 +1608,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 mainAxisSpacing: 8,
                 childAspectRatio: 0.54,
               ),
-              itemCount: _items.length,
+              itemCount: displayItems.length,
               itemBuilder: (_, i) => BrowserGridItemCard(
-                item: _items[i],
+                item: displayItems[i],
                 refreshNonce: _refreshNonce,
-                isHighlighted: _isItemHighlighted(_items[i]),
+                isHighlighted: _isItemHighlighted(displayItems[i]),
                 isBookshelf: true,
-                folderKey: _folderKeyForItem(_items[i]),
-                onTap: () => _openItem(_items[i]),
-                onLongPress: () => _onItemLongPress(_items[i]),
+                folderKey: _folderKeyForItem(displayItems[i]),
+                onTap: () => _openItem(displayItems[i]),
+                onLongPress: () => _onItemLongPress(displayItems[i]),
               ),
             )
           : _viewMode == _ViewMode.grid
@@ -1497,30 +1630,30 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     mainAxisSpacing: 8,
                     childAspectRatio: 1.02,
                   ),
-                  itemCount: _items.length,
+                  itemCount: displayItems.length,
                   itemBuilder: (_, i) => BrowserGridItemCard(
-                    item: _items[i],
+                    item: displayItems[i],
                     refreshNonce: _refreshNonce,
-                    isHighlighted: _isItemHighlighted(_items[i]),
+                    isHighlighted: _isItemHighlighted(displayItems[i]),
                     isBookshelf: false,
-                    folderKey: _folderKeyForItem(_items[i]),
-                    onTap: () => _openItem(_items[i]),
-                    onLongPress: () => _onItemLongPress(_items[i]),
+                    folderKey: _folderKeyForItem(displayItems[i]),
+                    onTap: () => _openItem(displayItems[i]),
+                    onLongPress: () => _onItemLongPress(displayItems[i]),
                   ),
                 )
               : ListView.separated(
                   controller: activeCtrl,
                   physics: const AlwaysScrollableScrollPhysics(),
-                  itemCount: _items.length,
+                  itemCount: displayItems.length,
                   separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (_, i) => BrowserListItemTile(
-                    item: _items[i],
+                    item: displayItems[i],
                     refreshNonce: _refreshNonce,
-                    isHighlighted: _isItemHighlighted(_items[i]),
+                    isHighlighted: _isItemHighlighted(displayItems[i]),
                     browserSettings: _browserSettings,
-                    folderKey: _folderKeyForItem(_items[i]),
-                    onTap: () => _openItem(_items[i]),
-                    onLongPress: () => _onItemLongPress(_items[i]),
+                    folderKey: _folderKeyForItem(displayItems[i]),
+                    onTap: () => _openItem(displayItems[i]),
+                    onLongPress: () => _onItemLongPress(displayItems[i]),
                   ),
                 ),
       ),

@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import '../services/app_database.dart';
 import '../l10n/l10n_ext.dart';
@@ -58,6 +61,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   final TransformationController _transformCtrl = TransformationController();
   PageController? _pageController;
 
+  static const MethodChannel _volumeKeyChannel =
+      MethodChannel('com.katyurua.playerxreader/volume_keys');
+  bool _volumeKeyPageTurn = false;
+  double _eyeCareOpacity = 0.0; // 0.0 ~ 0.45 暖色护眼遮罩强度
+  List<int> _bookmarks = [];
+
   BrowserItem get _currentComic => widget.comics[_comicIndex];
 
   bool get _useWebViewStrip =>
@@ -76,6 +85,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         setState(() => _isZoomed = zoomed);
       }
     });
+    _volumeKeyChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onVolumeKey' && mounted && _volumeKeyPageTurn) {
+        if (call.arguments == 'up') {
+          _prevPage();
+        } else if (call.arguments == 'down') {
+          _nextPage();
+        }
+      }
+    });
     _initAndLoad();
   }
 
@@ -90,8 +108,194 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         }
       }
     }
+    final savedVol = await AppDatabase.instance.getKv('comic_volume_key_turn_v1');
+    _volumeKeyPageTurn = savedVol == '1';
+    final savedEye = await AppDatabase.instance.getKv('comic_eye_care_opacity_v1');
+    if (savedEye != null) {
+      _eyeCareOpacity = (double.tryParse(savedEye) ?? 0.0).clamp(0.0, 0.45);
+    }
+    unawaited(_volumeKeyChannel.invokeMethod('setIntercept', _volumeKeyPageTurn));
+    await _loadBookmarks();
     ComicDownscaleService.instance.syncConfig(_settings);
     await _loadComic();
+  }
+
+
+  String get _bookmarksKvKey => 'comic_bookmarks_${_currentComic.cacheKey}';
+
+  Future<void> _loadBookmarks() async {
+    try {
+      final raw = await AppDatabase.instance.getKv(_bookmarksKvKey);
+      if (raw != null && raw.isNotEmpty) {
+        final list = (jsonDecode(raw) as List)
+            .map((e) => (e as num).toInt())
+            .toSet()
+            .toList()
+          ..sort();
+        if (mounted) {
+          setState(() => _bookmarks = list);
+        } else {
+          _bookmarks = list;
+        }
+        return;
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _bookmarks = []);
+  }
+
+  Future<void> _saveBookmarks() async {
+    await AppDatabase.instance.setKv(_bookmarksKvKey, jsonEncode(_bookmarks));
+  }
+
+  Future<void> _toggleBookmarkCurrentPage() async {
+    final p = _currentPage;
+    setState(() {
+      if (_bookmarks.contains(p)) {
+        _bookmarks.remove(p);
+      } else {
+        _bookmarks.add(p);
+        _bookmarks.sort();
+      }
+    });
+    await _saveBookmarks();
+    if (!mounted) return;
+    final added = _bookmarks.contains(p);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(milliseconds: 900),
+        content: Text(added ? '已添加第 ${p + 1} 页书签' : '已移除第 ${p + 1} 页书签'),
+      ),
+    );
+  }
+
+  void _showBookmarksAndComfortSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF181A24),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '阅读辅助与书签',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('音量键翻页', style: TextStyle(color: Colors.white)),
+                  subtitle: const Text(
+                    '音量+ 上一页，音量- 下一页',
+                    style: TextStyle(color: Colors.white60, fontSize: 12),
+                  ),
+                  value: _volumeKeyPageTurn,
+                  onChanged: (v) {
+                    setModal(() {});
+                    setState(() => _volumeKeyPageTurn = v);
+                    unawaited(AppDatabase.instance.setKv('comic_volume_key_turn_v1', v ? '1' : '0'));
+                    unawaited(_volumeKeyChannel.invokeMethod('setIntercept', v));
+                  },
+                ),
+                Row(
+                  children: [
+                    const Text('护眼暖色遮罩', style: TextStyle(color: Colors.white)),
+                    const Spacer(),
+                    Text(
+                      '${(_eyeCareOpacity / 0.45 * 100).round()}%',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: _eyeCareOpacity,
+                  min: 0.0,
+                  max: 0.45,
+                  onChanged: (v) {
+                    setModal(() {});
+                    setState(() => _eyeCareOpacity = v);
+                  },
+                  onChangeEnd: (v) => unawaited(
+                    AppDatabase.instance.setKv(
+                      'comic_eye_care_opacity_v1',
+                      v.toStringAsFixed(3),
+                    ),
+                  ),
+                ),
+                const Divider(color: Colors.white12),
+                Row(
+                  children: [
+                    const Text(
+                      '书签列表',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () async {
+                        await _toggleBookmarkCurrentPage();
+                        setModal(() {});
+                      },
+                      icon: Icon(
+                        _bookmarks.contains(_currentPage)
+                            ? Icons.bookmark_remove_outlined
+                            : Icons.bookmark_add_outlined,
+                        size: 18,
+                      ),
+                      label: Text(
+                        _bookmarks.contains(_currentPage) ? '移除当前页' : '添加当前页',
+                      ),
+                    ),
+                  ],
+                ),
+                if (_bookmarks.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text('暂无书签', style: TextStyle(color: Colors.white54)),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _bookmarks.length,
+                      itemBuilder: (_, i) {
+                        final page = _bookmarks[i];
+                        return ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.bookmark_rounded, color: Color(0xFFFFC857), size: 18),
+                          title: Text('第 ${page + 1} 页', style: const TextStyle(color: Colors.white)),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline, color: Colors.white54, size: 18),
+                            onPressed: () async {
+                              setState(() => _bookmarks.remove(page));
+                              setModal(() {});
+                              await _saveBookmarks();
+                            },
+                          ),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _jumpToPage(page);
+                          },
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _teardownWebSession() {
@@ -628,6 +832,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     if (PaintingBinding.instance.imageCache.currentSizeBytes > 32 * 1024 * 1024) {
       PaintingBinding.instance.imageCache.clear();
     }
+    unawaited(_volumeKeyChannel.invokeMethod('setIntercept', false));
+    _volumeKeyChannel.setMethodCallHandler(null);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -774,6 +980,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
           if (_settings.downscaleDebug)
             const ComicDownscaleDebugOverlay(),
 
+          if (_eyeCareOpacity > 0.005)
+            IgnorePointer(
+              child: Container(
+                color: const Color(0xFFFFB74D).withValues(alpha: _eyeCareOpacity),
+              ),
+            ),
+
           if (_showControls)
             SafeArea(
               child: Column(
@@ -805,6 +1018,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                           ),
                           tooltip: context.l10n.slideshowTooltip,
                           onPressed: _toggleSlideshow,
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            _bookmarks.contains(_currentPage)
+                                ? Icons.bookmark_rounded
+                                : Icons.bookmark_border_rounded,
+                            color: _bookmarks.contains(_currentPage)
+                                ? const Color(0xFFFFC857)
+                                : Colors.white,
+                          ),
+                          tooltip: '书签与护眼/音量键翻页',
+                          onPressed: _showBookmarksAndComfortSheet,
                         ),
                         IconButton(
                           icon: const Icon(Icons.tune_rounded, color: Colors.white),
@@ -888,6 +1113,75 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                                     ),
                                   ],
                                 ),
+                                SizedBox(
+                                  height: 44,
+                                  child: ListView.separated(
+                                    scrollDirection: Axis.horizontal,
+                                    itemCount: _totalPages,
+                                    separatorBuilder: (_, __) => const SizedBox(width: 6),
+                                    itemBuilder: (_, idx) {
+                                      final isCur = idx == pageVal;
+                                      final isBm = _bookmarks.contains(idx);
+                                      final isLocalImg = widget.isImageGallery &&
+                                          idx < widget.comics.length &&
+                                          widget.comics[idx].sourceType == MediaSourceType.local;
+                                      return InkWell(
+                                        borderRadius: BorderRadius.circular(6),
+                                        onTap: () => _jumpToPage(idx),
+                                        child: Container(
+                                          width: 38,
+                                          decoration: BoxDecoration(
+                                            color: isCur
+                                                ? const Color(0xFF4F8EF7)
+                                                : Colors.white.withValues(alpha: 0.14),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: isBm
+                                                ? Border.all(
+                                                    color: const Color(0xFFFFC857),
+                                                    width: 1.5,
+                                                  )
+                                                : null,
+                                          ),
+                                          clipBehavior: Clip.antiAlias,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              if (isLocalImg)
+                                                Image.file(
+                                                  File(widget.comics[idx].path),
+                                                  fit: BoxFit.cover,
+                                                  cacheWidth: 64,
+                                                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                                                ),
+                                              Center(
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                                                  decoration: BoxDecoration(
+                                                    color: isLocalImg
+                                                        ? Colors.black54
+                                                        : Colors.transparent,
+                                                    borderRadius: BorderRadius.circular(3),
+                                                  ),
+                                                  child: Text(
+                                                    '${idx + 1}',
+                                                    style: TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 11,
+                                                      fontWeight: isCur
+                                                          ? FontWeight.w700
+                                                          : FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [

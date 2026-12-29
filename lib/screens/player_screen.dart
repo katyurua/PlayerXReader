@@ -77,6 +77,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   late final PlaylistController _playlistCtrl;
   DateTime _lastBgProgressSync = DateTime.fromMillisecondsSinceEpoch(0);
   double _subtitleDelaySec = 0.0;
+  static const MethodChannel _pipChannel = MethodChannel('com.katyurua.playerxreader/pip');
+  bool _isInPipMode = false;
   List<BrowserItem> _externalSubtitles = [];
   String? _activeExternalSubKey;
   bool _isSpeedLocked = false;
@@ -157,6 +159,15 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
     WidgetsBinding.instance.addObserver(this);
     _bindBackgroundCommands();
+    _pipChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onPipModeChanged' && mounted) {
+        final inPip = call.arguments == true;
+        setState(() {
+          _isInPipMode = inPip;
+          if (inPip) _showControls = false;
+        });
+      }
+    });
     _enterSavedFullscreenOrientation();
     _initBrightness();
     _bindStreams();
@@ -527,6 +538,29 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     await _applySubtitleDelay(delay, persist: false);
   }
 
+  Future<void> _enterPipMode() async {
+    _hideTimer?.cancel();
+    setState(() => _showControls = false);
+    final w = _player.state.width ?? 16;
+    final h = _player.state.height ?? 9;
+    try {
+      final ok = await _pipChannel.invokeMethod<bool>(
+        'enterPip',
+        {'width': w > 0 ? w : 16, 'height': h > 0 ? h : 9},
+      );
+      AppLogger.instance.log('PLAYER', '请求进入画中画模式: ok=$ok (${w}x$h)');
+      if (ok != true && mounted) {
+        setState(() => _showControls = true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('当前设备或状态不支持画中画')),
+        );
+      }
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '进入画中画失败: $e');
+      if (mounted) setState(() => _showControls = true);
+    }
+  }
+
   void _openSubtitleDelaySheet() {
     _hideTimer?.cancel();
     SubtitleDelaySheet.show(
@@ -856,7 +890,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     setState(() {
       _showControls = !_showControls;
     });
-    if (_showControls) {
+    if (_showControls && !_isInPipMode) {
       _resetHideTimer();
     } else {
       _hideTimer?.cancel();
@@ -1199,6 +1233,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   @override
   void dispose() {
+    _pipChannel.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     unawaited(SeekPreviewService.instance.stopAndClear());
     if (!_handedOffToMini) {
@@ -1587,7 +1622,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             ),
 
           // Top & Bottom bars only (middle remains transparent to GestureDetector!)
-          if (_showControls)
+          if (_showControls && !_isInPipMode)
             SafeArea(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1653,6 +1688,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                 color: Colors.white),
                             tooltip: context.l10n.tracksAndSubtitles,
                             onPressed: _showTracksSheet,
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.picture_in_picture_alt_rounded,
+                                color: Colors.white),
+                            tooltip: '画中画',
+                            onPressed: _enterPipMode,
                           ),
                           IconButton(
                             icon: const Icon(Icons.aspect_ratio,

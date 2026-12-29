@@ -1,6 +1,7 @@
 package com.katyurua.playerxreader
 
 import android.content.Context
+import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Handler
@@ -58,6 +59,9 @@ class Media3AudioHandler(
     private var player: ExoPlayer? = null
     private var primaryListener: Player.Listener? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var equalizer: Equalizer? = null
+    private var eqEnabled: Boolean = false
+    private val eqBandLevelsMb = mutableMapOf<Int, Int>()
     private var activeGainDb: Float = 0f
     private var activeFadeFactor: Float = 1f
     private var activeMediaId: String? = null
@@ -317,9 +321,88 @@ class Media3AudioHandler(
         }
     }
 
+    private fun releaseEqualizer(eq: Equalizer?) {
+        if (eq == null) return
+        try {
+            eq.release()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun createEqualizerForSession(sessionId: Int): Equalizer? {
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return null
+        return try {
+            Equalizer(0, sessionId).apply {
+                val range = bandLevelRange
+                val minMb = range[0].toInt()
+                val maxMb = range[1].toInt()
+                val n = numberOfBands.toInt()
+                for (i in 0 until n) {
+                    val saved = eqBandLevelsMb[i]
+                    if (saved != null) {
+                        setBandLevel(i.toShort(), saved.coerceIn(minMb, maxMb).toShort())
+                    }
+                }
+                enabled = eqEnabled
+            }
+        } catch (e: Throwable) {
+            logMsg("Equalizer init failed (sessionId=$sessionId): ${e.message}")
+            null
+        }
+    }
+
+    private fun buildEqualizerInfo(): Map<String, Any?> {
+        val eq = equalizer
+        if (eq == null) {
+            return mapOf(
+                "supported" to false,
+                "enabled" to eqEnabled,
+                "minBandLevelMb" to -1500,
+                "maxBandLevelMb" to 1500,
+                "bands" to emptyList<Map<String, Any>>(),
+                "presets" to emptyList<String>(),
+            )
+        }
+        return try {
+            val range = eq.bandLevelRange
+            val n = eq.numberOfBands.toInt()
+            val bands = (0 until n).map { i ->
+                mapOf(
+                    "index" to i,
+                    "centerFreqHz" to (eq.getCenterFreq(i.toShort()) / 1000),
+                    "levelMb" to eq.getBandLevel(i.toShort()).toInt(),
+                )
+            }
+            val presetCount = eq.numberOfPresets.toInt()
+            val presets = (0 until presetCount).map { i ->
+                eq.getPresetName(i.toShort()) ?: "Preset $i"
+            }
+            mapOf(
+                "supported" to true,
+                "enabled" to eqEnabled,
+                "minBandLevelMb" to range[0].toInt(),
+                "maxBandLevelMb" to range[1].toInt(),
+                "bands" to bands,
+                "presets" to presets,
+            )
+        } catch (e: Throwable) {
+            logMsg("buildEqualizerInfo failed: ${e.message}")
+            mapOf(
+                "supported" to false,
+                "enabled" to eqEnabled,
+                "minBandLevelMb" to -1500,
+                "maxBandLevelMb" to 1500,
+                "bands" to emptyList<Map<String, Any>>(),
+                "presets" to emptyList<String>(),
+            )
+        }
+    }
+
     private fun rebindPrimaryEnhancer(sessionId: Int) {
         releaseEnhancer(loudnessEnhancer)
         loudnessEnhancer = createEnhancerForSession(sessionId)
+        releaseEqualizer(equalizer)
+        equalizer = createEqualizerForSession(sessionId)
     }
 
     /**
@@ -874,6 +957,74 @@ class Media3AudioHandler(
                     result.success(null)
                 }
 
+                "getEqualizerInfo" -> {
+                    if (equalizer == null) {
+                        val sid = player?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+                        equalizer = createEqualizerForSession(sid)
+                    }
+                    result.success(buildEqualizerInfo())
+                }
+
+                "setEqualizerEnabled" -> {
+                    eqEnabled = (call.arguments as? Boolean) ?: false
+                    try {
+                        equalizer?.enabled = eqEnabled
+                    } catch (e: Throwable) {
+                        logMsg("setEqualizerEnabled failed: ${e.message}")
+                    }
+                    result.success(null)
+                }
+
+                "setEqualizerBandLevel" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val band = (args?.get("band") as? Number)?.toInt() ?: 0
+                    val levelMb = (args?.get("levelMb") as? Number)?.toInt() ?: 0
+                    eqBandLevelsMb[band] = levelMb
+                    try {
+                        equalizer?.let { eq ->
+                            val range = eq.bandLevelRange
+                            val clamped = levelMb.coerceIn(range[0].toInt(), range[1].toInt())
+                            eq.setBandLevel(band.toShort(), clamped.toShort())
+                        }
+                    } catch (e: Throwable) {
+                        logMsg("setEqualizerBandLevel failed: ${e.message}")
+                    }
+                    result.success(null)
+                }
+
+                "setEqualizerPreset" -> {
+                    val presetIdx = (call.arguments as? Number)?.toInt() ?: 0
+                    try {
+                        equalizer?.let { eq ->
+                            if (presetIdx in 0 until eq.numberOfPresets.toInt()) {
+                                eq.usePreset(presetIdx.toShort())
+                                eqBandLevelsMb.clear()
+                                for (i in 0 until eq.numberOfBands.toInt()) {
+                                    eqBandLevelsMb[i] = eq.getBandLevel(i.toShort()).toInt()
+                                }
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        logMsg("setEqualizerPreset failed: ${e.message}")
+                    }
+                    result.success(buildEqualizerInfo())
+                }
+
+                "resetEqualizer" -> {
+                    eqBandLevelsMb.clear()
+                    try {
+                        equalizer?.let { eq ->
+                            for (i in 0 until eq.numberOfBands.toInt()) {
+                                eq.setBandLevel(i.toShort(), 0.toShort())
+                                eqBandLevelsMb[i] = 0
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        logMsg("resetEqualizer failed: ${e.message}")
+                    }
+                    result.success(buildEqualizerInfo())
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -885,6 +1036,8 @@ class Media3AudioHandler(
         stopPlayPauseFade()
         releaseEnhancer(loudnessEnhancer)
         loudnessEnhancer = null
+        releaseEqualizer(equalizer)
+        equalizer = null
         primaryListener = null
         pendingNextUri = null
         pendingNextMediaId = null
