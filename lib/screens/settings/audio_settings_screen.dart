@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/playback_settings.dart';
 import '../../services/audio_loudness_service.dart';
 import '../../services/media3_audio_service.dart';
+import '../../services/mini_audio_player_service.dart';
 
 /// 独立音频设置页：与视频播放设置完全分离。
 /// 包含：音频后台播放、记忆进度、响度标准化、默认歌词排版。
@@ -35,6 +36,54 @@ class _AudioSettingsScreenState extends State<AudioSettingsScreen> {
   Future<void> _update(PlaybackSettings next) async {
     setState(() => _settings = next);
     await next.save();
+  }
+
+  Future<void> _syncLoudnessToActiveMedia3(PlaybackSettings next) async {
+    final activeItem = MiniAudioPlayerService.instance.state.value?.item;
+    final lastKey = AudioLoudnessService.instance.lastMedia3Applied.value?.cacheKey;
+    if (activeItem != null) {
+      final info = await AudioLoudnessService.instance.resolveForMedia3(
+        activeItem,
+        next,
+        triggerAutoScan: false,
+      );
+      await Media3AudioService.instance.setLoudnessGain(info.appliedGainDb);
+    } else if (lastKey != null && lastKey.isNotEmpty) {
+      final prev = AudioLoudnessService.instance.lastMedia3Applied.value;
+      if (!next.loudnessEnabled || next.loudnessMode == AudioLoudnessMode.off) {
+        AudioLoudnessService.instance.lastMedia3Applied.value = AudioLoudnessAppliedInfo(
+          cacheKey: lastKey,
+          enabled: false,
+          mode: next.loudnessMode,
+          targetLufs: next.loudnessTargetLufs,
+          source: 'off',
+        );
+        await Media3AudioService.instance.setLoudnessGain(0.0);
+      } else if (prev?.measuredLufs != null && prev?.truePeakDbtp != null) {
+        final measured = prev!.measuredLufs!;
+        final rawGain = next.loudnessTargetLufs - measured;
+        double applied = rawGain;
+        if (next.loudnessPreventClipping && prev.truePeakDbtp!.isFinite) {
+          final maxSafe = -prev.truePeakDbtp! - 1.0;
+          if (applied > maxSafe) applied = maxSafe;
+        }
+        applied = applied.clamp(-24.0, 18.0).toDouble();
+        AudioLoudnessService.instance.lastMedia3Applied.value = AudioLoudnessAppliedInfo(
+          cacheKey: lastKey,
+          enabled: true,
+          mode: next.loudnessMode,
+          targetLufs: next.loudnessTargetLufs,
+          measuredLufs: measured,
+          truePeakDbtp: prev.truePeakDbtp,
+          lra: prev.lra,
+          rawGainDb: rawGain,
+          appliedGainDb: applied,
+          clippingLimited: next.loudnessPreventClipping && (rawGain - applied).abs() > 0.05,
+          source: prev.source,
+        );
+        await Media3AudioService.instance.setLoudnessGain(applied);
+      }
+    }
   }
 
   Future<void> _pickIntOption({
@@ -177,8 +226,11 @@ class _AudioSettingsScreenState extends State<AudioSettingsScreen> {
                         title: const Text('音频响度标准化（不改原文件）'),
                         subtitle: const Text('读取 App 内置响度缓存，保持原始文件哈希不变'),
                         value: _settings.loudnessEnabled,
-                        onChanged: (v) =>
-                            _update(_settings.copyWith(loudnessEnabled: v)),
+                        onChanged: (v) async {
+                          final next = _settings.copyWith(loudnessEnabled: v);
+                          await _update(next);
+                          await _syncLoudnessToActiveMedia3(next);
+                        },
                       ),
                       if (_settings.loudnessEnabled) ...[
                         const Divider(height: 1),
@@ -211,8 +263,10 @@ class _AudioSettingsScreenState extends State<AudioSettingsScreen> {
                               ),
                             );
                             if (picked != null) {
-                              await _update(_settings.copyWith(loudnessMode: picked));
+                              final next = _settings.copyWith(loudnessMode: picked);
+                              await _update(next);
                               AudioLoudnessService.instance.notifyDisplayChanged();
+                              await _syncLoudnessToActiveMedia3(next);
                             }
                           },
                         ),
@@ -243,9 +297,9 @@ class _AudioSettingsScreenState extends State<AudioSettingsScreen> {
                               ),
                             );
                             if (picked != null) {
-                              await _update(
-                                _settings.copyWith(loudnessTargetLufs: picked),
-                              );
+                              final next = _settings.copyWith(loudnessTargetLufs: picked);
+                              await _update(next);
+                              await _syncLoudnessToActiveMedia3(next);
                             }
                           },
                         ),
@@ -255,19 +309,11 @@ class _AudioSettingsScreenState extends State<AudioSettingsScreen> {
                           title: const Text('真峰值防削波保护'),
                           subtitle: const Text('限制最大拉高幅度，预留 1.0 dBTP 防爆音余量'),
                           value: _settings.loudnessPreventClipping,
-                          onChanged: (v) => _update(
-                            _settings.copyWith(loudnessPreventClipping: v),
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          secondary: const Icon(Icons.equalizer_rounded),
-                          title: const Text('未扫描曲目启用动态均衡兜底'),
-                          subtitle: const Text('无缓存时使用轻量 dynaudnorm 实时均衡'),
-                          value: _settings.loudnessFallbackDynaudnorm,
-                          onChanged: (v) => _update(
-                            _settings.copyWith(loudnessFallbackDynaudnorm: v),
-                          ),
+                          onChanged: (v) async {
+                            final next = _settings.copyWith(loudnessPreventClipping: v);
+                            await _update(next);
+                            await _syncLoudnessToActiveMedia3(next);
+                          },
                         ),
                         const Divider(height: 1),
                         SwitchListTile(

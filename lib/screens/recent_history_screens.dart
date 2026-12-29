@@ -5,6 +5,7 @@ import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../services/app_database.dart';
 import '../services/media_history_service.dart';
+import '../services/mini_audio_player_service.dart';
 import '../services/music_cache_service.dart';
 import '../services/remote_server_repository.dart';
 import 'audio_player_screen.dart';
@@ -314,7 +315,23 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
     await Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(
         builder: (_) => (item.isAudio && Platform.isAndroid)
-            ? AudioPlayerScreen(playlist: [item], initialIndex: 0)
+            ? (() {
+                final miniState = MiniAudioPlayerService.instance.state.value;
+                if (MiniAudioPlayerService.instance.hasActiveSession &&
+                    miniState != null &&
+                    miniState.item.cacheKey == item.cacheKey) {
+                  final payload = MiniAudioPlayerService.instance.detachForResume();
+                  if (payload != null) {
+                    return AudioPlayerScreen(
+                      playlist: payload.playlist,
+                      initialIndex: payload.currentIndex,
+                      directoryItems: payload.directoryItems,
+                      resumeAudio: payload,
+                    );
+                  }
+                }
+                return AudioPlayerScreen(playlist: [item], initialIndex: 0);
+              })()
             : PlayerScreen(playlist: [item], initialIndex: 0),
       ),
     );

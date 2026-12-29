@@ -325,9 +325,12 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       });
     }
     try {
-      final saved = await MediaHistoryService.instance.getProgress(item.cacheKey);
+      final saved = _playbackSettings.rememberAudioPosition
+          ? await MediaHistoryService.instance.getProgress(item.cacheKey)
+          : null;
       if (_isExiting || !mounted || _currentItem.cacheKey != item.cacheKey) return;
-      final startPos = (saved != null &&
+      final startPos = (_playbackSettings.rememberAudioPosition &&
+              saved != null &&
               saved.durationMs > 0 &&
               saved.positionMs > 1500 &&
               saved.positionMs < saved.durationMs - 5000)

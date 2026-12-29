@@ -13,6 +13,7 @@ import '../models/smb_server.dart';
 import '../services/app_database.dart';
 import '../services/audio_loudness_service.dart';
 import '../services/media_history_service.dart';
+import '../services/mini_audio_player_service.dart';
 import '../services/music_cache_service.dart';
 import '../services/remote_server_repository.dart';
 import '../services/streaming_zip_reader.dart';
@@ -130,17 +131,43 @@ class _BrowserScreenState extends State<BrowserScreen> {
   int _refreshNonce = 0;
   String? _latestPlayedKey;
   RecentPlayRecord? _globalLatestPlayed;
-  final ScrollController _scrollController = ScrollController();
+  ScrollController _scrollController = ScrollController();
+  final List<ScrollController> _retiredControllers = [];
   static final Map<String, double> _savedScrollOffsets = {};
+  String _loadedScrollKey = '';
   VoidCallback? _dismissUnsupportedTip;
 
   String get _dirScrollKey =>
       '${widget.sourceType.name}:${_activeSmbServer?.id ?? ''}:${_activeSmbServer?.share ?? ''}:$_currentPath';
 
-  void _saveCurrentScroll() {
-    if (_scrollController.hasClients) {
-      _savedScrollOffsets[_dirScrollKey] = _scrollController.offset;
+  void _saveCurrentScroll({String? keyOverride}) {
+    final key = keyOverride ?? _dirScrollKey;
+    if (_loading || _items.isEmpty || _scrollController.positions.length != 1) {
+      return;
     }
+    _savedScrollOffsets[key] = _scrollController.offset;
+  }
+
+  void _rotateScrollControllerFor(String nextKey) {
+    final oldCtrl = _scrollController;
+    _retiredControllers.add(oldCtrl);
+    Future<void>.delayed(const Duration(milliseconds: 320), () {
+      if (_retiredControllers.remove(oldCtrl)) {
+        oldCtrl.dispose();
+      }
+    });
+    final targetOffset = _savedScrollOffsets[nextKey] ?? 0.0;
+    final nextCtrl = ScrollController(initialScrollOffset: targetOffset);
+    nextCtrl.addListener(() {
+      if (identical(_scrollController, nextCtrl) &&
+          !_loading &&
+          _items.isNotEmpty &&
+          nextCtrl.positions.length == 1 &&
+          _loadedScrollKey == _dirScrollKey) {
+        _savedScrollOffsets[_dirScrollKey] = nextCtrl.offset;
+      }
+    });
+    _scrollController = nextCtrl;
   }
 
   @override
@@ -148,6 +175,19 @@ class _BrowserScreenState extends State<BrowserScreen> {
     super.initState();
     _currentPath = widget.initialPath;
     _activeSmbServer = widget.smbServer;
+    _scrollController = ScrollController(
+      initialScrollOffset: _savedScrollOffsets[_dirScrollKey] ?? 0.0,
+    );
+    final initCtrl = _scrollController;
+    initCtrl.addListener(() {
+      if (identical(_scrollController, initCtrl) &&
+          !_loading &&
+          _items.isNotEmpty &&
+          initCtrl.positions.length == 1 &&
+          _loadedScrollKey == _dirScrollKey) {
+        _savedScrollOffsets[_dirScrollKey] = initCtrl.offset;
+      }
+    });
     _loadBrowserSettings();
     _loadDirectory();
   }
@@ -157,6 +197,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _dismissUnsupportedTip?.call();
     _saveCurrentScroll();
     _scrollController.dispose();
+    for (final c in _retiredControllers) {
+      c.dispose();
+    }
+    _retiredControllers.clear();
     ThumbnailService.instance.cancelPending();
     super.dispose();
   }
@@ -230,19 +274,28 @@ class _BrowserScreenState extends State<BrowserScreen> {
         await ThumbnailService.instance.clearBrokenForItems(loaded);
       }
       if (mounted) {
+        final targetKey = _dirScrollKey;
+        final savedOffset = _savedScrollOffsets[targetKey] ?? 0.0;
+        final ctrlAtLoad = _scrollController;
         setState(() {
           _items = loaded;
           _viewMode = resolvedViewMode;
           _latestPlayedKey = latestKey;
           _globalLatestPlayed = globalLatest;
           _loading = false;
+          _loadedScrollKey = targetKey;
           _refreshNonce++;
         });
-        final savedOffset = _savedScrollOffsets[_dirScrollKey] ?? 0.0;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scrollController.hasClients) {
-            final maxOff = _scrollController.position.maxScrollExtent;
-            _scrollController.jumpTo(savedOffset.clamp(0.0, maxOff));
+          if (!mounted ||
+              !identical(_scrollController, ctrlAtLoad) ||
+              ctrlAtLoad.positions.length != 1) {
+            return;
+          }
+          final maxOff = ctrlAtLoad.position.maxScrollExtent;
+          final desired = savedOffset.clamp(0.0, maxOff);
+          if ((ctrlAtLoad.offset - desired).abs() > 1.0) {
+            ctrlAtLoad.jumpTo(desired);
           }
         });
       }
@@ -376,6 +429,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       } else {
         _currentPath = item.path;
       }
+      _rotateScrollControllerFor(_dirScrollKey);
       await _loadDirectory();
       return;
     }
@@ -417,17 +471,36 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
     unawaited(_recordCurrentDirVisit());
     if (item.isAudio && Platform.isAndroid) {
-      final audioList = _items.where((e) => e.isAudio).toList();
-      final idx = audioList.indexWhere((e) => e.path == item.path);
-      await Navigator.of(context, rootNavigator: true).push(
-        MaterialPageRoute(
-          builder: (_) => AudioPlayerScreen(
-            playlist: audioList,
-            initialIndex: idx >= 0 ? idx : 0,
-            directoryItems: _items,
+      final miniState = MiniAudioPlayerService.instance.state.value;
+      if (MiniAudioPlayerService.instance.hasActiveSession &&
+          miniState != null &&
+          miniState.item.cacheKey == item.cacheKey) {
+        final payload = MiniAudioPlayerService.instance.detachForResume();
+        if (payload != null) {
+          await Navigator.of(context, rootNavigator: true).push(
+            MaterialPageRoute(
+              builder: (_) => AudioPlayerScreen(
+                playlist: payload.playlist,
+                initialIndex: payload.currentIndex,
+                directoryItems: payload.directoryItems,
+                resumeAudio: payload,
+              ),
+            ),
+          );
+        }
+      } else {
+        final audioList = _items.where((e) => e.isAudio).toList();
+        final idx = audioList.indexWhere((e) => e.path == item.path);
+        await Navigator.of(context, rootNavigator: true).push(
+          MaterialPageRoute(
+            builder: (_) => AudioPlayerScreen(
+              playlist: audioList,
+              initialIndex: idx >= 0 ? idx : 0,
+              directoryItems: _items,
+            ),
           ),
-        ),
-      );
+        );
+      }
     } else {
       final playlist = _items.where((e) => e.isPlayableMedia).toList();
       final idx = playlist.indexWhere((e) => e.path == item.path);
@@ -620,6 +693,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       final prev = _history.removeLast();
       _currentPath = prev.path;
       _activeSmbServer = prev.server;
+      _rotateScrollControllerFor(_dirScrollKey);
       _loadBrowserSettings();
       _loadDirectory();
       return false;
@@ -1305,11 +1379,19 @@ class _BrowserScreenState extends State<BrowserScreen> {
       );
     }
 
+    final activeCtrl = _scrollController;
     return RefreshIndicator(
       onRefresh: () => _loadDirectory(isRefresh: true),
-      child: _viewMode == _ViewMode.album
+      child: Scrollbar(
+        controller: activeCtrl,
+        thumbVisibility: false,
+        trackVisibility: false,
+        interactive: true,
+        thickness: 6,
+        radius: const Radius.circular(6),
+        child: _viewMode == _ViewMode.album
           ? ListView.separated(
-              controller: _scrollController,
+              controller: activeCtrl,
               physics: const AlwaysScrollableScrollPhysics(),
               itemCount: _items.length,
               separatorBuilder: (_, __) => const Divider(height: 1),
@@ -1325,7 +1407,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             )
           : _viewMode == _ViewMode.bookshelf
               ? GridView.builder(
-              controller: _scrollController,
+              controller: activeCtrl,
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(8),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -1346,7 +1428,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             )
           : _viewMode == _ViewMode.grid
               ? GridView.builder(
-                  controller: _scrollController,
+                  controller: activeCtrl,
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(8),
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -1366,7 +1448,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   ),
                 )
               : ListView.separated(
-                  controller: _scrollController,
+                  controller: activeCtrl,
                   physics: const AlwaysScrollableScrollPhysics(),
                   itemCount: _items.length,
                   separatorBuilder: (_, __) => const Divider(height: 1),
@@ -1379,6 +1461,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     onLongPress: () => _onItemLongPress(_items[i]),
                   ),
                 ),
+      ),
     );
   }
 }

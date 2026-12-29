@@ -11,6 +11,7 @@ import 'audio_loudness_service.dart';
 import 'background_playback_service.dart';
 import 'lyrics_service.dart';
 import 'media3_audio_service.dart';
+import 'media_history_service.dart';
 import 'playlist_controller.dart';
 import 'smb_stream_proxy.dart';
 
@@ -116,6 +117,7 @@ class MiniAudioPlayerService {
   PlaylistController? _playlistCtrl;
   final List<StreamSubscription<dynamic>> _subs = [];
   bool _advancing = false;
+  Timer? _saveTimer;
 
   bool get hasActiveSession =>
       (_useMedia3 || _player != null) && state.value != null;
@@ -272,6 +274,10 @@ class MiniAudioPlayerService {
           break;
       }
     }, owner: this);
+    _saveTimer?.cancel();
+    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      unawaited(_saveProgress());
+    });
     _syncNotification(includeArtwork: true);
     AppLogger.instance.log(
       'MINI_AUDIO',
@@ -305,6 +311,8 @@ class MiniAudioPlayerService {
     if (cur == null || (!_useMedia3 && _player == null)) return null;
     final wasMedia3 = _useMedia3;
     final player = _player;
+    _saveTimer?.cancel();
+    _saveTimer = null;
     _cancelSubs();
     BackgroundPlaybackService.instance.clearCommandHandler(this);
     _useMedia3 = false;
@@ -385,6 +393,7 @@ class MiniAudioPlayerService {
     if (index < 0 || index >= ctrl.playlist.length) return;
     _advancing = true;
     try {
+      await _saveProgress();
       ctrl.currentIndex = index;
       final item = ctrl.currentItem;
       final uri = item.sourceType == MediaSourceType.local
@@ -449,6 +458,7 @@ class MiniAudioPlayerService {
     if (ctrl == null || cur == null || !_useMedia3) return;
     _advancing = true;
     try {
+      await _saveProgress();
       ctrl.currentIndex = index;
       final item = ctrl.currentItem;
       final ps = await PlaybackSettings.load();
@@ -528,6 +538,9 @@ class MiniAudioPlayerService {
     bool stopForegroundService = true,
   }) async {
     if (!_useMedia3 && _player == null && state.value == null) return;
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    await _saveProgress();
     _cancelSubs();
     final wasMedia3 = _useMedia3;
     final player = _player;
@@ -561,6 +574,26 @@ class MiniAudioPlayerService {
         'MINI_AUDIO',
         '已完全停止并关闭后台音频 (${wasMedia3 ? "Media3" : "mpv"}): $prevName',
       );
+    }
+  }
+
+  Future<void> _saveProgress() async {
+    final cur = state.value;
+    if (cur == null) return;
+    final posMs = cur.position.inMilliseconds;
+    final durMs = cur.duration.inMilliseconds;
+    if (posMs <= 0 && durMs <= 0) return;
+    await MediaHistoryService.instance.savePosition(
+      cur.item.cacheKey,
+      posMs,
+      itemName: cur.item.name,
+      sourceType: cur.item.sourceType.name,
+      smbServerId: cur.item.smbServerId,
+      itemPath: cur.item.path,
+      fileSize: cur.item.size,
+    );
+    if (durMs > 0) {
+      await MediaHistoryService.instance.saveDuration(cur.item.cacheKey, durMs);
     }
   }
 
