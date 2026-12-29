@@ -31,6 +31,7 @@ import '../services/thumbnail_service.dart';
 import '../widgets/audio_player_view.dart';
 import '../widgets/netease_lyric_picker_sheet.dart';
 import '../widgets/player_sheets.dart';
+import '../widgets/player_stats_overlay.dart';
 import '../widgets/seek_preview_debug_overlay.dart';
 import '../widgets/seek_preview_overlay.dart';
 
@@ -107,7 +108,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Timer? _onDemandPreviewTimer;
   bool _showStats = false;
   bool _useHardwareDecode = true;
-  String _statsText = '';
+  PlayerStatsSnapshot? _statsSnapshot;
+  bool _statsRefreshing = false;
   Timer? _statsTimer;
 
   Duration _position = Duration.zero;
@@ -1634,68 +1636,25 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   Future<void> _refreshStats() async {
-    if (!mounted) return;
-    final st = _player.state;
-    String vCodec = '-';
-    String aCodec = '-';
-    String hwdec = '-';
-    String fps = '-';
-    String vBitrate = '-';
-    String aBitrate = '-';
-    String cacheDur = '-';
-    String drops = '-';
-
-    if (_player.platform is NativePlayer) {
-      final np = _player.platform as NativePlayer;
-      Future<String> prop(String k) async {
-        try {
-          final v = await np.getProperty(k);
-          return v.isEmpty ? '-' : v;
-        } catch (_) {
-          return '-';
-        }
+    if (!_showStats || !mounted || _statsRefreshing) return;
+    _statsRefreshing = true;
+    try {
+      final snap = await collectPlayerStats(
+        player: _player,
+        fallbackFileName: _currentItem.name,
+        uiSpeed: _speed,
+        position: _position,
+        duration: _duration,
+        useHardwareDecode: _useHardwareDecode,
+        formatDuration: _fmt,
+      );
+      if (mounted && _showStats) {
+        setState(() => _statsSnapshot = snap);
       }
-      vCodec = await prop('video-codec');
-      aCodec = await prop('audio-codec-name');
-      hwdec = await prop('hwdec-current');
-      fps = await prop('estimated-vf-fps');
-      vBitrate = await prop('video-bitrate');
-      aBitrate = await prop('audio-bitrate');
-      cacheDur = await prop('demuxer-cache-duration');
-      drops = await prop('frame-drop-count');
-    }
-
-    final res = (st.width != null && st.height != null)
-        ? '${st.width}x${st.height}'
-        : '-';
-    final vKbps = (double.tryParse(vBitrate) ?? 0) > 0
-        ? '${((double.parse(vBitrate)) / 1000).round()} kbps'
-        : '-';
-    final aKbps = (double.tryParse(aBitrate) ?? 0) > 0
-        ? '${((double.parse(aBitrate)) / 1000).round()} kbps'
-        : '-';
-    final fpsFmt = (double.tryParse(fps) ?? 0) > 0
-        ? double.parse(fps).toStringAsFixed(2)
-        : '-';
-    final cacheFmt = (double.tryParse(cacheDur) ?? 0) > 0
-        ? '${double.parse(cacheDur).toStringAsFixed(1)}s'
-        : '-';
-
-    if (mounted) {
-      setState(() {
-        _statsText = [
-          '分辨率: $res   FPS: $fpsFmt',
-          '视频编码: $vCodec ($vKbps)',
-          '硬解状态: $hwdec   丢帧: $drops',
-          '音频编码: $aCodec ($aKbps)',
-          '缓冲时长: $cacheFmt   倍速: ${formatPlaybackSpeed(_speed)}${_speed >= 2.5 ? " (跳帧)" : ""}',
-          '缓存进度: ${_fmt(st.buffer)}',
-        ].join('\n');
-      });
+    } finally {
+      _statsRefreshing = false;
     }
   }
-
-
 
   void _requestOnDemandSeekPreview(int targetMs) {
     if (!Smb2AvioService.instance.isSupportedPlatform ||
@@ -2168,35 +2127,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               onTap: _toggleControls,
             ),
 
-          if (_showStats && _statsText.isNotEmpty)
-            Positioned(
-              left: 16,
-              top: 64,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: size.width * 0.65,
-                  maxHeight: size.height * 0.58,
-                ),
-                child: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white24),
-                  ),
-                  child: SingleChildScrollView(
-                    child: Text(
-                      _statsText,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontFamily: 'monospace',
-                        height: 1.35,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+          if (_showStats && _statsSnapshot != null)
+            PlayerStatsOverlay(
+              snapshot: _statsSnapshot!,
+              onClose: () {
+                setState(() => _showStats = false);
+                _resetHideTimer();
+              },
             ),
 
           if (_isBuffering)
