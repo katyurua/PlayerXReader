@@ -40,7 +40,7 @@ class AudioLoudnessScanProgress {
 /// 1. 使用 FFmpeg `ebur128=peak=true` 测量综合响度（LUFS）、真峰值（dBTP）与响度范围（LRA）；
 /// 2. 结果按元数据指纹持久化到 SQLite（`audio_loudness` 表）；
 /// 3. 批量扫描使用独立并发队列（本地 3 路、SMB/WebDAV 2 路），支持精准取消单个会话；
-/// 4. 播放时通过 mpv `@pxr_rg:` 命名音频滤镜零算力应用固定增益或可选 `dynaudnorm` 兜底。
+/// 4. 播放时由 AndroidX Media3 (ExoPlayer) 线性衰减 / LoudnessEnhancer 实时应用固定增益。
 
 /// Media3 响度增益解析快照，用于应用增益与音频链路详情展示。
 class AudioLoudnessAppliedInfo {
@@ -86,7 +86,6 @@ class AudioLoudnessService {
   AudioLoudnessService._();
   static final AudioLoudnessService instance = AudioLoudnessService._();
 
-  static const String _mpvFilterTag = '@pxr_rg:';
   static const int defaultScanConcurrency = 4;
 
   static final RegExp _reIntegrated = RegExp(
@@ -495,67 +494,6 @@ class AudioLoudnessService {
     AppLogger.instance.log('LOUDNESS', '已清空全部响度缓存');
   }
 
-  /// 将响度增益（或回退 `dynaudnorm`）无侵入地挂载到 mpv `af` 属性中。
-  /// 使用 `@pxr_rg:` 命名前缀，不覆盖其他已有音频滤镜，也不干涉用户手势音量。
-  Future<void> applyToPlayer(
-    dynamic nativePlayer,
-    BrowserItem item,
-    PlaybackSettings settings,
-  ) async {
-    if (nativePlayer == null) return;
-    if (!item.isAudio ||
-        !settings.loudnessEnabled ||
-        settings.loudnessMode == AudioLoudnessMode.off) {
-      await _setManagedFilter(nativePlayer, null);
-      return;
-    }
-
-    final record = await getValid(item);
-    if (record != null) {
-      double? albumLufs;
-      if (settings.loudnessMode == AudioLoudnessMode.album) {
-        albumLufs = await getAlbumIntegratedLufs(item);
-      }
-      final gainDb = computeGainDb(
-        record,
-        targetLufs: settings.loudnessTargetLufs,
-        preventClipping: settings.loudnessPreventClipping,
-        overrideIntegratedLufs: albumLufs,
-      );
-      final formatted = gainDb.toStringAsFixed(2);
-      await _setManagedFilter(nativePlayer, '${_mpvFilterTag}volume=${formatted}dB');
-      AppLogger.instance.log(
-        'LOUDNESS',
-        '应用增益(${settings.loudnessMode.name}): ${item.name} -> ${formatted}dB '
-        '(目标=${settings.loudnessTargetLufs.toStringAsFixed(0)} LUFS, '
-        '实测=${(albumLufs ?? record.integratedLufs).toStringAsFixed(1)} LUFS, '
-        'Peak=${record.truePeakDbtp.toStringAsFixed(1)} dBTP)',
-      );
-      return;
-    }
-
-    if (settings.loudnessFallbackDynaudnorm) {
-      await _setManagedFilter(nativePlayer, '${_mpvFilterTag}dynaudnorm=f=150:g=15');
-      AppLogger.instance.log(
-        'LOUDNESS',
-        '未命中响度缓存，启用 dynaudnorm 动态均衡兜底: ${item.name}',
-      );
-    } else {
-      await _setManagedFilter(nativePlayer, null);
-    }
-
-    if (settings.loudnessAutoScanOnPlay && !progress.value.running) {
-      unawaited(
-        scanItem(item).then((scanned) {
-          if (scanned != null) {
-            AppLogger.instance.log('LOUDNESS', '后台单曲响度补扫完成: ${item.name}');
-          }
-        }),
-      );
-    }
-  }
-
-
   /// 解析供 Media3 (ExoPlayer) 使用的固定响度增益与完整链路信息。
   Future<AudioLoudnessAppliedInfo> resolveForMedia3(
     BrowserItem item,
@@ -660,29 +598,4 @@ class AudioLoudnessService {
     version.value++;
   }
 
-  Future<void> _setManagedFilter(dynamic nativePlayer, String? filterEntry) async {
-    if ((filterEntry == null || filterEntry.isEmpty) && !_hasManagedFilter) {
-      return;
-    }
-    try {
-      String current = '';
-      try {
-        current = (await nativePlayer.getProperty('af')) as String? ?? '';
-      } catch (_) {
-        current = '';
-      }
-      final parts = current
-          .split(',')
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty && !e.startsWith(_mpvFilterTag))
-          .toList();
-      if (filterEntry != null && filterEntry.isNotEmpty) {
-        parts.add(filterEntry);
-      }
-      await nativePlayer.setProperty('af', parts.join(','));
-      _hasManagedFilter = filterEntry != null && filterEntry.isNotEmpty;
-    } catch (e) {
-      AppLogger.instance.log('LOUDNESS', '更新 mpv 响度滤镜失败: $e');
-    }
-  }
 }

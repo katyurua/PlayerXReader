@@ -16,7 +16,6 @@ import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/app_database.dart';
 import '../services/app_logger.dart';
-import '../services/audio_loudness_service.dart';
 import '../services/lyrics_service.dart';
 import '../services/netease_lyric_service.dart';
 import '../services/mini_audio_player_service.dart';
@@ -452,12 +451,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         break;
       case GestureAction.seekBackward10:
       case GestureAction.seekForward10:
-        final sec = action == GestureAction.seekForward10 ? 10 : -10;
+        final step = _gestures.doubleTapSeekSeconds;
+        final sec = action == GestureAction.seekForward10 ? step : -step;
         final target = _position + Duration(seconds: sec);
         final maxMs =
             _duration.inMilliseconds > 0 ? _duration.inMilliseconds : 0;
         _player.seek(Duration(milliseconds: target.inMilliseconds.clamp(0, maxMs)));
-        _showHintTemporarily(sec > 0 ? '快进 10 秒' : '快退 10 秒');
+        _showHintTemporarily(sec > 0 ? '快进 $step 秒' : '快退 $step 秒');
         break;
       default:
         break;
@@ -1130,13 +1130,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       );
       await _player.open(media);
       await _applyPlaybackRate(_speed);
-      unawaited(
-        AudioLoudnessService.instance.applyToPlayer(
-          _player.platform as NativePlayer,
-          item,
-          _playbackSettings,
-        ),
-      );
 
       final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
       final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);
@@ -1866,10 +1859,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   onTap: () => _runTapAction(_gestures.singleTap),
                   onDoubleTapDown: (d) => doubleTapPos = d.localPosition,
                   onDoubleTap: () {
-                    final isLeft = (doubleTapPos?.dx ?? 0) < size.width / 2;
-                    _runTapAction(isLeft
+                    final dx = doubleTapPos?.dx ?? (size.width / 2);
+                    final sideW = size.width * (_gestures.doubleTapSideWidthPercent / 100.0);
+                    final action = dx < sideW
                         ? _gestures.doubleTapLeft
-                        : _gestures.doubleTapRight);
+                        : dx > size.width - sideW
+                            ? _gestures.doubleTapRight
+                            : _gestures.doubleTapCenter;
+                    _runTapAction(action);
                   },
                   onLongPressStart: (_) {
                     final action = _gestures.longPress;

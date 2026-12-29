@@ -1,11 +1,11 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/painting.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
@@ -21,8 +21,9 @@ import 'thumbnail_service.dart';
 /// 1. 仅在「退出处于专辑视图的文件夹」时单向一次性尝试生成封面，之后不再重复尝试；
 /// 2. 仅在文件夹内「手动下拉刷新」时重新触发更新；
 /// 3. 当文件夹被切换为专辑视图以外的视图时，立即禁用并删除已缓存封面，恢复普通文件夹图标；
-/// 4. 封面生成在后台 Isolate 中降采样至 256×256 JPEG；若长宽比偏差较大（不在 0.85..1.18 之间），
-///    则预渲染「毛玻璃模糊暗化背景 + 居中完整封面」为单张静态图，列表滚动时零模糊开销。
+/// 4. 后台 Isolate 按原比例降采样至最长边 256px JPEG，并在内存保留小容量 LRU 字节缓存，
+///    高速滑动时零磁盘 IO；展示层在任意长方形容器（列表/网格/书架）中用超低分辨率模糊底图
+///    实现毛玻璃两侧/上下填充。
 class AlbumFolderCoverService {
   AlbumFolderCoverService._();
   static final AlbumFolderCoverService instance = AlbumFolderCoverService._();
@@ -32,16 +33,16 @@ class AlbumFolderCoverService {
   static const String _statusNone = 'none';
   static const String _statusDisabled = 'disabled';
 
-  static const int _targetSize = 256;
-  static const int _jpegQuality = 82;
-  static const double _minSquareRatio = 0.85;
-  static const double _maxSquareRatio = 1.18;
+  static const int _maxDim = 256;
+  static const int _jpegQuality = 80;
+  static const int _maxMemEntries = 64;
 
   /// 当任意文件夹封面被创建、刷新或禁用时递增，供 UI 按需刷新。
   final ValueNotifier<int> version = ValueNotifier<int>(0);
 
   Directory? _cacheDir;
   final Map<String, String> _status = {};
+  final LinkedHashMap<String, Uint8List> _memBytes = LinkedHashMap();
   final Set<String> _inFlight = {};
   Future<void>? _initFuture;
   bool _initialized = false;
@@ -88,6 +89,14 @@ class AlbumFolderCoverService {
     }
   }
 
+  void _putMem(String dirKey, Uint8List bytes) {
+    _memBytes.remove(dirKey);
+    _memBytes[dirKey] = bytes;
+    while (_memBytes.length > _maxMemEntries) {
+      _memBytes.remove(_memBytes.keys.first);
+    }
+  }
+
   String? _filePathForKey(String dirKey) {
     final dir = _cacheDir;
     if (dir == null) return null;
@@ -95,11 +104,40 @@ class AlbumFolderCoverService {
     return '${dir.path}/$stem.jpg';
   }
 
-  /// O(1) 同步内存查询：返回已就绪的封面本地路径，否则返回 `null`。
-  String? getCoverPath(String dirKey) {
-    if (!_initialized) return null;
+  /// O(1) 判断当前目录是否已确认有封面（不含未初始化状态）。
+  bool hasReadyCover(String dirKey) =>
+      _initialized && _status[dirKey] == _statusReady;
+
+  /// O(1) 同步内存读取，命中时零磁盘 IO、零闪烁。
+  Uint8List? getCoverBytesSync(String dirKey) {
+    if (!_initialized || _status[dirKey] != _statusReady) return null;
+    final hit = _memBytes.remove(dirKey);
+    if (hit != null) {
+      _memBytes[dirKey] = hit;
+      return hit;
+    }
+    return null;
+  }
+
+  /// 按需异步从磁盘读取一次并写入内存 LRU 缓存。
+  Future<Uint8List?> loadCoverBytes(String dirKey) async {
+    await ensureInitialized();
     if (_status[dirKey] != _statusReady) return null;
-    return _filePathForKey(dirKey);
+    final mem = getCoverBytesSync(dirKey);
+    if (mem != null) return mem;
+
+    final path = _filePathForKey(dirKey);
+    if (path == null) return null;
+    try {
+      final f = File(path);
+      if (!f.existsSync()) return null;
+      final bytes = await f.readAsBytes();
+      if (bytes.isEmpty) return null;
+      _putMem(dirKey, bytes);
+      return bytes;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _persistIndex() async {
@@ -123,13 +161,13 @@ class AlbumFolderCoverService {
     if (!enabled) {
       if (current == _statusDisabled || current == null) return;
       _status[dirKey] = _statusDisabled;
+      _memBytes.remove(dirKey);
       final filePath = _filePathForKey(dirKey);
       if (filePath != null) {
         final f = File(filePath);
         if (f.existsSync()) {
           try {
             await f.delete();
-            await FileImage(f).evict();
           } catch (_) {}
         }
       }
@@ -163,10 +201,9 @@ class AlbumFolderCoverService {
     }
 
     final current = _status[dirKey];
-    if (current == _statusReady || current == _statusNone) {
-      return;
-    }
-    if (current == _statusDisabled) {
+    if (current == _statusReady ||
+        current == _statusNone ||
+        current == _statusDisabled) {
       return;
     }
 
@@ -196,6 +233,7 @@ class AlbumFolderCoverService {
       final rawBytes = await _pickSourceCoverBytes(items);
       if (rawBytes == null || rawBytes.length < 200) {
         _status[dirKey] = _statusNone;
+        _memBytes.remove(dirKey);
         await _persistIndex();
         AppLogger.instance.log(
           'ALBUM_COVER',
@@ -205,10 +243,11 @@ class AlbumFolderCoverService {
       }
 
       final processed = await Isolate.run<Uint8List?>(
-        () => _renderFolderCoverJpeg(rawBytes),
+        () => _downsampleCoverJpeg(rawBytes),
       );
       if (processed == null || processed.isEmpty) {
         _status[dirKey] = _statusNone;
+        _memBytes.remove(dirKey);
         await _persistIndex();
         AppLogger.instance.log(
           'ALBUM_COVER',
@@ -219,11 +258,10 @@ class AlbumFolderCoverService {
 
       final outPath = _filePathForKey(dirKey);
       if (outPath == null) return;
-      final outFile = File(outPath);
-      await outFile.writeAsBytes(processed, flush: true);
-      await FileImage(outFile).evict();
+      await File(outPath).writeAsBytes(processed, flush: true);
 
       _status[dirKey] = _statusReady;
+      _putMem(dirKey, processed);
       await _persistIndex();
       version.value++;
       AppLogger.instance.log(
@@ -286,63 +324,31 @@ class AlbumFolderCoverService {
     return null;
   }
 
-  static Uint8List? _renderFolderCoverJpeg(Uint8List rawBytes) {
+  /// 保持原图比例降采样至最长边 256px，由展示层根据容器形状（长方形/竖长方形/正方形）
+  /// 动态填充两侧/上下毛玻璃底图，避免双重裁切与嵌套黑边。
+  static Uint8List? _downsampleCoverJpeg(Uint8List rawBytes) {
     final decoded = img.decodeImage(rawBytes);
     if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
       return null;
     }
 
-    final ratio = decoded.width / decoded.height;
-    final img.Image output;
-
-    if (ratio >= _minSquareRatio && ratio <= _maxSquareRatio) {
-      output = img.copyResizeCropSquare(
+    final img.Image resized;
+    if (decoded.width <= _maxDim && decoded.height <= _maxDim) {
+      resized = decoded;
+    } else if (decoded.width >= decoded.height) {
+      resized = img.copyResize(
         decoded,
-        size: _targetSize,
+        width: _maxDim,
         interpolation: img.Interpolation.average,
       );
     } else {
-      // 长宽比偏差较大：生成 48×48 高斯模糊 + 暗化毛玻璃背景，再居中叠放完整降采样封面
-      final tiny = img.copyResizeCropSquare(
+      resized = img.copyResize(
         decoded,
-        size: 48,
+        height: _maxDim,
         interpolation: img.Interpolation.average,
       );
-      final blurred = img.gaussianBlur(tiny, radius: 3);
-      final bg = img.copyResize(
-        blurred,
-        width: _targetSize,
-        height: _targetSize,
-        interpolation: img.Interpolation.linear,
-      );
-      final dimmedBg = img.adjustColor(bg, brightness: 0.58);
-
-      final int fgW;
-      final int fgH;
-      if (decoded.width >= decoded.height) {
-        fgW = _targetSize;
-        fgH = (_targetSize * decoded.height / decoded.width)
-            .round()
-            .clamp(1, _targetSize);
-      } else {
-        fgH = _targetSize;
-        fgW = (_targetSize * decoded.width / decoded.height)
-            .round()
-            .clamp(1, _targetSize);
-      }
-      final fg = img.copyResize(
-        decoded,
-        width: fgW,
-        height: fgH,
-        interpolation: img.Interpolation.average,
-      );
-
-      final dstX = (_targetSize - fgW) ~/ 2;
-      final dstY = (_targetSize - fgH) ~/ 2;
-      img.compositeImage(dimmedBg, fg, dstX: dstX, dstY: dstY);
-      output = dimmedBg;
     }
 
-    return Uint8List.fromList(img.encodeJpg(output, quality: _jpegQuality));
+    return Uint8List.fromList(img.encodeJpg(resized, quality: _jpegQuality));
   }
 }

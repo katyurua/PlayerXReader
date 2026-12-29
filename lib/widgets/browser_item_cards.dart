@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -536,7 +535,7 @@ Widget _buildDefaultFolderIcon(double width, double height) {
   );
 }
 
-class _AlbumFolderCoverOrIcon extends StatelessWidget {
+class _AlbumFolderCoverOrIcon extends StatefulWidget {
   final String folderKey;
   final double width;
   final double height;
@@ -548,30 +547,116 @@ class _AlbumFolderCoverOrIcon extends StatelessWidget {
   });
 
   @override
+  State<_AlbumFolderCoverOrIcon> createState() => _AlbumFolderCoverOrIconState();
+}
+
+class _AlbumFolderCoverOrIconState extends State<_AlbumFolderCoverOrIcon> {
+  Uint8List? _bytes;
+  int _lastVersion = -1;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AlbumFolderCoverService.instance.version.addListener(_onVersionChanged);
+    _syncOrLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AlbumFolderCoverOrIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.folderKey != widget.folderKey) {
+      _bytes = null;
+      _loading = false;
+      _syncOrLoad();
+    }
+  }
+
+  @override
+  void dispose() {
+    AlbumFolderCoverService.instance.version.removeListener(_onVersionChanged);
+    super.dispose();
+  }
+
+  void _onVersionChanged() {
+    if (!mounted) return;
+    _syncOrLoad();
+  }
+
+  void _syncOrLoad() {
+    final svc = AlbumFolderCoverService.instance;
+    final ver = svc.version.value;
+    final syncBytes = svc.getCoverBytesSync(widget.folderKey);
+    if (syncBytes != null) {
+      if (!identical(_bytes, syncBytes) || _lastVersion != ver) {
+        setState(() {
+          _bytes = syncBytes;
+          _lastVersion = ver;
+          _loading = false;
+        });
+      }
+      return;
+    }
+    if (!svc.hasReadyCover(widget.folderKey)) {
+      if (_bytes != null || _lastVersion != ver) {
+        setState(() {
+          _bytes = null;
+          _lastVersion = ver;
+          _loading = false;
+        });
+      }
+      return;
+    }
+    if (_loading && _lastVersion == ver) return;
+    _loading = true;
+    _lastVersion = ver;
+    final key = widget.folderKey;
+    svc.loadCoverBytes(key).then((loaded) {
+      if (!mounted || widget.folderKey != key) return;
+      setState(() {
+        _bytes = loaded;
+        _loading = false;
+      });
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: AlbumFolderCoverService.instance.version,
-      builder: (context, _, __) {
-        final coverPath = AlbumFolderCoverService.instance.getCoverPath(folderKey);
-        if (coverPath == null) {
-          return _buildDefaultFolderIcon(width, height);
-        }
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            width: width,
-            height: height,
-            color: const Color(0xFF1A1E29),
-            child: Image.file(
-              File(coverPath),
-              fit: BoxFit.cover,
-              cacheWidth: 256,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => _buildDefaultFolderIcon(width, height),
-            ),
+    final data = _bytes;
+    if (data == null) {
+      return _buildDefaultFolderIcon(widget.width, widget.height);
+    }
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: widget.width,
+          height: widget.height,
+          color: const Color(0xFF1A1E29),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 超低分辨率底图利用双线性放大自然形成柔和毛玻璃填充两侧/上下空白，零实时模糊开销
+              Image.memory(
+                data,
+                fit: BoxFit.cover,
+                cacheWidth: 20,
+                filterQuality: FilterQuality.low,
+                gaplessPlayback: true,
+              ),
+              Container(color: Colors.black.withValues(alpha: 0.38)),
+              Center(
+                child: Image.memory(
+                  data,
+                  fit: BoxFit.contain,
+                  cacheWidth: 192,
+                  gaplessPlayback: true,
+                ),
+              ),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

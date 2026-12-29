@@ -814,8 +814,8 @@
   "coreLibsSection": "核心功能开源库（置顶）",
   "viewAllLicensesBtn": "查看全部依赖完整开源许可",
   "aboutVersion": "版本：{version}",
-  "aboutSummary": "轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 / WebDAV 媒体及漫画播放器。",
-  "aboutKernel": "SMB 传输：Android NDK libsmb2；SMB 视频抽帧：FFmpeg 自定义 AVIO。",
+  "aboutSummary": "轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 / WebDAV 音视频及漫画播放器（双引擎：视频 libmpv、音乐 AndroidX Media3）。",
+  "aboutKernel": "视频引擎：media_kit / libmpv；音乐引擎：AndroidX Media3 (ExoPlayer 1.11.2)；SMB 传输：Android NDK libsmb2；SMB 抽帧：FFmpeg 自定义 AVIO。",
   "licensePrefix": "协议：{lic}",
   "@licensePrefix": {
     "placeholders": {
@@ -843,7 +843,7 @@
   "patternSec3Ex3": "匹配包含四位年份方括号的文件夹，如 \"[2026]\"",
   "patternSec3Ex4Pat": "^专辑.*$",
   "patternSec3Ex4": "匹配以 \"专辑\" 开头的文件夹",
-  "libMediaKitDesc": "视频与音频播放核心内核（FFmpeg + mpv）",
+  "libMediaKitDesc": "视频播放核心内核（FFmpeg + mpv）",
   "libSmb2Desc": "SMB 2.0 / 3.0 / 3.1.1 网络共享协议与 AES-GCM 加密传输",
   "libFfmpegKitDesc": "视频单关键帧极速缩略图抽取与流探测（libavformat + libavcodec + libswscale）",
   "libArchiveImageDesc": "CBZ / ZIP 流式漫画解析与图像锐化卷积滤镜",

@@ -43,7 +43,10 @@ class GestureSettings {
 
   final GestureAction singleTap;
   final GestureAction doubleTapLeft;
+  final GestureAction doubleTapCenter;
   final GestureAction doubleTapRight;
+  final int doubleTapSideWidthPercent; // 左右双击区域各占屏幕宽度百分比（默认 25%）
+  final int doubleTapSeekSeconds; // 双击快进/快退跳转秒数（默认 30 秒）
   final GestureAction longPress;
   final GestureAction leftVerticalDrag;
   final GestureAction rightVerticalDrag;
@@ -54,8 +57,11 @@ class GestureSettings {
 
   const GestureSettings({
     this.singleTap = GestureAction.toggleControls,
-    this.doubleTapLeft = GestureAction.playPause,
-    this.doubleTapRight = GestureAction.playPause,
+    this.doubleTapLeft = GestureAction.seekBackward10,
+    this.doubleTapCenter = GestureAction.playPause,
+    this.doubleTapRight = GestureAction.seekForward10,
+    this.doubleTapSideWidthPercent = 25,
+    this.doubleTapSeekSeconds = 30,
     this.longPress = GestureAction.speed2x,
     this.leftVerticalDrag = GestureAction.brightness,
     this.rightVerticalDrag = GestureAction.volume,
@@ -68,7 +74,10 @@ class GestureSettings {
   GestureSettings copyWith({
     GestureAction? singleTap,
     GestureAction? doubleTapLeft,
+    GestureAction? doubleTapCenter,
     GestureAction? doubleTapRight,
+    int? doubleTapSideWidthPercent,
+    int? doubleTapSeekSeconds,
     GestureAction? longPress,
     GestureAction? leftVerticalDrag,
     GestureAction? rightVerticalDrag,
@@ -80,7 +89,13 @@ class GestureSettings {
     return GestureSettings(
       singleTap: singleTap ?? this.singleTap,
       doubleTapLeft: doubleTapLeft ?? this.doubleTapLeft,
+      doubleTapCenter: doubleTapCenter ?? this.doubleTapCenter,
       doubleTapRight: doubleTapRight ?? this.doubleTapRight,
+      doubleTapSideWidthPercent:
+          (doubleTapSideWidthPercent ?? this.doubleTapSideWidthPercent)
+              .clamp(10, 45),
+      doubleTapSeekSeconds:
+          (doubleTapSeekSeconds ?? this.doubleTapSeekSeconds).clamp(5, 120),
       longPress: longPress ?? this.longPress,
       leftVerticalDrag: leftVerticalDrag ?? this.leftVerticalDrag,
       rightVerticalDrag: rightVerticalDrag ?? this.rightVerticalDrag,
@@ -97,7 +112,10 @@ class GestureSettings {
   Map<String, dynamic> toJson() => {
         'singleTap': singleTap.name,
         'doubleTapLeft': doubleTapLeft.name,
+        'doubleTapCenter': doubleTapCenter.name,
         'doubleTapRight': doubleTapRight.name,
+        'doubleTapSideWidthPercent': doubleTapSideWidthPercent,
+        'doubleTapSeekSeconds': doubleTapSeekSeconds,
         'longPress': longPress.name,
         'leftVerticalDrag': leftVerticalDrag.name,
         'rightVerticalDrag': rightVerticalDrag.name,
@@ -112,9 +130,17 @@ class GestureSettings {
       singleTap: GestureAction.fromName(
           json['singleTap'] as String?, GestureAction.toggleControls),
       doubleTapLeft: GestureAction.fromName(
-          json['doubleTapLeft'] as String?, GestureAction.playPause),
+          json['doubleTapLeft'] as String?, GestureAction.seekBackward10),
+      doubleTapCenter: GestureAction.fromName(
+          json['doubleTapCenter'] as String?, GestureAction.playPause),
       doubleTapRight: GestureAction.fromName(
-          json['doubleTapRight'] as String?, GestureAction.playPause),
+          json['doubleTapRight'] as String?, GestureAction.seekForward10),
+      doubleTapSideWidthPercent:
+          ((json['doubleTapSideWidthPercent'] as num?)?.toInt() ?? 25)
+              .clamp(10, 45),
+      doubleTapSeekSeconds:
+          ((json['doubleTapSeekSeconds'] as num?)?.toInt() ?? 30)
+              .clamp(5, 120),
       longPress: GestureAction.fromName(
           json['longPress'] as String?, GestureAction.speed2x),
       leftVerticalDrag: GestureAction.fromName(

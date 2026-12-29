@@ -194,7 +194,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
 
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(end: showLyricsPane ? 1.0 : 0.0),
-      duration: const Duration(milliseconds: 320),
+      duration: const Duration(milliseconds: 180),
       curve: Curves.easeInOutCubic,
       builder: (context, t, _) {
         final leftW = totalW - targetRightW * t;
@@ -334,7 +334,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
               ),
               Expanded(
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 280),
+                  duration: const Duration(milliseconds: 160),
                   switchInCurve: Curves.easeOutCubic,
                   switchOutCurve: Curves.easeInCubic,
                   layoutBuilder: (currentChild, previousChildren) {
@@ -408,7 +408,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
           ),
           Expanded(
             child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 300),
+              duration: const Duration(milliseconds: 180),
               switchInCurve: Curves.easeInOutCubic,
               switchOutCurve: Curves.easeInOutCubic,
               transitionBuilder: (child, animation) {
@@ -455,11 +455,11 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
             ),
           ),
           AnimatedSize(
-            duration: const Duration(milliseconds: 280),
+            duration: const Duration(milliseconds: 160),
             curve: Curves.easeInOutCubic,
             alignment: Alignment.topCenter,
             child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 240),
+              duration: const Duration(milliseconds: 150),
               switchInCurve: Curves.easeOutCubic,
               switchOutCurve: Curves.easeInCubic,
               transitionBuilder: (child, animation) {

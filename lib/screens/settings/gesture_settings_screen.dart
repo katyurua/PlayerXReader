@@ -35,6 +35,16 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
     await next.save();
   }
 
+  String _actionLabel(BuildContext context, GestureAction a) {
+    if (a == GestureAction.seekBackward10) {
+      return '快退 ${_settings.doubleTapSeekSeconds} 秒';
+    }
+    if (a == GestureAction.seekForward10) {
+      return '快进 ${_settings.doubleTapSeekSeconds} 秒';
+    }
+    return a.l10nLabel(context.l10n);
+  }
+
   Future<void> _pickAction({
     required String title,
     required GestureAction current,
@@ -54,7 +64,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
             const Divider(height: 1),
             ...options.map(
               (opt) => ListTile(
-                title: Text(opt.l10nLabel(context.l10n)),
+                title: Text(_actionLabel(context, opt)),
                 trailing: opt == current
                     ? Icon(Icons.check,
                         color: Theme.of(context).colorScheme.primary)
@@ -113,15 +123,15 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       ListTile(
                         leading: const Icon(Icons.ads_click_rounded),
                         title: Text(context.l10n.gestureDoubleTapLeft),
-                        subtitle: Text(_settings.doubleTapLeft.l10nLabel(context.l10n)),
+                        subtitle: Text(_actionLabel(context, _settings.doubleTapLeft)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
                           title: context.l10n.gestureDoubleTapLeft,
                           current: _settings.doubleTapLeft,
                           options: const [
-                            GestureAction.playPause,
                             GestureAction.seekBackward10,
                             GestureAction.seekForward10,
+                            GestureAction.playPause,
                             GestureAction.toggleControls,
                             GestureAction.none,
                           ],
@@ -131,22 +141,105 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                       ),
                       const Divider(height: 1),
                       ListTile(
+                        leading: const Icon(Icons.center_focus_strong_rounded),
+                        title: Text(context.l10n.gestureDoubleTapCenter),
+                        subtitle: Text(_actionLabel(context, _settings.doubleTapCenter)),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickAction(
+                          title: context.l10n.gestureDoubleTapCenter,
+                          current: _settings.doubleTapCenter,
+                          options: const [
+                            GestureAction.playPause,
+                            GestureAction.seekBackward10,
+                            GestureAction.seekForward10,
+                            GestureAction.toggleControls,
+                            GestureAction.none,
+                          ],
+                          onSelected: (a) =>
+                              _update(_settings.copyWith(doubleTapCenter: a)),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
                         leading: const Icon(Icons.ads_click_rounded),
                         title: Text(context.l10n.gestureDoubleTapRight),
-                        subtitle: Text(_settings.doubleTapRight.l10nLabel(context.l10n)),
+                        subtitle: Text(_actionLabel(context, _settings.doubleTapRight)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _pickAction(
                           title: context.l10n.gestureDoubleTapRight,
                           current: _settings.doubleTapRight,
                           options: const [
-                            GestureAction.playPause,
                             GestureAction.seekForward10,
                             GestureAction.seekBackward10,
+                            GestureAction.playPause,
                             GestureAction.toggleControls,
                             GestureAction.none,
                           ],
                           onSelected: (a) =>
                               _update(_settings.copyWith(doubleTapRight: a)),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('双击左右区域宽度'),
+                                Text(
+                                  '左右各 ${_settings.doubleTapSideWidthPercent}% · 中间 ${100 - _settings.doubleTapSideWidthPercent * 2}%',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                            Slider(
+                              value: _settings.doubleTapSideWidthPercent.toDouble(),
+                              min: 10,
+                              max: 45,
+                              divisions: 7,
+                              label: '${_settings.doubleTapSideWidthPercent}%',
+                              onChanged: (v) => setState(() {
+                                _settings = _settings.copyWith(
+                                  doubleTapSideWidthPercent: v.round(),
+                                );
+                              }),
+                              onChangeEnd: (v) => _update(
+                                _settings.copyWith(
+                                  doubleTapSideWidthPercent: v.round(),
+                                ),
+                              ),
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('双击跳转时间'),
+                                Text(
+                                  '${_settings.doubleTapSeekSeconds} 秒',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                            Slider(
+                              value: _settings.doubleTapSeekSeconds.toDouble(),
+                              min: 5,
+                              max: 120,
+                              divisions: 23,
+                              label: '${_settings.doubleTapSeekSeconds}s',
+                              onChanged: (v) => setState(() {
+                                _settings = _settings.copyWith(
+                                  doubleTapSeekSeconds: v.round(),
+                                );
+                              }),
+                              onChangeEnd: (v) => _update(
+                                _settings.copyWith(
+                                  doubleTapSeekSeconds: v.round(),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const Divider(height: 1),
