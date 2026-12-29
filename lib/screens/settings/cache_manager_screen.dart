@@ -173,7 +173,7 @@ class _CacheManagerScreenState extends State<CacheManagerScreen> {
       case 'offline_music':
         final albums = await MusicCacheService.instance.listCachedAlbums();
         await MusicCacheService.instance
-            .deleteAlbums(albums.map((a) => a.id).toList());
+            .deleteAlbums(albums.map((a) => a.albumId).toList());
         break;
     }
   }
