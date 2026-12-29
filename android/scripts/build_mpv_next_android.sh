@@ -7,12 +7,6 @@ set -euo pipefail
 #
 # 用法:
 #   bash android/scripts/build_mpv_next_android.sh arm64-v8a /path/to/mpv-android-2026-09-17.tar.gz
-#
-# 说明:
-#   - 强制将 FFmpeg 分支切换为 n9.1，与项目现有 FFmpeg 9.1 保持同代版本；
-#   - 包含 libswresample / libavfilter / mediacodec / libass / harfbuzz / freetype / libplacebo / dav1d；
-#   - 配合 android/app/build.gradle.kts 的 jniLibs.pickFirsts 覆盖 media_kit 自带的老版本 libmpv.so，
-#     同一套新版 libmpv.so 同时驱动 media_kit (自定义核心) 与 NativeMpvPlatformView (SurfaceView + gpu-next)。
 
 ABI="${1:-arm64-v8a}"
 MPV_ANDROID_TAR="${2:-}"
@@ -53,13 +47,42 @@ if [[ -f "${DEPINFO}" ]]; then
   rm -f "${DEPINFO}.bak"
   echo "==> Pinned FFmpeg in depinfo.sh to ${FFMPEG_TAG}"
 fi
-# 修复 arm64-v8a 静态 libmbedtls.a 链接进共享库时报 R_AARCH64_ADR_PREL_PG_HI21 (需 -fPIC)
+
+# 修复 arm64-v8a 静态 libmbedtls.a 链接进共享库时报 R_AARCH64_ADR_PREL_PG_HI21 (强制 -fPIC)
+# 直接重写 mbedtls.sh 的构建命令，并同时覆盖 CFLAGS / OFLAGS / LOCAL_CFLAGS，确保全部 .o 带 -fPIC
 MBEDTLS_SCRIPT="${WORK_DIR}/buildscripts/scripts/mbedtls.sh"
 if [[ -f "${MBEDTLS_SCRIPT}" ]]; then
-  sed -i.bak 's/make -j\$cores no_test/make -j$cores CFLAGS="-O3 -fPIC" no_test/' "${MBEDTLS_SCRIPT}"
-  rm -f "${MBEDTLS_SCRIPT}.bak"
-  echo "==> Patched mbedtls.sh with -O3 -fPIC"
+  python3 - "${MBEDTLS_SCRIPT}" << 'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+src = p.read_text(encoding='utf-8')
+old = 'make -j$cores no_test'
+new = 'make -j$cores CFLAGS="-O3 -fPIC" OFLAGS="-O3 -fPIC" LOCAL_CFLAGS="-fPIC" SHARED=0 no_test'
+if old in src:
+    src = src.replace(old, new)
+else:
+    # 兜底：若上游写法变化，在文件末尾的 make 前统一注入 export
+    src = src.replace(
+        'make ',
+        'CFLAGS="${CFLAGS:-} -O3 -fPIC" OFLAGS="${OFLAGS:-} -O3 -fPIC" LOCAL_CFLAGS="${LOCAL_CFLAGS:-} -fPIC" make ',
+        1,
+    )
+# 若 mbedtls 源码中已有上次无 -fPIC 编译的 .o，强制 clean
+if '$0 clean' not in src:
+    src = src.replace('. ../../include/path.sh', '. ../../include/path.sh\n$0 clean || true', 1)
+p.write_text(src, encoding='utf-8')
+print("==> Patched mbedtls.sh:")
+for line in src.splitlines():
+    if 'make' in line or 'CFLAGS' in line:
+        print("   ", line)
+PY
 fi
+
+# 启用全局 -fPIC 兜底，避免其他静态依赖（如 liblua.a / libunibreak.a 等）出现同类重定位错误
+export CFLAGS="-O3 -fPIC ${CFLAGS:-}"
+export CXXFLAGS="-O3 -fPIC ${CXXFLAGS:-}"
+export LDFLAGS="-Wl,--no-undefined ${LDFLAGS:-}"
 
 # 启用 FFmpeg 9.1 的 mediacodec 与常用性能参数（若 scripts/ffmpeg.sh 存在）
 FF_SCRIPT="${WORK_DIR}/buildscripts/scripts/ffmpeg.sh"
