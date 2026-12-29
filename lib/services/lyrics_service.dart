@@ -43,6 +43,7 @@ class LyricsDocument {
   final String? artist;
   final String source;
   final String? matchedLyricKey;
+  final bool isSynced;
 
   const LyricsDocument({
     required this.lines,
@@ -50,13 +51,14 @@ class LyricsDocument {
     this.artist,
     required this.source,
     this.matchedLyricKey,
+    this.isSynced = true,
   });
 
   bool get isEmpty => lines.isEmpty;
 
-  /// 二分查找当前播放时间对应的歌词行索引（未开始时返回 -1）。
+  /// 二分查找当前播放时间对应的歌词行索引（未开始或纯文本无时间轴时返回 -1）。
   int activeLineIndexAt(Duration position) {
-    if (lines.isEmpty) return -1;
+    if (lines.isEmpty || !isSynced) return -1;
     final ms = position.inMilliseconds;
     if (ms < lines.first.time.inMilliseconds) return -1;
     int lo = 0;
@@ -367,6 +369,7 @@ class LyricsService {
       artist: rawDoc.artist,
       source: rawDoc.source,
       matchedLyricKey: matched.cacheKey,
+      isSynced: rawDoc.isSynced,
     );
   }
 
@@ -590,6 +593,7 @@ class LyricsService {
     String? artist = fallbackArtist;
     int offsetMs = 0;
     final parsed = <LyricLine>[];
+    final plainLines = <String>[];
 
     for (final rawLine in const LineSplitter().convert(raw)) {
       final line = rawLine.trim();
@@ -604,6 +608,11 @@ class LyricsService {
           if (k == 'ti' && v.isNotEmpty) title = v;
           if (k == 'ar' && v.isNotEmpty) artist = v;
           if (k == 'offset') offsetMs = int.tryParse(v) ?? 0;
+          continue;
+        }
+        final cleaned = line.replaceAll(_reWordTime, '').trim();
+        if (cleaned.isNotEmpty) {
+          plainLines.add(cleaned);
         }
         continue;
       }
@@ -625,14 +634,30 @@ class LyricsService {
       }
     }
 
-    if (parsed.isEmpty) return null;
-    parsed.sort((a, b) => a.time.compareTo(b.time));
-    return LyricsDocument(
-      lines: parsed,
-      title: title,
-      artist: artist,
-      source: source,
-    );
+    if (parsed.isNotEmpty) {
+      parsed.sort((a, b) => a.time.compareTo(b.time));
+      return LyricsDocument(
+        lines: parsed,
+        title: title,
+        artist: artist,
+        source: source,
+        isSynced: true,
+      );
+    }
+
+    if (plainLines.isNotEmpty) {
+      return LyricsDocument(
+        lines: plainLines
+            .map((t) => LyricLine(time: Duration.zero, text: t))
+            .toList(),
+        title: title,
+        artist: artist,
+        source: source,
+        isSynced: false,
+      );
+    }
+
+    return null;
   }
 
   static List<LyricWord> _parseEnhancedWords(String text, int offsetMs) {

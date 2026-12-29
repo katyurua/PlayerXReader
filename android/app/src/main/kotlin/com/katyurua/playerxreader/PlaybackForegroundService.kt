@@ -466,10 +466,23 @@ class PlaybackForegroundService : Service() {
             }
         } catch (_: Throwable) {
         }
+        try {
+            mediaSession?.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_STOPPED, 0L, 0f)
+                    .build()
+            )
+        } catch (_: Throwable) {
+        }
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
         stopForegroundCompat()
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIFICATION_ID)
+        } catch (_: Throwable) {
+        }
         super.onDestroy()
     }
 

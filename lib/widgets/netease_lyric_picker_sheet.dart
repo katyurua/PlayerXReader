@@ -152,7 +152,7 @@ class _NeteaseLyricPickerSheetState extends State<NeteaseLyricPickerSheet> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('「${c.name}」暂无可用的时间戳 LRC 歌词'),
+          content: Text('「${c.name}」暂无可用歌词'),
         ),
       );
     }

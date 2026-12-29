@@ -425,22 +425,31 @@ class NeteaseLyricService {
       final body = await _httpGetJson(url);
       if (body == null) return null;
 
-      final lrcObj = body['lrc'];
-      final rawLrc = (lrcObj is Map<String, dynamic>)
-          ? (lrcObj['lyric'] as String?)
-          : null;
-      if (rawLrc == null || rawLrc.trim().isEmpty) {
+      String? pickField(String key) {
+        final obj = body[key];
+        final raw = (obj is Map<String, dynamic>) ? (obj['lyric'] as String?) : null;
+        if (raw == null || raw.trim().isEmpty) return null;
+        return raw.trim();
+      }
+
+      final trimmed = pickField('lrc') ??
+          pickField('klyric') ??
+          pickField('tlyric') ??
+          pickField('romalrc');
+      if (trimmed == null) {
         AppLogger.instance.log('LYRICS', '歌曲 id=$songId 无可用 LRC 歌词');
         return null;
       }
 
-      final trimmed = rawLrc.trim();
-      // 验证是否包含有效时间戳行（避免将纯提示文案误存）
       final parsed = LyricsService.parseLrc(trimmed, source: 'netease');
       if (parsed == null || parsed.lines.isEmpty) {
-        AppLogger.instance.log('LYRICS', '歌曲 id=$songId 返回内容无有效时间戳歌词行');
+        AppLogger.instance.log('LYRICS', '歌曲 id=$songId 返回内容无法解析为歌词行');
         return null;
       }
+      AppLogger.instance.log(
+        'LYRICS',
+        '歌曲 id=$songId 获取歌词成功: ${parsed.lines.length} 行 (synced=${parsed.isSynced})',
+      );
       return trimmed;
     } catch (e) {
       AppLogger.instance.log('LYRICS', '下载歌词异常(id=$songId): $e');

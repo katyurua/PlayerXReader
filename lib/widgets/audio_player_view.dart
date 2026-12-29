@@ -985,11 +985,13 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
       );
     }
 
-    final activeIdx = doc.activeLineIndexAt(widget.position);
+    final isSynced = doc.isSynced;
+    final activeIdx = isSynced ? doc.activeLineIndexAt(widget.position) : -1;
     final baseFontSize = widget.fontSize;
 
     return NotificationListener<UserScrollNotification>(
       onNotification: (n) {
+        if (!isSynced) return false;
         if (n.direction != ScrollDirection.idle) {
           _userScrolling = true;
           _resumeTimer?.cancel();
@@ -1021,28 +1023,61 @@ class _LyricsScrollPaneState extends State<_LyricsScrollPane> {
         child: ListView.builder(
           controller: _scrollController,
           padding: const EdgeInsets.symmetric(vertical: 84, horizontal: 6),
-          itemCount: doc.lines.length,
-          itemBuilder: (context, index) {
+          itemCount: isSynced ? doc.lines.length : doc.lines.length + 1,
+          itemBuilder: (context, rawIndex) {
+            if (!isSynced && rawIndex == 0) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Align(
+                  alignment: widget.centerAlign
+                      ? Alignment.center
+                      : Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '纯文本歌词（无时间轴 · 可自由滚动）',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.62),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+            final index = isSynced ? rawIndex : rawIndex - 1;
             final line = doc.lines[index];
-            final isActive = index == activeIdx;
+            final isActive = isSynced && index == activeIdx;
             final distance = activeIdx < 0 ? index : (index - activeIdx).abs();
-            final double opacity = isActive
-                ? 1.0
-                : distance == 1
-                    ? 0.46
-                    : distance == 2
-                        ? 0.30
-                        : 0.18;
-            final double scale = isActive ? 1.0 : 0.96;
+            final double opacity = !isSynced
+                ? 0.88
+                : isActive
+                    ? 1.0
+                    : distance == 1
+                        ? 0.46
+                        : distance == 2
+                            ? 0.30
+                            : 0.18;
+            final double scale = (!isSynced || isActive) ? 1.0 : 0.96;
 
             return GestureDetector(
               key: _keyFor(index),
               behavior: HitTestBehavior.opaque,
-              onTap: () {
-                _userScrolling = false;
-                _resumeTimer?.cancel();
-                widget.onSeek(line.time);
-              },
+              onTap: isSynced
+                  ? () {
+                      _userScrolling = false;
+                      _resumeTimer?.cancel();
+                      widget.onSeek(line.time);
+                    }
+                  : null,
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: widget.lineSpacing),
                 child: AnimatedScale(

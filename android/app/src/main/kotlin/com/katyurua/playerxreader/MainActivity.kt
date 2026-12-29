@@ -131,6 +131,13 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         PlaybackForegroundService.onMediaCommand = null
         PlaybackForegroundService.onDebugLog = null
+        // 用户按返回键彻底退出 Activity 时（非屏幕旋转等配置重建），同步停止前台媒体服务，避免通知栏残留与时间继续走动
+        if (isFinishing) {
+            try {
+                stopService(Intent(this, PlaybackForegroundService::class.java))
+            } catch (_: Throwable) {
+            }
+        }
         media3AudioHandler?.dispose()
         media3AudioHandler = null
         musicCacheNativeHandler?.dispose()
