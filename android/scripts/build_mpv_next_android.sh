@@ -48,8 +48,28 @@ if [[ -f "${DEPINFO}" ]]; then
   echo "==> Pinned FFmpeg in depinfo.sh to ${FFMPEG_TAG}"
 fi
 
-# 修复 arm64-v8a 静态 libmbedtls.a 链接进共享库时报 R_AARCH64_ADR_PREL_PG_HI21 (强制 -fPIC)
-# 直接重写 mbedtls.sh 的构建命令，并同时覆盖 CFLAGS / OFLAGS / LOCAL_CFLAGS，确保全部 .o 带 -fPIC
+# 1. 修复 buildall.sh: loadarch() 里会 unset CFLAGS/CXXFLAGS，导致外部环境变量失效；
+#    在 export AR=llvm-ar 之前显式注入 -O3 -fPIC
+BUILDALL="${WORK_DIR}/buildscripts/buildall.sh"
+if [[ -f "${BUILDALL}" ]]; then
+  python3 - "${BUILDALL}" << 'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+src = p.read_text(encoding='utf-8')
+marker = 'export AR=llvm-ar'
+if marker in src and 'export CFLAGS="-O3 -fPIC"' not in src:
+    src = src.replace(
+        marker,
+        'export CFLAGS="-O3 -fPIC"\n\texport CXXFLAGS="-O3 -fPIC"\n\texport AR=llvm-ar',
+        1,
+    )
+    p.write_text(src, encoding='utf-8')
+    print("==> Patched buildall.sh to export CFLAGS/CXXFLAGS with -O3 -fPIC")
+PY
+fi
+
+# 2. 彻底修复 mbedtls.sh: 直接把 -fPIC 绑到 CC 上并传给 make，任何 Makefile 都无法忽略
 MBEDTLS_SCRIPT="${WORK_DIR}/buildscripts/scripts/mbedtls.sh"
 if [[ -f "${MBEDTLS_SCRIPT}" ]]; then
   python3 - "${MBEDTLS_SCRIPT}" << 'PY'
@@ -58,19 +78,19 @@ from pathlib import Path
 p = Path(sys.argv[1])
 src = p.read_text(encoding='utf-8')
 old = 'make -j$cores no_test'
-new = 'make -j$cores CFLAGS="-O3 -fPIC" OFLAGS="-O3 -fPIC" LOCAL_CFLAGS="-fPIC" SHARED=0 no_test'
+new = 'CC="$CC -fPIC" CFLAGS="-O3 -fPIC" OFLAGS="-O3 -fPIC" LOCAL_CFLAGS="-fPIC" make -j$cores CC="$CC -fPIC" CFLAGS="-O3 -fPIC" OFLAGS="-O3 -fPIC" LOCAL_CFLAGS="-fPIC" SHARED=0 no_test'
 if old in src:
     src = src.replace(old, new)
 else:
-    # 兜底：若上游写法变化，在文件末尾的 make 前统一注入 export
+    src = src.replace(
+        'make DESTDIR=',
+        'make DESTDIR=',
+    )
     src = src.replace(
         'make ',
-        'CFLAGS="${CFLAGS:-} -O3 -fPIC" OFLAGS="${OFLAGS:-} -O3 -fPIC" LOCAL_CFLAGS="${LOCAL_CFLAGS:-} -fPIC" make ',
+        'CC="$CC -fPIC" CFLAGS="-O3 -fPIC" OFLAGS="-O3 -fPIC" LOCAL_CFLAGS="-fPIC" make CC="$CC -fPIC" ',
         1,
     )
-# 若 mbedtls 源码中已有上次无 -fPIC 编译的 .o，强制 clean
-if '$0 clean' not in src:
-    src = src.replace('. ../../include/path.sh', '. ../../include/path.sh\n$0 clean || true', 1)
 p.write_text(src, encoding='utf-8')
 print("==> Patched mbedtls.sh:")
 for line in src.splitlines():
@@ -78,11 +98,6 @@ for line in src.splitlines():
         print("   ", line)
 PY
 fi
-
-# 启用全局 -fPIC 兜底，避免其他静态依赖（如 liblua.a / libunibreak.a 等）出现同类重定位错误
-export CFLAGS="-O3 -fPIC ${CFLAGS:-}"
-export CXXFLAGS="-O3 -fPIC ${CXXFLAGS:-}"
-export LDFLAGS="-Wl,--no-undefined ${LDFLAGS:-}"
 
 # 启用 FFmpeg 9.1 的 mediacodec 与常用性能参数（若 scripts/ffmpeg.sh 存在）
 FF_SCRIPT="${WORK_DIR}/buildscripts/scripts/ffmpeg.sh"
