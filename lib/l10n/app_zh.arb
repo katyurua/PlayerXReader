@@ -1020,5 +1020,62 @@
         "type": "int"
       }
     }
-  }
+  },
+  "subtitleDelayTitle": "字幕时间轴调节",
+  "subtitleDelayTip": "正值使字幕延后显示，负值使字幕提前显示（内置与外挂字幕通用）",
+  "subtitleDelayFineLabel": "微调",
+  "subtitleDelayCoarseLabel": "大范围",
+  "subtitleDelayReset": "归零",
+  "subtitleDelayManualBtn": "手动输入",
+  "subtitleDelayManualTitle": "输入字幕偏移秒数",
+  "subtitleDelayManualHint": "例如 2.5 或 -15（范围 -3600 ~ 3600）",
+  "episodePickerTitle": "选集切换",
+  "cacheManagerTitle": "缓存管理",
+  "cacheTotalLabel": "全部缓存占用",
+  "cacheClearSelected": "清理已选",
+  "cacheAlbumFolderCover": "专辑文件夹封面",
+  "cacheDescAlbumFolderCover": "进入专辑视图并退出后一次性生成的降采样封面图",
+  "cacheLyrics": "在线歌词缓存",
+  "cacheDescLyrics": "已匹配保存的网易云 LRC/纯文本歌词文件",
+  "cacheComicIndex": "漫画封面索引",
+  "cacheDescComicIndex": "压缩包与漫画文件夹封面定位索引元数据",
+  "cacheOfflineMusic": "离线缓存音乐",
+  "cacheDescOfflineMusic": "已完整下载到本机的专辑音频文件（默认不勾选）",
+  "cacheDescThumb": "视频、音频与漫画列表缩略图磁盘缓存",
+  "cacheDescVideo": "SMB 流媒体播放代理环形缓冲缓存",
+  "cacheDescComic": "漫画压缩包流式解压与降采样页面缓存",
+  "cacheDescPreview": "进度条拖动预览抽帧图 LRU 磁盘缓存",
+  "cacheOfflineMusicWarning": "已勾选「离线缓存音乐」，清理后将删除已下载到本地的专辑音频文件，确定继续吗？",
+  "gestureDoubleTapSideWidth": "双击左右区域宽度",
+  "gestureDoubleTapSeekSeconds": "双击跳转时间",
+  "gestureSeekBackwardSec": "快退 {seconds} 秒",
+  "@gestureSeekBackwardSec": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "gestureSeekForwardSec": "快进 {seconds} 秒",
+  "@gestureSeekForwardSec": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "gestureDoubleTapZoneValue": "左右各 {side}% · 中间 {center}%",
+  "@gestureDoubleTapZoneValue": {
+    "placeholders": {
+      "side": {
+        "type": "int"
+      },
+      "center": {
+        "type": "int"
+      }
+    }
+  },
+  "libMedia3Desc": "音乐播放引擎（Gapless 无缝队列 / 交叉淡化 / EBU R128 响度归一化）",
+  "libWebViewDesc": "WebView 条漫渲染引擎",
+  "ok": "确定"
 }

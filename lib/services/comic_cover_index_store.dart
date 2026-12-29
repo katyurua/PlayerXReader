@@ -158,4 +158,34 @@ class ComicCoverIndexStore {
       }
     } catch (_) {}
   }
+
+  /// 统计漫画封面索引磁盘缓存总字节数。
+  Future<int> getDiskCacheBytes() async {
+    try {
+      final dir = await _ensureDir();
+      int total = 0;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          total += await entity.length();
+        }
+      }
+      return total;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// 清空全部漫画封面索引磁盘缓存。
+  Future<void> clearDiskCache() async {
+    try {
+      final dir = await _ensureDir();
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
 }

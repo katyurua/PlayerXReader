@@ -83,19 +83,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   PageRouteBuilder<bool>(
                     transitionDuration: const Duration(milliseconds: 160),
                     reverseTransitionDuration: const Duration(milliseconds: 140),
-                    pageBuilder: (_, __, ___) => resume.useMedia3
-                        ? AudioPlayerScreen(
-                            playlist: resume.playlist,
-                            initialIndex: resume.currentIndex,
-                            directoryItems: resume.directoryItems,
-                            resumeAudio: resume,
-                          )
-                        : PlayerScreen(
-                            playlist: resume.playlist,
-                            initialIndex: resume.currentIndex,
-                            directoryItems: resume.directoryItems,
-                            resumeAudio: resume,
-                          ),
+                    pageBuilder: (_, __, ___) => AudioPlayerScreen(
+                      playlist: resume.playlist,
+                      initialIndex: resume.currentIndex,
+                      directoryItems: resume.directoryItems,
+                      resumeAudio: resume,
+                    ),
                     transitionsBuilder: (_, animation, __, child) {
                       final curved = CurvedAnimation(
                         parent: animation,

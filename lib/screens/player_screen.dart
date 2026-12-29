@@ -16,8 +16,6 @@ import '../models/gesture_settings.dart';
 import '../models/playback_settings.dart';
 import '../services/app_database.dart';
 import '../services/app_logger.dart';
-import '../services/lyrics_service.dart';
-import '../services/netease_lyric_service.dart';
 import '../services/mini_audio_player_service.dart';
 import '../services/background_playback_service.dart';
 import '../services/media_history_service.dart';
@@ -27,9 +25,9 @@ import '../services/seek_preview_service.dart';
 import '../services/smb2_avio_service.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
-import '../widgets/audio_player_view.dart';
-import '../widgets/netease_lyric_picker_sheet.dart';
+import '../widgets/episode_picker_sheet.dart';
 import '../widgets/player_sheets.dart';
+import '../widgets/subtitle_delay_sheet.dart';
 import '../widgets/player_stats_overlay.dart';
 import '../widgets/seek_preview_debug_overlay.dart';
 import '../widgets/seek_preview_overlay.dart';
@@ -50,10 +48,8 @@ class PlayerScreen extends StatefulWidget {
     this.sourceType,
     this.dirPath,
     this.smbServer,
-    this.resumeAudio,
   });
 
-  final MiniAudioResumePayload? resumeAudio;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -80,15 +76,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _wasPlayingBeforeBackground = false;
   late final PlaylistController _playlistCtrl;
   DateTime _lastBgProgressSync = DateTime.fromMillisecondsSinceEpoch(0);
-  Uint8List? _audioCoverBytes;
-  LyricsDocument? _lyrics;
-  int _lyricsOffsetMs = 0;
-  bool _lyricsAutoDownloading = false;
-  int _autoLyricSeq = 0;
-  final Set<String> _autoLyricAttemptedKeys = {};
-  StreamSubscription<
-      ({String cacheKey, LyricsDocument? doc, SavedOnlineLyricMeta meta})>?
-      _lyricSavedSub;
+  double _subtitleDelaySec = 0.0;
   List<BrowserItem> _externalSubtitles = [];
   String? _activeExternalSubKey;
   bool _isSpeedLocked = false;
@@ -148,41 +136,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   void initState() {
     super.initState();
     ThumbnailService.instance.setPlaybackPaused(true);
-    _lyricSavedSub = NeteaseLyricService.instance.onLyricSaved.listen((evt) {
-      if (!mounted || _isExiting) return;
-      if (evt.cacheKey != _currentItem.cacheKey) return;
-      setState(() {
-        if (evt.doc != null && evt.doc!.lines.isNotEmpty) {
-          _lyrics = evt.doc;
-        }
-        _lyricsAutoDownloading = false;
-      });
-      AppLogger.instance.log(
-        'LYRICS',
-        '播放器收到歌词保存广播并刷新 UI: ${_currentItem.name} (${evt.doc?.lines.length ?? 0} 行)',
-      );
-    });
-    final resume = widget.resumeAudio;
-    _currentIndex = resume != null ? resume.currentIndex : widget.initialIndex;
+    _currentIndex = widget.initialIndex;
     _playlistCtrl = PlaylistController(
-      playlist: resume != null ? resume.playlist : widget.playlist,
+      playlist: widget.playlist,
       currentIndex: _currentIndex,
-      loopMode: resume != null ? resume.loopMode : PlayLoopMode.listLoop,
+      loopMode: PlayLoopMode.listLoop,
     );
-    if (resume != null && resume.player != null) {
-      _player = resume.player!;
-      _audioCoverBytes = resume.coverBytes;
-      _lyrics = resume.lyrics;
-      _position = resume.position;
-      _duration = resume.duration;
-      _isPlaying = resume.player!.state.playing;
-    } else {
-      _player = Player(
-        configuration: const PlayerConfiguration(
-          bufferSize: 32 * 1024 * 1024,
-        ),
-      );
-    }
+    _player = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 32 * 1024 * 1024,
+      ),
+    );
     _controller = VideoController(
       _player,
       configuration: const VideoControllerConfiguration(
@@ -196,23 +160,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _enterSavedFullscreenOrientation();
     _initBrightness();
     _bindStreams();
-    if (resume != null) {
-      unawaited(() async {
-        final ps = await PlaybackSettings.load();
-        final off = await LyricsService.instance.getOffsetMs(_currentItem);
-        if (mounted) {
-          setState(() {
-            _playbackSettings = ps;
-            _lyricsOffsetMs = off;
-          });
-        }
-        if (_audioCoverBytes == null) {
-          unawaited(_loadAudioCover(_currentItem));
-        }
-      }());
-    } else {
-      _initAndOpen();
-    }
+    _initAndOpen();
     _resetHideTimer();
   }
 
@@ -279,7 +227,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       isPlaying: _isPlaying,
       positionMs: _position.inMilliseconds,
       durationMs: _duration.inMilliseconds,
-      artwork: item.isAudio ? _audioCoverBytes : null,
       includeArtwork: includeArtwork,
     );
   }
@@ -542,659 +489,66 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     });
   }
 
-  Future<void> _loadAudioCover(BrowserItem item) async {
-    final bytes = await ThumbnailService.instance.getAudioCoverForPlayer(item);
-    if (mounted && _currentItem.cacheKey == item.cacheKey) {
-      setState(() => _audioCoverBytes = bytes);
-      _syncBackgroundNotification();
+  Future<void> _applySubtitleDelay(double delaySec, {bool persist = true}) async {
+    final rounded = (delaySec * 10).round() / 10.0;
+    if (mounted) {
+      setState(() => _subtitleDelaySec = rounded);
+    } else {
+      _subtitleDelaySec = rounded;
     }
-  }
-
-  Future<void> _loadLyrics(BrowserItem item, {bool forceReload = false}) async {
-    final results = await Future.wait([
-      LyricsService.instance.loadFor(
-        item,
-        siblingItems: widget.directoryItems,
-        forceReload: forceReload,
-      ),
-      LyricsService.instance.getOffsetMs(item),
-    ]);
-    if (mounted && _currentItem.cacheKey == item.cacheKey) {
-      final doc = results[0] as LyricsDocument?;
-      setState(() {
-        _lyrics = doc;
-        _lyricsOffsetMs = results[1] as int;
-      });
-      if ((doc == null || doc.isEmpty) && _playbackSettings.audioShowLyrics) {
-        unawaited(_maybeAutoDownloadLyrics(item));
-      }
-    }
-  }
-
-  Future<void> _maybeAutoDownloadLyrics(BrowserItem item) async {
-    if (!item.isAudio || _isExiting) return;
-    final key = item.cacheKey;
-    if (_autoLyricAttemptedKeys.contains(key)) return;
-    final browser = await BrowserSettings.load();
-    if (!browser.expNeteaseLyricDownload) return;
-    if (!_playbackSettings.audioShowLyrics) return;
-    if (_lyrics != null && !_lyrics!.isEmpty) return;
-
-    final override = await LyricsService.instance.getOverride(item);
-    if (override == LyricsService.overrideOff || override == '__none__') return;
-    if (_isExiting || !mounted || _currentItem.cacheKey != key) return;
-
-    final existingLrc = await NeteaseLyricService.instance.readCachedLrc(item);
-    if (existingLrc != null && existingLrc.trim().isNotEmpty) {
-      final doc = LyricsService.parseLrc(existingLrc, source: 'netease:lrc');
-      if (doc != null && doc.lines.isNotEmpty) {
-        LyricsService.instance.putCache(key, doc);
-        if (mounted && _currentItem.cacheKey == key) {
-          setState(() {
-            _lyrics = doc;
-            _lyricsAutoDownloading = false;
-          });
-          AppLogger.instance.log(
-            'LYRICS',
-            '命中本地已缓存网易云歌词并直接显示: ${item.name} (${doc.lines.length} 行)',
-          );
-        }
-        return;
-      }
-    }
-
-    _autoLyricAttemptedKeys.add(key);
-    final seq = ++_autoLyricSeq;
-    setState(() => _lyricsAutoDownloading = true);
-    AppLogger.instance.log('LYRICS', '开始后台自动下载歌词(seq=$seq): ${item.name}');
-
-    final watchdog = Timer(const Duration(seconds: 25), () {
-      if (mounted && seq == _autoLyricSeq && _lyricsAutoDownloading) {
-        AppLogger.instance.log('LYRICS', '后台下载歌词超时复位状态(seq=$seq): ${item.name}');
-        setState(() => _lyricsAutoDownloading = false);
-      }
-    });
-
     try {
-      final saved = await NeteaseLyricService.instance.autoMatchAndDownload(
-        item,
-        playerDurationMs: _duration.inMilliseconds > 0
-            ? _duration.inMilliseconds
-            : null,
-      );
+      await (_player.platform as NativePlayer)
+          .setProperty('sub-delay', rounded.toStringAsFixed(3));
       AppLogger.instance.log(
-        'LYRICS',
-        'autoMatchAndDownload 返回(seq=$seq): saved=${saved != null}, mounted=$mounted, isExiting=$_isExiting, keyMatch=${_currentItem.cacheKey == key}',
+        'PLAYER',
+        '设置字幕时间轴偏移: ${_currentItem.name} -> ${rounded.toStringAsFixed(1)}s',
       );
-      if (saved != null && !_isExiting && mounted && _currentItem.cacheKey == key) {
-        final rawText = saved.rawLrc ??
-            await NeteaseLyricService.instance.readCachedLrc(item);
-        LyricsDocument? doc;
-        if (rawText != null && rawText.trim().isNotEmpty) {
-          doc = LyricsService.parseLrc(rawText, source: 'netease:lrc');
-          if (doc != null && doc.lines.isNotEmpty) {
-            LyricsService.instance.putCache(key, doc);
-          }
-        }
-        if (mounted && _currentItem.cacheKey == key) {
-          setState(() {
-            if (doc != null && doc.lines.isNotEmpty) {
-              _lyrics = doc;
-            }
-            _lyricsAutoDownloading = false;
-          });
-          AppLogger.instance.log(
-            'LYRICS',
-            '自动下载完成并即时刷新界面(seq=$seq): ${item.name} (${doc?.lines.length ?? 0} 行)',
-          );
-          return;
-        }
-      }
     } catch (e) {
-      AppLogger.instance.log('LYRICS', '自动下载歌词流程异常(seq=$seq, ${item.name}): $e');
-    } finally {
-      watchdog.cancel();
-      if (mounted && seq == _autoLyricSeq && _lyricsAutoDownloading) {
-        setState(() => _lyricsAutoDownloading = false);
-        AppLogger.instance.log('LYRICS', '结束后台自动下载并复位加载态(seq=$seq): ${item.name}');
-      }
+      AppLogger.instance.log('PLAYER', '设置字幕时间轴偏移失败: $e');
+    }
+    if (persist) {
+      unawaited(
+        AppDatabase.instance.setKv(
+          'sub_delay_${_currentItem.cacheKey}',
+          rounded.toStringAsFixed(1),
+        ),
+      );
     }
   }
 
-  Future<void> _showAudioAppearanceSheet() async {
-    final item = _currentItem;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF181A24),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          Future<void> updateSettings(PlaybackSettings next) async {
-            setState(() => _playbackSettings = next);
-            setModalState(() {});
-            await next.save();
-          }
-
-          Future<void> updateOffset(int nextMs) async {
-            final clamped = nextMs.clamp(-40000, 40000);
-            setState(() => _lyricsOffsetMs = clamped);
-            setModalState(() {});
-            await LyricsService.instance.setOffsetMs(item, clamped);
-          }
-
-          final offsetSec = (_lyricsOffsetMs / 1000.0);
-          final offsetText = offsetSec == 0
-              ? '0.0s'
-              : '${offsetSec > 0 ? '+' : ''}${offsetSec.toStringAsFixed(1)}s';
-
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Text(
-                          '歌词排版与时间轴',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () {
-                            updateSettings(_playbackSettings.copyWith(
-                              lyricsFontSize: 25.0,
-                              lyricsLineHeight: 1.28,
-                              lyricsLetterSpacing: -0.2,
-                              lyricsLineSpacing: 10.0,
-                              lyricsCenterAlign: false,
-                            ));
-                          },
-                          child: const Text('重置排版'),
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 12, color: Colors.white12),
-                    Text(
-                      '时间轴偏移：$offsetText（正数提前，负数延后）',
-                      style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        OutlinedButton(
-                          onPressed: () => updateOffset(_lyricsOffsetMs - 500),
-                          child: const Text('-0.5s'),
-                        ),
-                        OutlinedButton(
-                          onPressed: () => updateOffset(_lyricsOffsetMs - 100),
-                          child: const Text('-0.1s'),
-                        ),
-                        OutlinedButton(
-                          onPressed: () => updateOffset(0),
-                          child: const Text('归零'),
-                        ),
-                        OutlinedButton(
-                          onPressed: () => updateOffset(_lyricsOffsetMs + 100),
-                          child: const Text('+0.1s'),
-                        ),
-                        OutlinedButton(
-                          onPressed: () => updateOffset(_lyricsOffsetMs + 500),
-                          child: const Text('+0.5s'),
-                        ),
-                      ],
-                    ),
-                    Slider(
-                      value: _lyricsOffsetMs.toDouble().clamp(-40000.0, 40000.0),
-                      min: -40000,
-                      max: 40000,
-                      divisions: 800,
-                      onChanged: (v) => updateOffset((v / 100).round() * 100),
-                    ),
-                    const Divider(height: 12, color: Colors.white12),
-                    Text(
-                      '字体大小：${_playbackSettings.lyricsFontSize.toStringAsFixed(0)} px',
-                      style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                    Slider(
-                      value: _playbackSettings.lyricsFontSize,
-                      min: 16,
-                      max: 38,
-                      divisions: 22,
-                      onChanged: (v) => updateSettings(
-                        _playbackSettings.copyWith(lyricsFontSize: v),
-                      ),
-                    ),
-                    Text(
-                      '行高：${_playbackSettings.lyricsLineHeight.toStringAsFixed(2)}',
-                      style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                    Slider(
-                      value: _playbackSettings.lyricsLineHeight,
-                      min: 1.0,
-                      max: 2.0,
-                      divisions: 20,
-                      onChanged: (v) => updateSettings(
-                        _playbackSettings.copyWith(lyricsLineHeight: v),
-                      ),
-                    ),
-                    Text(
-                      '字间距：${_playbackSettings.lyricsLetterSpacing.toStringAsFixed(1)}',
-                      style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                    Slider(
-                      value: _playbackSettings.lyricsLetterSpacing,
-                      min: -1.0,
-                      max: 4.0,
-                      divisions: 50,
-                      onChanged: (v) => updateSettings(
-                        _playbackSettings.copyWith(lyricsLetterSpacing: v),
-                      ),
-                    ),
-                    Text(
-                      '行间距：${_playbackSettings.lyricsLineSpacing.toStringAsFixed(0)} px',
-                      style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                    Slider(
-                      value: _playbackSettings.lyricsLineSpacing,
-                      min: 2,
-                      max: 28,
-                      divisions: 26,
-                      onChanged: (v) => updateSettings(
-                        _playbackSettings.copyWith(lyricsLineSpacing: v),
-                      ),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        '居中对齐',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      value: _playbackSettings.lyricsCenterAlign,
-                      onChanged: (v) => updateSettings(
-                        _playbackSettings.copyWith(lyricsCenterAlign: v),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
+  Future<void> _restoreSubtitleDelay(BrowserItem item) async {
+    double delay = 0.0;
+    try {
+      final raw = await AppDatabase.instance.getKv('sub_delay_${item.cacheKey}');
+      if (raw != null && raw.isNotEmpty) {
+        delay = double.tryParse(raw) ?? 0.0;
+      }
+    } catch (_) {}
+    await _applySubtitleDelay(delay, persist: false);
   }
 
-  Future<void> _showAudioLyricsSheet() async {
-    final item = _currentItem;
-    final currentOverride = await LyricsService.instance.getOverride(item);
-    final lyricFiles = LyricsService.listSiblingLyrics(widget.directoryItems);
-    final savedOnline = await NeteaseLyricService.instance.getSavedMeta(item);
-    final browser = await BrowserSettings.load();
-    if (!mounted) return;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF181A24),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) {
-        Widget buildOption({
-          required IconData icon,
-          required String title,
-          String? subtitle,
-          required bool selected,
-          required Future<void> Function() onTap,
-        }) {
-          return ListTile(
-            leading: Icon(
-              selected ? Icons.check_circle_rounded : icon,
-              color: selected ? const Color(0xFF4F8EF7) : Colors.white70,
-            ),
-            title: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: selected ? const Color(0xFF4F8EF7) : Colors.white,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.normal,
-              ),
-            ),
-            subtitle: subtitle != null
-                ? Text(
-                    subtitle,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.55),
-                      fontSize: 12,
-                    ),
-                  )
-                : null,
-            onTap: () async {
-              Navigator.pop(ctx);
-              await onTap();
-            },
-          );
-        }
-
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
-                child: Row(
-                  children: [
-                    const Text(
-                      '选择歌词',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '外挂 ${lyricFiles.length} 个',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.6),
-                        fontSize: 13,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1, color: Colors.white12),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    buildOption(
-                      icon: Icons.auto_awesome_outlined,
-                      title: '自动匹配',
-                      subtitle: '同名优先，未匹配项使用 Bigram Dice 模糊匹配',
-                      selected: currentOverride == null || currentOverride.isEmpty,
-                      onTap: () async {
-                        await LyricsService.instance.setOverride(item, null);
-                        await _loadLyrics(item, forceReload: true);
-                      },
-                    ),
-                    buildOption(
-                      icon: Icons.audio_file_outlined,
-                      title: '仅内嵌歌词',
-                      selected: currentOverride == LyricsService.overrideEmbedded,
-                      onTap: () async {
-                        await LyricsService.instance.setOverride(
-                          item,
-                          LyricsService.overrideEmbedded,
-                        );
-                        await _loadLyrics(item, forceReload: true);
-                      },
-                    ),
-                    if (browser.expNeteaseLyricDownload || savedOnline != null)
-                      buildOption(
-                        icon: Icons.cloud_download_outlined,
-                        title: '在线搜索 / 更换歌词（网易云）',
-                        subtitle: savedOnline != null
-                            ? '已缓存：${savedOnline.title} - ${savedOnline.artist}（${savedOnline.matchPercent}%）'
-                            : '模糊搜索并保存到本地 LRC',
-                        selected: currentOverride == LyricsService.overrideNetease,
-                        onTap: () async {
-                          final changed = await NeteaseLyricPickerSheet.show(
-                            context,
-                            item: item,
-                            durationMs: _duration.inMilliseconds > 0
-                                ? _duration.inMilliseconds
-                                : null,
-                          );
-                          if (changed) {
-                            await LyricsService.instance.setOverride(item, null);
-                            await _loadLyrics(item, forceReload: true);
-                          }
-                        },
-                      ),
-                    buildOption(
-                      icon: Icons.subtitles_off_outlined,
-                      title: '关闭歌词',
-                      selected: currentOverride == LyricsService.overrideOff ||
-                          currentOverride == '__none__',
-                      onTap: () async {
-                        await LyricsService.instance.setOverride(
-                          item,
-                          LyricsService.overrideOff,
-                        );
-                        await _loadLyrics(item, forceReload: true);
-                      },
-                    ),
-                    if (lyricFiles.isNotEmpty) ...[
-                      const Divider(height: 1, color: Colors.white12),
-                      for (final lf in lyricFiles)
-                        buildOption(
-                          icon: Icons.lyrics_outlined,
-                          title: lf.name,
-                          subtitle: _lyrics?.matchedLyricKey == lf.cacheKey
-                              ? '当前已加载'
-                              : null,
-                          selected: currentOverride == lf.cacheKey ||
-                              (currentOverride == null &&
-                                  _lyrics?.matchedLyricKey == lf.cacheKey),
-                          onTap: () async {
-                            await LyricsService.instance.setOverride(
-                              item,
-                              lf.cacheKey,
-                            );
-                            await _loadLyrics(item, forceReload: true);
-                          },
-                        ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showAudioPlaylistSheet() {
-    final list = _playlistCtrl.playlist;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF181A24),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
-              child: Row(
-                children: [
-                  const Text(
-                    '播放列表',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    '${list.length} 首',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.6),
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1, color: Colors.white12),
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: list.length,
-                itemBuilder: (_, i) {
-                  final it = list[i];
-                  final active = i == _playlistCtrl.currentIndex;
-                  return ListTile(
-                    leading: Icon(
-                      active ? Icons.equalizer_rounded : Icons.music_note_rounded,
-                      color: active ? const Color(0xFF4F8EF7) : Colors.white54,
-                    ),
-                    title: Text(
-                      it.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: active ? const Color(0xFF4F8EF7) : Colors.white,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.normal,
-                      ),
-                    ),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      if (!active) unawaited(_playIndex(i));
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  void _openSubtitleDelaySheet() {
+    _hideTimer?.cancel();
+    SubtitleDelaySheet.show(
+      context,
+      initialDelaySec: _subtitleDelaySec,
+      onChanged: (sec) => unawaited(_applySubtitleDelay(sec)),
+    ).whenComplete(() {
+      if (mounted && _showControls) _resetHideTimer();
+    });
   }
 
   void _showEpisodePickerSheet() {
-    final list = widget.playlist;
-    if (list.isEmpty) return;
     _hideTimer?.cancel();
-    final initialOffset = (_currentIndex * 52.0 - 80.0).clamp(0.0, double.infinity);
-    final scrollCtrl = ScrollController(initialScrollOffset: initialOffset);
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF181A24),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.96,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
-                child: Row(
-                  children: [
-                    const Text(
-                      '选集切换',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '${_currentIndex + 1} / ${list.length}',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.65),
-                        fontSize: 13,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1, color: Colors.white12),
-              Flexible(
-                child: ListView.builder(
-                  controller: scrollCtrl,
-                  shrinkWrap: true,
-                  itemExtent: 52,
-                  itemCount: list.length,
-                  itemBuilder: (_, i) {
-                    final it = list[i];
-                    final active = i == _currentIndex;
-                    return InkWell(
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        if (!active) unawaited(_playIndex(i));
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 30,
-                              height: 24,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: active
-                                    ? const Color(0xFF4F8EF7)
-                                    : Colors.white.withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                '${i + 1}',
-                                style: TextStyle(
-                                  color: active ? Colors.white : Colors.white70,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                it.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: active ? const Color(0xFF4F8EF7) : Colors.white,
-                                  fontSize: 14,
-                                  fontWeight: active ? FontWeight.w700 : FontWeight.normal,
-                                ),
-                              ),
-                            ),
-                            if (active) ...[
-                              const SizedBox(width: 8),
-                              const Icon(
-                                Icons.play_arrow_rounded,
-                                color: Color(0xFF4F8EF7),
-                                size: 20,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ).whenComplete(() {
-      scrollCtrl.dispose();
+    EpisodePickerSheet.show(
+      context,
+      playlist: widget.playlist,
+      currentIndex: _currentIndex,
+    ).then((picked) {
+      if (picked != null && mounted) {
+        unawaited(_playIndex(picked));
+      }
+    }).whenComplete(() {
       if (mounted && _showControls) _resetHideTimer();
     });
   }
@@ -1209,16 +563,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         : <BrowserItem>[];
     if (mounted) {
       setState(() {
-        _audioCoverBytes = null;
-        _lyrics = null;
-        _lyricsAutoDownloading = false;
         _externalSubtitles = matchedExtSubs;
         _activeExternalSubKey = null;
       });
-    }
-    if (item.isAudio) {
-      unawaited(_loadAudioCover(item));
-      unawaited(_loadLyrics(item));
     }
     try {
       _onDemandPreviewTimer?.cancel();
@@ -1252,6 +599,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       );
       await _player.open(media);
       await _applyPlaybackRate(_speed);
+      unawaited(_restoreSubtitleDelay(item));
 
       final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
       final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);
@@ -1824,31 +1172,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     await _saveProgress(updateThumb: true);
     unawaited(SeekPreviewService.instance.stopAndClear());
 
-    // 音频退出播放页不停止播放：将 Player 移交给 MiniAudioPlayerService 并在浏览器底部显示控制栏
-    if (exitItem.isAudio) {
-      _handedOffToMini = true;
-      MiniAudioPlayerService.instance.attach(
-        player: _player,
-        item: exitItem,
-        playlist: _playlistCtrl.playlist,
-        directoryItems: widget.directoryItems,
-        currentIndex: _playlistCtrl.currentIndex,
-        loopMode: _playlistCtrl.loopMode,
-        coverBytes: _audioCoverBytes,
-        lyrics: _lyrics,
-        position: _position,
-        duration: _duration,
-        isPlaying: _player.state.playing,
-      );
-      ThumbnailService.instance.setPlaybackPaused(false);
-      await _restoreBrightness();
-      await _restoreOrientation();
-      if (mounted) {
-        Navigator.of(context).pop(true);
-      }
-      return;
-    }
-
     if (!_handedOffToMini) {
       BackgroundPlaybackService.instance.clearCommandHandler(this);
       unawaited(BackgroundPlaybackService.instance.stop());
@@ -1877,7 +1200,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _lyricSavedSub?.cancel();
     unawaited(SeekPreviewService.instance.stopAndClear());
     if (!_handedOffToMini) {
       BackgroundPlaybackService.instance.clearCommandHandler(this);
@@ -1916,51 +1238,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       },
       child: Scaffold(
       backgroundColor: Colors.black,
-      body: _currentItem.isAudio
-          ? AudioPlayerView(
-              title: _currentItem.name,
-              coverBytes: _audioCoverBytes,
-              lyrics: _lyrics,
-              isPlaying: _player.state.playing,
-              positionStream: _player.stream.position,
-              initialPosition: _position,
-              duration: _duration,
-              loopMode: _playlistCtrl.loopMode,
-              volume: _systemVolume,
-              canGoPrev: _playlistCtrl.canGoPrev,
-              canGoNext: _playlistCtrl.canGoNext,
-              onTogglePlay: () => _player.playOrPause(),
-              onSeek: (target) => _player.seek(target),
-              onPrev: _playlistCtrl.canGoPrev ? _playPrevious : null,
-              onNext: _playlistCtrl.canGoNext ? () => _playNext() : null,
-              onCycleMode: _cycleLoopMode,
-              onVolumeChanged: (v) {
-                final clamped = v.clamp(0.0, 1.0);
-                setState(() => _systemVolume = clamped);
-                unawaited(VolumeController.instance.setVolume(clamped));
-              },
-              onOpenPlaylist: _showAudioPlaylistSheet,
-              onPickLyrics: _showAudioLyricsSheet,
-              onOpenSettings: _showAudioAppearanceSheet,
-              lyricsFontSize: _playbackSettings.lyricsFontSize,
-              lyricsLineHeight: _playbackSettings.lyricsLineHeight,
-              lyricsLetterSpacing: _playbackSettings.lyricsLetterSpacing,
-              lyricsLineSpacing: _playbackSettings.lyricsLineSpacing,
-              lyricsCenterAlign: _playbackSettings.lyricsCenterAlign,
-              lyricsOffsetMs: _lyricsOffsetMs,
-              lyricsAutoDownloading: _lyricsAutoDownloading,
-              initialShowLyrics: _playbackSettings.audioShowLyrics,
-              onToggleLyrics: (shown) {
-                final next = _playbackSettings.copyWith(audioShowLyrics: shown);
-                setState(() => _playbackSettings = next);
-                unawaited(next.save());
-                if (shown && (_lyrics == null || _lyrics!.isEmpty)) {
-                  unawaited(_maybeAutoDownloadLyrics(_currentItem));
-                }
-              },
-              onBack: _exitPlayer,
-            )
-          : Stack(
+      body: Stack(
         fit: StackFit.expand,
         children: [
           Center(
@@ -2359,6 +1637,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                               if (_showStats) _refreshStats();
                               _resetHideTimer();
                             },
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              Icons.av_timer_rounded,
+                              color: _subtitleDelaySec.abs() > 0.01
+                                  ? const Color(0xFF4F8EF7)
+                                  : Colors.white,
+                            ),
+                            tooltip: context.l10n.subtitleDelayTitle,
+                            onPressed: _openSubtitleDelaySheet,
                           ),
                           IconButton(
                             icon: const Icon(Icons.subtitles_outlined,

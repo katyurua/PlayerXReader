@@ -16,6 +16,7 @@ import '../services/smb_stream_proxy.dart';
 import '../services/streaming_zip_reader.dart';
 import '../services/thumbnail_service.dart';
 import 'settings/about_screens.dart';
+import 'settings/cache_manager_screen.dart';
 import 'settings/browser_settings_screen.dart';
 import 'settings/comic_settings_screen.dart';
 import 'settings/gesture_settings_screen.dart';
@@ -566,7 +567,7 @@ class SettingsScreen extends StatelessWidget {
                   title: Text(context.l10n.clearCacheTitle),
                   subtitle: Text(context.l10n.clearCacheSub),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _showClearCacheDialog(context),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CacheManagerScreen())),
                 ),
                 const Divider(height: 1),
                 ListTile(

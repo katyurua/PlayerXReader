@@ -37,10 +37,10 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
 
   String _actionLabel(BuildContext context, GestureAction a) {
     if (a == GestureAction.seekBackward10) {
-      return '快退 ${_settings.doubleTapSeekSeconds} 秒';
+      return context.l10n.gestureSeekBackwardSec(_settings.doubleTapSeekSeconds);
     }
     if (a == GestureAction.seekForward10) {
-      return '快进 ${_settings.doubleTapSeekSeconds} 秒';
+      return context.l10n.gestureSeekForwardSec(_settings.doubleTapSeekSeconds);
     }
     return a.l10nLabel(context.l10n);
   }
@@ -188,9 +188,9 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text('双击左右区域宽度'),
+                                Text(context.l10n.gestureDoubleTapSideWidth),
                                 Text(
-                                  '左右各 ${_settings.doubleTapSideWidthPercent}% · 中间 ${100 - _settings.doubleTapSideWidthPercent * 2}%',
+                                  context.l10n.gestureDoubleTapZoneValue(_settings.doubleTapSideWidthPercent, 100 - _settings.doubleTapSideWidthPercent * 2),
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
                               ],
@@ -215,7 +215,7 @@ class _GestureSettingsScreenState extends State<GestureSettingsScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text('双击跳转时间'),
+                                Text(context.l10n.gestureDoubleTapSeekSeconds),
                                 Text(
                                   '${_settings.doubleTapSeekSeconds} 秒',
                                   style: Theme.of(context).textTheme.bodySmall,

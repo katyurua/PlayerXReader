@@ -1020,5 +1020,62 @@
         "type": "int"
       }
     }
-  }
+  },
+  "subtitleDelayTitle": "Subtitle Delay",
+  "subtitleDelayTip": "Positive delays subtitles, negative advances them (embedded & external)",
+  "subtitleDelayFineLabel": "Fine",
+  "subtitleDelayCoarseLabel": "Coarse",
+  "subtitleDelayReset": "Reset",
+  "subtitleDelayManualBtn": "Manual",
+  "subtitleDelayManualTitle": "Enter Subtitle Offset (seconds)",
+  "subtitleDelayManualHint": "e.g. 2.5 or -15 (range -3600 ~ 3600)",
+  "episodePickerTitle": "Episodes",
+  "cacheManagerTitle": "Cache Manager",
+  "cacheTotalLabel": "Total Cache Size",
+  "cacheClearSelected": "Clear Selected",
+  "cacheAlbumFolderCover": "Album Folder Covers",
+  "cacheDescAlbumFolderCover": "One-time downsampled covers captured when exiting album view",
+  "cacheLyrics": "Online Lyrics Cache",
+  "cacheDescLyrics": "Saved NetEase LRC / plain-text lyric files",
+  "cacheComicIndex": "Comic Cover Index",
+  "cacheDescComicIndex": "Cover lookup metadata for comic archives and folders",
+  "cacheOfflineMusic": "Offline Cached Music",
+  "cacheDescOfflineMusic": "Full albums downloaded locally (unchecked by default)",
+  "cacheDescThumb": "Video, audio, and comic thumbnail disk cache",
+  "cacheDescVideo": "SMB streaming loopback proxy ring buffer cache",
+  "cacheDescComic": "Streamed comic pages and downscaled disk cache",
+  "cacheDescPreview": "Seek-bar preview frame LRU disk cache",
+  "cacheOfflineMusicWarning": "Offline cached music is selected. Clearing it will delete downloaded album audio files. Continue?",
+  "gestureDoubleTapSideWidth": "Double-Tap Side Zone Width",
+  "gestureDoubleTapSeekSeconds": "Double-Tap Seek Step",
+  "gestureSeekBackwardSec": "Rewind {seconds}s",
+  "@gestureSeekBackwardSec": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "gestureSeekForwardSec": "Forward {seconds}s",
+  "@gestureSeekForwardSec": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "gestureDoubleTapZoneValue": "Sides {side}% each · Center {center}%",
+  "@gestureDoubleTapZoneValue": {
+    "placeholders": {
+      "side": {
+        "type": "int"
+      },
+      "center": {
+        "type": "int"
+      }
+    }
+  },
+  "libMedia3Desc": "Music engine (Gapless queue, crossfade, EBU R128 loudness normalization)",
+  "libWebViewDesc": "WebView vertical comic rendering engine",
+  "ok": "OK"
 }

@@ -351,4 +351,42 @@ class AlbumFolderCoverService {
 
     return Uint8List.fromList(img.encodeJpg(resized, quality: _jpegQuality));
   }
+
+  /// 统计专辑文件夹封面磁盘缓存总字节数。
+  Future<int> getDiskCacheBytes() async {
+    await ensureInitialized();
+    final dir = _cacheDir;
+    if (dir == null || !dir.existsSync()) return 0;
+    int total = 0;
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          total += await entity.length();
+        }
+      }
+    } catch (_) {}
+    return total;
+  }
+
+  /// 清空全部专辑文件夹封面缓存与状态索引。
+  Future<void> clearDiskCache() async {
+    await ensureInitialized();
+    final dir = _cacheDir;
+    if (dir != null && dir.existsSync()) {
+      try {
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is File) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+    _memBytes.clear();
+    _status.clear();
+    await _persistIndex();
+    version.value++;
+    AppLogger.instance.log('ALBUM_COVER', '已清空全部专辑文件夹封面缓存');
+  }
 }
