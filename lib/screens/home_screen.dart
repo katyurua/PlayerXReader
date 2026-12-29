@@ -81,8 +81,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (resume == null) return;
                 Navigator.of(context, rootNavigator: true).push(
                   PageRouteBuilder<bool>(
-                    transitionDuration: const Duration(milliseconds: 380),
-                    reverseTransitionDuration: const Duration(milliseconds: 320),
+                    transitionDuration: const Duration(milliseconds: 160),
+                    reverseTransitionDuration: const Duration(milliseconds: 140),
                     pageBuilder: (_, __, ___) => resume.useMedia3
                         ? AudioPlayerScreen(
                             playlist: resume.playlist,
