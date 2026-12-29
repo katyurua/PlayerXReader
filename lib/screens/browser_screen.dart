@@ -950,7 +950,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
             ),
           ],
         ),
-        body: Stack(
+        body: Column(
+          children: [
+            _buildFilterBar(),
+            Expanded(
+              child: Stack(
         children: [
           ClipRect(
             child: AnimatedSwitcher(
@@ -1041,6 +1045,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
           ),
         ],
       ),
+            ),
+          ],
+        ),
       ),
     );
   }

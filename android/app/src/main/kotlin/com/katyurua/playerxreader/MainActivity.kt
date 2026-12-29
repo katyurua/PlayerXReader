@@ -1,7 +1,10 @@
 package com.katyurua.playerxreader
 
+import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.util.Rational
@@ -18,12 +21,16 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.katyurua.playerxreader/bg_playback"
         private const val PIP_CHANNEL = "com.katyurua.playerxreader/pip"
         private const val VOLUME_KEY_CHANNEL = "com.katyurua.playerxreader/volume_keys"
+        private const val EQ_FILE_PICKER_CHANNEL = "com.katyurua.playerxreader/eq_file_picker"
+        private const val REQ_PICK_EQ_FILE = 4102
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
     private var pipChannel: MethodChannel? = null
     private var volumeKeyChannel: MethodChannel? = null
+    private var eqFilePickerChannel: MethodChannel? = null
+    private var pendingEqPickResult: MethodChannel.Result? = null
     private var interceptVolumeKeys: Boolean = false
     private var comicDownscaleHandler: ComicDownscaleHandler? = null
     private var nativeSmbAvioHandler: NativeSmbAvioHandler? = null
@@ -90,6 +97,36 @@ class MainActivity : FlutterActivity() {
                 "setIntercept" -> {
                     interceptVolumeKeys = (call.arguments as? Boolean) ?: false
                     result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val eqChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, EQ_FILE_PICKER_CHANNEL)
+        eqFilePickerChannel = eqChannel
+        eqChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pickTextFile" -> {
+                    if (pendingEqPickResult != null) {
+                        result.error("BUSY", "File picker already open", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingEqPickResult = result
+                    try {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(
+                                Intent.EXTRA_MIME_TYPES,
+                                arrayOf("text/*", "application/octet-stream"),
+                            )
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_PICK_EQ_FILE)
+                    } catch (e: Throwable) {
+                        pendingEqPickResult = null
+                        result.error("PICK_ERROR", e.message, null)
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -210,6 +247,54 @@ class MainActivity : FlutterActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    private fun resolveDisplayName(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return uri.lastPathSegment ?: "EQ.txt"
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_EQ_FILE) {
+            val pending = pendingEqPickResult
+            pendingEqPickResult = null
+            if (pending == null) return
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                pending.success(null)
+                return
+            }
+            val uri = data.data!!
+            try {
+                val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }
+                if (content == null) {
+                    pending.error("READ_ERROR", "Unable to read selected file", null)
+                } else {
+                    pending.success(
+                        mapOf(
+                            "name" to resolveDisplayName(uri),
+                            "content" to content,
+                        ),
+                    )
+                }
+            } catch (e: Throwable) {
+                pending.error("READ_ERROR", e.message, null)
+            }
+        }
+    }
+
     override fun onDestroy() {
         PlaybackForegroundService.onMediaCommand = null
         PlaybackForegroundService.onDebugLog = null
@@ -230,6 +315,9 @@ class MainActivity : FlutterActivity() {
         pipChannel = null
         volumeKeyChannel?.setMethodCallHandler(null)
         volumeKeyChannel = null
+        eqFilePickerChannel?.setMethodCallHandler(null)
+        eqFilePickerChannel = null
+        pendingEqPickResult = null
         interceptVolumeKeys = false
         methodChannel?.setMethodCallHandler(null)
         methodChannel = null

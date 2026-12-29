@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import '../services/app_database.dart';
@@ -1113,75 +1112,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                                     ),
                                   ],
                                 ),
-                                SizedBox(
-                                  height: 44,
-                                  child: ListView.separated(
-                                    scrollDirection: Axis.horizontal,
-                                    itemCount: _totalPages,
-                                    separatorBuilder: (_, __) => const SizedBox(width: 6),
-                                    itemBuilder: (_, idx) {
-                                      final isCur = idx == pageVal;
-                                      final isBm = _bookmarks.contains(idx);
-                                      final isLocalImg = widget.isImageGallery &&
-                                          idx < widget.comics.length &&
-                                          widget.comics[idx].sourceType == MediaSourceType.local;
-                                      return InkWell(
-                                        borderRadius: BorderRadius.circular(6),
-                                        onTap: () => _jumpToPage(idx),
-                                        child: Container(
-                                          width: 38,
-                                          decoration: BoxDecoration(
-                                            color: isCur
-                                                ? const Color(0xFF4F8EF7)
-                                                : Colors.white.withValues(alpha: 0.14),
-                                            borderRadius: BorderRadius.circular(6),
-                                            border: isBm
-                                                ? Border.all(
-                                                    color: const Color(0xFFFFC857),
-                                                    width: 1.5,
-                                                  )
-                                                : null,
-                                          ),
-                                          clipBehavior: Clip.antiAlias,
-                                          child: Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              if (isLocalImg)
-                                                Image.file(
-                                                  File(widget.comics[idx].path),
-                                                  fit: BoxFit.cover,
-                                                  cacheWidth: 64,
-                                                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                                                ),
-                                              Center(
-                                                child: Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                                                  decoration: BoxDecoration(
-                                                    color: isLocalImg
-                                                        ? Colors.black54
-                                                        : Colors.transparent,
-                                                    borderRadius: BorderRadius.circular(3),
-                                                  ),
-                                                  child: Text(
-                                                    '${idx + 1}',
-                                                    style: TextStyle(
-                                                      color: Colors.white,
-                                                      fontSize: 11,
-                                                      fontWeight: isCur
-                                                          ? FontWeight.w700
-                                                          : FontWeight.w500,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [

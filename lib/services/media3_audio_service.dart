@@ -474,4 +474,29 @@ class Media3AudioService {
     final res = await _channel.invokeMethod('resetEqualizer');
     return _parseEqInfo(res);
   }
+
+  Future<void> setParametricEq({
+    required bool enabled,
+    required double preampDb,
+    required List<Map<String, dynamic>> filters,
+  }) async {
+    if (!Platform.isAndroid) return;
+    _ensureInit();
+    AppLogger.instance.log(
+      'MEDIA3',
+      '应用参数化 EQ: enabled=$enabled preamp=${preampDb.toStringAsFixed(2)}dB filters=${filters.length}',
+    );
+    await _channel.invokeMethod('setParametricEq', {
+      'enabled': enabled,
+      'preampDb': preampDb,
+      'filters': filters,
+    });
+  }
+
+  Future<void> clearParametricEq() async {
+    if (!Platform.isAndroid) return;
+    _ensureInit();
+    AppLogger.instance.log('MEDIA3', '清除参数化 EQ');
+    await _channel.invokeMethod('clearParametricEq');
+  }
 }

@@ -15,8 +15,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -62,6 +66,10 @@ class Media3AudioHandler(
     private var equalizer: Equalizer? = null
     private var eqEnabled: Boolean = false
     private val eqBandLevelsMb = mutableMapOf<Int, Int>()
+    private var peqEnabled: Boolean = false
+    private var peqPreampDb: Double = 0.0
+    private var peqFilters: List<ParametricEqAudioProcessor.FilterSpec> = emptyList()
+    private val peqProcessors = mutableListOf<ParametricEqAudioProcessor>()
     private var activeGainDb: Float = 0f
     private var activeFadeFactor: Float = 1f
     private var activeMediaId: String? = null
@@ -178,6 +186,7 @@ class Media3AudioHandler(
         PlaybackForegroundService.enqueueLog("[Media3] $msg")
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     private fun createExoPlayer(): ExoPlayer {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -194,7 +203,29 @@ class Media3AudioHandler(
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        return ExoPlayer.Builder(context)
+        val eqProcessor = ParametricEqAudioProcessor().apply {
+            updateProfile(peqEnabled, peqPreampDb, peqFilters)
+        }
+        peqProcessors.add(eqProcessor)
+        if (peqProcessors.size > 4) {
+            peqProcessors.removeAt(0)
+        }
+
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(eqProcessor))
+                    .build()
+            }
+        }
+
+        return ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -1025,6 +1056,50 @@ class Media3AudioHandler(
                     result.success(buildEqualizerInfo())
                 }
 
+                "setParametricEq" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val enabled = args?.get("enabled") == true
+                    val preampDb = (args?.get("preampDb") as? Number)?.toDouble() ?: 0.0
+                    val rawFilters = args?.get("filters") as? List<*>
+                    val parsed = mutableListOf<ParametricEqAudioProcessor.FilterSpec>()
+                    if (rawFilters != null) {
+                        for (item in rawFilters) {
+                            val fm = item as? Map<*, *> ?: continue
+                            val type = (fm["type"] as? String) ?: "PK"
+                            val freqHz = (fm["freqHz"] as? Number)?.toDouble() ?: continue
+                            val gainDb = (fm["gainDb"] as? Number)?.toDouble() ?: 0.0
+                            val q = (fm["q"] as? Number)?.toDouble() ?: 1.41
+                            parsed.add(
+                                ParametricEqAudioProcessor.FilterSpec(
+                                    type = type,
+                                    freqHz = freqHz,
+                                    gainDb = gainDb,
+                                    q = q,
+                                ),
+                            )
+                        }
+                    }
+                    peqEnabled = enabled
+                    peqPreampDb = preampDb
+                    peqFilters = parsed
+                    for (proc in peqProcessors) {
+                        proc.updateProfile(peqEnabled, peqPreampDb, peqFilters)
+                    }
+                    logMsg("setParametricEq: enabled=$peqEnabled preamp=${peqPreampDb}dB filters=${peqFilters.size} procs=${peqProcessors.size}")
+                    result.success(null)
+                }
+
+                "clearParametricEq" -> {
+                    peqEnabled = false
+                    peqPreampDb = 0.0
+                    peqFilters = emptyList()
+                    for (proc in peqProcessors) {
+                        proc.clearProfile()
+                    }
+                    logMsg("clearParametricEq")
+                    result.success(null)
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -1038,6 +1113,7 @@ class Media3AudioHandler(
         loudnessEnhancer = null
         releaseEqualizer(equalizer)
         equalizer = null
+        peqProcessors.clear()
         primaryListener = null
         pendingNextUri = null
         pendingNextMediaId = null
