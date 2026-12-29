@@ -1078,6 +1078,126 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     );
   }
 
+  void _showEpisodePickerSheet() {
+    final list = widget.playlist;
+    if (list.isEmpty) return;
+    _hideTimer?.cancel();
+    final initialOffset = (_currentIndex * 52.0 - 80.0).clamp(0.0, double.infinity);
+    final scrollCtrl = ScrollController(initialScrollOffset: initialOffset);
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF181A24),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.6,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+                child: Row(
+                  children: [
+                    const Text(
+                      '选集切换',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${_currentIndex + 1} / ${list.length}',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: Colors.white12),
+              Flexible(
+                child: ListView.builder(
+                  controller: scrollCtrl,
+                  shrinkWrap: true,
+                  itemExtent: 52,
+                  itemCount: list.length,
+                  itemBuilder: (_, i) {
+                    final it = list[i];
+                    final active = i == _currentIndex;
+                    return InkWell(
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        if (!active) unawaited(_playIndex(i));
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 30,
+                              height: 24,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? const Color(0xFF4F8EF7)
+                                    : Colors.white.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '${i + 1}',
+                                style: TextStyle(
+                                  color: active ? Colors.white : Colors.white70,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                it.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: active ? const Color(0xFF4F8EF7) : Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: active ? FontWeight.w700 : FontWeight.normal,
+                                ),
+                              ),
+                            ),
+                            if (active) ...[
+                              const SizedBox(width: 8),
+                              const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Color(0xFF4F8EF7),
+                                size: 20,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ).whenComplete(() {
+      scrollCtrl.dispose();
+      if (mounted && _showControls) _resetHideTimer();
+    });
+  }
+
   Future<void> _openCurrent() async {
     _openingMedia = true;
     final item = _currentItem;
@@ -2426,12 +2546,22 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                     tooltip: _playlistCtrl.loopMode.l10nLabel(context.l10n),
                                     onPressed: _cycleLoopMode,
                                   ),
-                                  Text(
-                                    '${_currentIndex + 1}/${widget.playlist.length}',
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w500,
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: _showEpisodePickerSheet,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 6,
+                                      ),
+                                      child: Text(
+                                        '${_currentIndex + 1}/${widget.playlist.length}',
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ],
