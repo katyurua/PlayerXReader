@@ -115,6 +115,24 @@ class MiniAudioPlayerService {
 
   bool get hasActiveSession => _active && state.value != null;
 
+  static String _stripExtension(String name) {
+    final trimmed = name.trim();
+    final dot = trimmed.lastIndexOf('.');
+    if (dot > 0 && dot < trimmed.length - 1) {
+      return trimmed.substring(0, dot).trim();
+    }
+    return trimmed;
+  }
+
+  /// 迷你播放栏标题优先级：文件内 tag 标题 > CUE 曲目标题 > 去扩展名后的文件名
+  static String _resolveDisplayTitle(BrowserItem item, LyricsDocument? lyrics) {
+    final tagTitle = lyrics?.title?.trim();
+    if (tagTitle != null && tagTitle.isNotEmpty) return tagTitle;
+    final cueTitle = item.cueTitle?.trim();
+    if (cueTitle != null && cueTitle.isNotEmpty) return cueTitle;
+    return _stripExtension(item.name);
+  }
+
   void attach({
     required BrowserItem item,
     required List<BrowserItem> playlist,
@@ -137,9 +155,7 @@ class MiniAudioPlayerService {
 
     state.value = MiniAudioState(
       item: item,
-      title: item.name.trim().isNotEmpty
-          ? item.name
-          : (lyrics?.title?.trim() ?? item.name),
+      title: _resolveDisplayTitle(item, lyrics),
       artist: lyrics?.artist?.trim().isNotEmpty == true
           ? lyrics!.artist!.trim()
           : null,
@@ -340,9 +356,7 @@ class MiniAudioPlayerService {
       );
       state.value = MiniAudioState(
         item: item,
-        title: item.name.trim().isNotEmpty
-            ? item.name
-            : (lyrics?.title?.trim() ?? item.name),
+        title: _resolveDisplayTitle(item, lyrics),
         artist: lyrics?.artist?.trim().isNotEmpty == true
             ? lyrics!.artist!.trim()
             : null,
@@ -393,9 +407,7 @@ class MiniAudioPlayerService {
       );
       state.value = MiniAudioState(
         item: item,
-        title: item.name.trim().isNotEmpty
-            ? item.name
-            : (lyrics?.title?.trim() ?? item.name),
+        title: _resolveDisplayTitle(item, lyrics),
         artist: lyrics?.artist?.trim().isNotEmpty == true
             ? lyrics!.artist!.trim()
             : null,
