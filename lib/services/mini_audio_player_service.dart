@@ -7,6 +7,7 @@ import '../models/browser_item.dart';
 import '../models/playback_settings.dart';
 import 'app_logger.dart';
 import 'audio_loudness_service.dart';
+import 'audio_tag_service.dart';
 import 'background_playback_service.dart';
 import 'lyrics_service.dart';
 import 'media3_audio_service.dart';
@@ -19,6 +20,9 @@ class MiniAudioState {
   final BrowserItem item;
   final String title;
   final String? artist;
+  final String? album;
+  final AudioTagInfo? audioTag;
+  final AudioTagInfo? audioTag;
   final Uint8List? coverBytes;
   final LyricsDocument? lyrics;
   final List<BrowserItem> playlist;
@@ -33,6 +37,8 @@ class MiniAudioState {
     required this.item,
     required this.title,
     this.artist,
+    this.album,
+    this.audioTag,
     this.coverBytes,
     this.lyrics,
     required this.playlist,
@@ -51,6 +57,8 @@ class MiniAudioState {
     BrowserItem? item,
     String? title,
     String? artist,
+    String? album,
+    AudioTagInfo? audioTag,
     Uint8List? coverBytes,
     LyricsDocument? lyrics,
     int? currentIndex,
@@ -63,6 +71,8 @@ class MiniAudioState {
       item: item ?? this.item,
       title: title ?? this.title,
       artist: artist ?? this.artist,
+      album: album ?? this.album,
+      audioTag: audioTag ?? this.audioTag,
       coverBytes: coverBytes ?? this.coverBytes,
       lyrics: lyrics ?? this.lyrics,
       playlist: playlist,
@@ -93,6 +103,7 @@ class MiniAudioResumePayload {
     required this.directoryItems,
     required this.currentIndex,
     required this.loopMode,
+    this.audioTag,
     this.coverBytes,
     this.lyrics,
     required this.position,
@@ -115,22 +126,51 @@ class MiniAudioPlayerService {
 
   bool get hasActiveSession => _active && state.value != null;
 
-  static String _stripExtension(String name) {
-    final trimmed = name.trim();
-    final dot = trimmed.lastIndexOf('.');
-    if (dot > 0 && dot < trimmed.length - 1) {
-      return trimmed.substring(0, dot).trim();
+  /// 严格只读音频文件内嵌 tag（不随外部/在线歌词变化）：
+  /// - CUE 轨道优先使用 CUE 曲目信息
+  /// - 普通音频优先使用文件内 tag，标题回退为去扩展名后的文件名
+  static String _resolveDisplayTitle(BrowserItem item, AudioTagInfo? tag) {
+    if (item.isCueTrack) {
+      final cueTitle = item.cueTitle?.trim();
+      if (cueTitle != null && cueTitle.isNotEmpty) return cueTitle;
     }
-    return trimmed;
+    final tagTitle = tag?.title?.trim();
+    if (tagTitle != null && tagTitle.isNotEmpty) return tagTitle;
+    return AudioTagService.stripExtension(item.name);
   }
 
-  /// 迷你播放栏标题优先级：文件内 tag 标题 > CUE 曲目标题 > 去扩展名后的文件名
-  static String _resolveDisplayTitle(BrowserItem item, LyricsDocument? lyrics) {
-    final tagTitle = lyrics?.title?.trim();
-    if (tagTitle != null && tagTitle.isNotEmpty) return tagTitle;
-    final cueTitle = item.cueTitle?.trim();
-    if (cueTitle != null && cueTitle.isNotEmpty) return cueTitle;
-    return _stripExtension(item.name);
+  static String? _resolveDisplayArtist(BrowserItem item, AudioTagInfo? tag) {
+    if (item.isCueTrack) {
+      final cueArtist = item.cuePerformer?.trim();
+      if (cueArtist != null && cueArtist.isNotEmpty) return cueArtist;
+    }
+    final tagArtist = tag?.artist?.trim();
+    if (tagArtist != null && tagArtist.isNotEmpty) return tagArtist;
+    return null;
+  }
+
+  static String? _resolveDisplayAlbum(BrowserItem item, AudioTagInfo? tag) {
+    if (item.isCueTrack) {
+      final cueAlbum = item.cueAlbum?.trim();
+      if (cueAlbum != null && cueAlbum.isNotEmpty) return cueAlbum;
+    }
+    final tagAlbum = tag?.album?.trim();
+    if (tagAlbum != null && tagAlbum.isNotEmpty) return tagAlbum;
+    return null;
+  }
+
+  Future<void> _hydrateAudioTag(BrowserItem item) async {
+    final tag = await AudioTagService.instance.readFor(item);
+    final cur = state.value;
+    if (!_active || cur == null || cur.item.cacheKey != item.cacheKey) return;
+    if (tag == null || tag.isEmpty) return;
+    state.value = cur.copyWith(
+      audioTag: tag,
+      title: _resolveDisplayTitle(item, tag),
+      artist: _resolveDisplayArtist(item, tag),
+      album: _resolveDisplayAlbum(item, tag),
+    );
+    _syncNotification(includeArtwork: false);
   }
 
   void attach({
@@ -139,6 +179,7 @@ class MiniAudioPlayerService {
     required List<BrowserItem> directoryItems,
     required int currentIndex,
     required PlayLoopMode loopMode,
+    AudioTagInfo? audioTag,
     Uint8List? coverBytes,
     LyricsDocument? lyrics,
     required Duration position,
@@ -153,12 +194,16 @@ class MiniAudioPlayerService {
       loopMode: loopMode,
     );
 
+    final resolvedTag = audioTag ?? AudioTagService.instance.getCached(item);
+    final effectiveTag = (resolvedTag != null && resolvedTag.isNotEmpty)
+        ? resolvedTag
+        : null;
     state.value = MiniAudioState(
       item: item,
-      title: _resolveDisplayTitle(item, lyrics),
-      artist: lyrics?.artist?.trim().isNotEmpty == true
-          ? lyrics!.artist!.trim()
-          : null,
+      title: _resolveDisplayTitle(item, effectiveTag),
+      artist: _resolveDisplayArtist(item, effectiveTag),
+      album: _resolveDisplayAlbum(item, effectiveTag),
+      audioTag: effectiveTag,
       coverBytes: coverBytes,
       lyrics: lyrics,
       playlist: playlist,
@@ -202,6 +247,9 @@ class MiniAudioPlayerService {
         unawaited(playNext(fromCompletion: true));
       }
     }));
+    if (resolvedTag == null) {
+      unawaited(_hydrateAudioTag(item));
+    }
     unawaited(_prepareNextMedia3Track());
 
     BackgroundPlaybackService.instance.setCommandHandler((action) {
@@ -292,6 +340,7 @@ class MiniAudioPlayerService {
       directoryItems: cur.directoryItems,
       currentIndex: cur.currentIndex,
       loopMode: cur.loopMode,
+      audioTag: cur.audioTag,
       coverBytes: cur.coverBytes,
       lyrics: cur.lyrics,
       position: cur.position,
@@ -350,16 +399,21 @@ class MiniAudioPlayerService {
               size: item.size,
               isWebDav: item.sourceType == MediaSourceType.webdav,
             );
-      final lyrics = await LyricsService.instance.loadFor(
-        item,
-        siblingItems: cur.directoryItems,
-      );
+      final metaResults = await Future.wait([
+        LyricsService.instance.loadFor(
+          item,
+          siblingItems: cur.directoryItems,
+        ),
+        AudioTagService.instance.readFor(item),
+      ]);
+      final lyrics = metaResults[0] as LyricsDocument?;
+      final audioTag = metaResults[1] as AudioTagInfo?;
       state.value = MiniAudioState(
         item: item,
-        title: _resolveDisplayTitle(item, lyrics),
-        artist: lyrics?.artist?.trim().isNotEmpty == true
-            ? lyrics!.artist!.trim()
-            : null,
+        title: _resolveDisplayTitle(item, audioTag),
+        artist: _resolveDisplayArtist(item, audioTag),
+        album: _resolveDisplayAlbum(item, audioTag),
+        audioTag: audioTag,
         coverBytes: null,
         lyrics: lyrics,
         playlist: cur.playlist,
@@ -401,16 +455,21 @@ class MiniAudioPlayerService {
       final ps = await PlaybackSettings.load();
       final info = await AudioLoudnessService.instance.resolveForMedia3(item, ps);
       unawaited(Media3AudioService.instance.setLoudnessGain(info.appliedGainDb));
-      final lyrics = await LyricsService.instance.loadFor(
-        item,
-        siblingItems: cur.directoryItems,
-      );
+      final metaResults = await Future.wait([
+        LyricsService.instance.loadFor(
+          item,
+          siblingItems: cur.directoryItems,
+        ),
+        AudioTagService.instance.readFor(item),
+      ]);
+      final lyrics = metaResults[0] as LyricsDocument?;
+      final audioTag = metaResults[1] as AudioTagInfo?;
       state.value = MiniAudioState(
         item: item,
-        title: _resolveDisplayTitle(item, lyrics),
-        artist: lyrics?.artist?.trim().isNotEmpty == true
-            ? lyrics!.artist!.trim()
-            : null,
+        title: _resolveDisplayTitle(item, audioTag),
+        artist: _resolveDisplayArtist(item, audioTag),
+        album: _resolveDisplayAlbum(item, audioTag),
+        audioTag: audioTag,
         coverBytes: null,
         lyrics: lyrics,
         playlist: cur.playlist,

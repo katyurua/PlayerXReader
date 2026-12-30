@@ -10,6 +10,7 @@ import '../models/playback_settings.dart';
 import '../services/app_database.dart';
 import '../services/app_logger.dart';
 import '../services/audio_loudness_service.dart';
+import '../services/audio_tag_service.dart';
 import '../services/background_playback_service.dart';
 import '../services/lyrics_service.dart';
 import '../services/netease_lyric_service.dart';
@@ -57,6 +58,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
 
   PlaybackSettings _playbackSettings = const PlaybackSettings();
   Uint8List? _coverBytes;
+  AudioTagInfo? _audioTag;
   LyricsDocument? _lyrics;
   int _lyricsOffsetMs = 0;
   bool _lyricsAutoDownloading = false;
@@ -96,6 +98,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
 
     if (resume != null) {
       _coverBytes = resume.coverBytes;
+      _audioTag = resume.audioTag;
       _lyrics = resume.lyrics;
       _position = _audio.position;
       _duration = _audio.duration;
@@ -360,6 +363,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
     if (mounted) {
       setState(() {
         _coverBytes = null;
+        _audioTag = null;
         _lyrics = null;
         _lyricsAutoDownloading = false;
         _position = Duration.zero;
@@ -451,6 +455,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
     if (mounted) {
       setState(() {
         _coverBytes = null;
+        _audioTag = null;
         _lyrics = null;
         _lyricsAutoDownloading = false;
         _position = Duration.zero;
@@ -552,12 +557,15 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
         forceReload: forceReload,
       ),
       LyricsService.instance.getOffsetMs(item),
+      AudioTagService.instance.readFor(item),
     ]);
     if (mounted && _currentItem.cacheKey == item.cacheKey) {
       final doc = results[0] as LyricsDocument?;
+      final tag = results[2] as AudioTagInfo?;
       setState(() {
         _lyrics = doc;
         _lyricsOffsetMs = results[1] as int;
+        _audioTag = tag;
       });
       if ((doc == null || doc.isEmpty) && _playbackSettings.audioShowLyrics) {
         unawaited(_maybeAutoDownloadLyrics(item));
@@ -675,12 +683,20 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       return;
     }
     final item = _currentItem;
-    final title = item.name.trim().isNotEmpty
-        ? item.name
-        : (_lyrics?.title?.trim() ?? item.name);
-    final subtitle = _lyrics?.artist?.trim().isNotEmpty == true
-        ? _lyrics!.artist!.trim()
-        : (_isPlaying ? '正在后台播放音频 (Media3)' : '音频已暂停');
+    final cueTitle = item.isCueTrack ? item.cueTitle?.trim() : null;
+    final tagTitle = _audioTag?.title?.trim();
+    final title = (cueTitle != null && cueTitle.isNotEmpty)
+        ? cueTitle
+        : (tagTitle != null && tagTitle.isNotEmpty)
+            ? tagTitle
+            : AudioTagService.stripExtension(item.name);
+    final cueArtist = item.isCueTrack ? item.cuePerformer?.trim() : null;
+    final tagArtist = _audioTag?.artist?.trim();
+    final subtitle = (cueArtist != null && cueArtist.isNotEmpty)
+        ? cueArtist
+        : (tagArtist != null && tagArtist.isNotEmpty)
+            ? tagArtist
+            : (_isPlaying ? '正在后台播放音频 (Media3)' : '音频已暂停');
     unawaited(
       BackgroundPlaybackService.instance.startOrUpdate(
         title: title,
@@ -761,6 +777,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       directoryItems: widget.directoryItems,
       currentIndex: _playlistCtrl.currentIndex,
       loopMode: _playlistCtrl.loopMode,
+      audioTag: _audioTag,
       coverBytes: _coverBytes,
       lyrics: _lyrics,
       position: _position,
