@@ -134,7 +134,7 @@ extension _ThumbnailAudioExtract on ThumbnailService {
     final effExt = item.extension.isNotEmpty
         ? item.extension
         : p.extension(item.path).toLowerCase();
-    if (!_directParsedAudioExts.contains(effExt)) {
+    if (!ThumbnailService._directParsedAudioExts.contains(effExt)) {
       final ff = await _extractAudioCoverWithFfmpeg(
         item,
         targetGen: targetGen,

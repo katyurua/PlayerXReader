@@ -50,7 +50,7 @@ extension _SeekPreviewWorkers on SeekPreviewService {
                 isWebDav: true,
               ));
 
-    final rootDir = await _rootCacheDir();
+    final rootDir = await SeekPreviewService._rootCacheDir();
     final dirName = CacheKeyUtils.safeFileStem(item.cacheKey);
     final videoDir = Directory(p.join(rootDir.path, dirName));
     _activeVideoDir = videoDir;

@@ -20,7 +20,7 @@ extension _MusicCacheAlbumJob on MusicCacheService {
     _cancelRequested = false;
     final totalSw = Stopwatch()..start();
     final rootPath = await getRootPath();
-    final albumId = _computeAlbumId(folder, server);
+    final albumId = MusicCacheService._computeAlbumId(folder, server);
     final stagingDirPath = p.join(rootPath, '.staging_${albumId}_${DateTime.now().millisecondsSinceEpoch}');
     final tmpWorkDirPath = p.join(stagingDirPath, '.tmp_work');
     final finalDirPath = p.join(rootPath, albumId);
@@ -155,7 +155,7 @@ extension _MusicCacheAlbumJob on MusicCacheService {
             final localSrc = resolvedLocalForCue[track.sourceFileName.toLowerCase()];
             if (localSrc == null) continue;
             final trackNumStr = track.trackNumber.toString().padLeft(2, '0');
-            final safeTitle = _sanitizeFileName(track.title);
+            final safeTitle = MusicCacheService._sanitizeFileName(track.title);
             final meta = <String, String>{
               'title': track.title,
               'album': track.album,
@@ -184,7 +184,7 @@ extension _MusicCacheAlbumJob on MusicCacheService {
       // 2) 非 CUE 音轨
       for (final a in audioItems) {
         if (cueConsumedAudioPaths.contains(a.path)) continue;
-        final safeBase = _sanitizeFileName(a.baseNameWithoutExt);
+        final safeBase = MusicCacheService._sanitizeFileName(a.baseNameWithoutExt);
         jobs.add(_TranscodeJob(
           outputFileName: '$safeBase.opus',
           remoteItem: a,
@@ -318,7 +318,7 @@ extension _MusicCacheAlbumJob on MusicCacheService {
         totalBytes: measuredBytes,
         fromCue: fromCue,
       );
-      await File(p.join(stagingDirPath, _manifestFileName))
+      await File(p.join(stagingDirPath, MusicCacheService._manifestFileName))
           .writeAsString(jsonEncode(info.toJson()));
 
       // 7) 原子替换目标专辑目录
@@ -394,7 +394,7 @@ extension _MusicCacheAlbumJob on MusicCacheService {
       cacheVersion.value++;
       AppLogger.instance.log(
         'MUSIC_CACHE',
-        '专辑缓存完成: "${folder.name}" 成功=$succeeded 失败=$failed 大小=${formatBytes(measuredBytes)} 耗时=${totalSw.elapsedMilliseconds}ms fromCue=$fromCue',
+        '专辑缓存完成: "${folder.name}" 成功=$succeeded 失败=$failed 大小=${MusicCacheService.formatBytes(measuredBytes)} 耗时=${totalSw.elapsedMilliseconds}ms fromCue=$fromCue',
       );
       emit(
         running: false,

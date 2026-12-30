@@ -18,7 +18,7 @@ extension _ComicReaderNavigation on _ComicReaderScreenState {
     if (savedEye != null) {
       _eyeCareOpacity = (double.tryParse(savedEye) ?? 0.0).clamp(0.0, 0.45);
     }
-    unawaited(_volumeKeyChannel.invokeMethod('setIntercept', _volumeKeyPageTurn));
+    unawaited(_ComicReaderScreenState._volumeKeyChannel.invokeMethod('setIntercept', _volumeKeyPageTurn));
     await _loadBookmarks();
     ComicDownscaleService.instance.syncConfig(_settings);
     await _loadComic();

@@ -37,7 +37,7 @@ extension _ComicReaderSheets on _ComicReaderScreenState {
                     setModal(() {});
                     _setState(() => _volumeKeyPageTurn = v);
                     unawaited(AppDatabase.instance.setKv('comic_volume_key_turn_v1', v ? '1' : '0'));
-                    unawaited(_volumeKeyChannel.invokeMethod('setIntercept', v));
+                    unawaited(_ComicReaderScreenState._volumeKeyChannel.invokeMethod('setIntercept', v));
                   },
                 ),
                 Row(

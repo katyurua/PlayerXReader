@@ -160,7 +160,7 @@ class _InflateWorker {
 
 extension _StreamingZipCacheAndCd on StreamingZipReader {
   Future<void> _loadOrReadCentralDirectory() async {
-    final dir = await _cacheDir();
+    final dir = await StreamingZipReader._cacheDir();
     final srcModMs = await _getSourceModifiedMs();
     final cdFile = File(p.join(dir.path, '${_safeArchiveId}_cd.json'));
 
@@ -173,7 +173,7 @@ extension _StreamingZipCacheAndCd on StreamingZipReader {
           srcModMs == meta.sourceModifiedMs) {
         if (!meta.isComic) {
           isValidComic = false;
-          knownNonComicKeys.add(item.cacheKey);
+          StreamingZipReader.knownNonComicKeys.add(item.cacheKey);
           entries = [];
           unawaited(ComicCoverIndexStore.instance.save(item, isComic: false));
           return;
@@ -317,7 +317,7 @@ extension _StreamingZipCacheAndCd on StreamingZipReader {
           nonImageCount++;
           if (nonImageCount >= 2) {
             isValidComic = false;
-            knownNonComicKeys.add(item.cacheKey);
+            StreamingZipReader.knownNonComicKeys.add(item.cacheKey);
             entries = [];
             return;
           }
@@ -328,11 +328,11 @@ extension _StreamingZipCacheAndCd on StreamingZipReader {
 
     if (parsed.isEmpty) {
       isValidComic = false;
-      knownNonComicKeys.add(item.cacheKey);
+      StreamingZipReader.knownNonComicKeys.add(item.cacheKey);
       entries = [];
       return;
     }
-    parsed.sort((a, b) => _naturalCompare(a.name, b.name));
+    parsed.sort((a, b) => StreamingZipReader._naturalCompare(a.name, b.name));
     entries = parsed;
   }
 

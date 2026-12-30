@@ -132,7 +132,7 @@ extension _PlayerScreenControls on _PlayerScreenState {
     final w = _player.state.width ?? 16;
     final h = _player.state.height ?? 9;
     try {
-      final ok = await _pipChannel.invokeMethod<bool>(
+      final ok = await _PlayerScreenState._pipChannel.invokeMethod<bool>(
         'enterPip',
         {'width': w > 0 ? w : 16, 'height': h > 0 ? h : 9},
       );

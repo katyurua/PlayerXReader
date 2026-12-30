@@ -22,7 +22,7 @@ extension _MusicCacheTranscode on MusicCacheService {
     final tmpFile = File('$outputPath.part');
     final sw = Stopwatch()..start();
     try {
-      AppLogger.instance.log('MUSIC_CACHE', '开始下载远程文件: ${item.name} (${formatBytes(item.size)})');
+      AppLogger.instance.log('MUSIC_CACHE', '开始下载远程文件: ${item.name} (${MusicCacheService.formatBytes(item.size)})');
       final req = await client.getUrl(Uri.parse(url));
       final resp = await req.close();
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
@@ -48,7 +48,7 @@ extension _MusicCacheTranscode on MusicCacheService {
       sw.stop();
       AppLogger.instance.log(
         'MUSIC_CACHE',
-        '远程文件下载完成: ${item.name} (${formatBytes(received)}, ${sw.elapsedMilliseconds}ms)',
+        '远程文件下载完成: ${item.name} (${MusicCacheService.formatBytes(received)}, ${sw.elapsedMilliseconds}ms)',
       );
       return true;
     } catch (e) {
@@ -74,7 +74,7 @@ extension _MusicCacheTranscode on MusicCacheService {
   Future<String> _decodeCueBytes(Uint8List bytes) async {
     if (Platform.isAndroid) {
       try {
-        final res = await _channel.invokeMapMethod<String, dynamic>(
+        final res = await MusicCacheService._channel.invokeMapMethod<String, dynamic>(
           'decodeCueBytes',
           {'bytes': bytes},
         );
@@ -195,7 +195,7 @@ extension _MusicCacheTranscode on MusicCacheService {
         final loudness = AudioLoudnessService.parseEbur128Output(logs);
         AppLogger.instance.log(
           'MUSIC_CACHE',
-          'FFmpeg 转码成功: "${job.outputFileName}" (${formatBytes(outSize)}, ${sw.elapsedMilliseconds}ms, ebur128=${loudness != null ? "${loudness.integrated.toStringAsFixed(1)}LUFS/${loudness.truePeak.toStringAsFixed(1)}dBTP" : "none"})',
+          'FFmpeg 转码成功: "${job.outputFileName}" (${MusicCacheService.formatBytes(outSize)}, ${sw.elapsedMilliseconds}ms, ebur128=${loudness != null ? "${loudness.integrated.toStringAsFixed(1)}LUFS/${loudness.truePeak.toStringAsFixed(1)}dBTP" : "none"})',
         );
         return (ok: outSize > 0, loudness: loudness);
       } else if (ReturnCode.isCancel(rc)) {
@@ -269,28 +269,28 @@ extension _MusicCacheTranscode on MusicCacheService {
         AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L580): $e');
       }
 
-      final needCompress = shortEdge > _maxCoverShortEdge || srcSize > _maxCoverBytes;
+      final needCompress = shortEdge > MusicCacheService._maxCoverShortEdge || srcSize > MusicCacheService._maxCoverBytes;
       AppLogger.instance.log(
         'MUSIC_CACHE',
-        '封面检查: "${coverItem.name}" shortEdge=$shortEdge size=${formatBytes(srcSize)} needCompress=$needCompress',
+        '封面检查: "${coverItem.name}" shortEdge=$shortEdge size=${MusicCacheService.formatBytes(srcSize)} needCompress=$needCompress',
       );
 
       if (needCompress && Platform.isAndroid) {
         final outWebp = p.join(stagingDir, 'cover.webp');
-        final res = await _channel.invokeMapMethod<String, dynamic>(
+        final res = await MusicCacheService._channel.invokeMapMethod<String, dynamic>(
           'compressCoverToWebp60',
           {
             'inputPath': localSrcPath,
             'outputPath': outWebp,
-            'maxShortEdge': _maxCoverShortEdge,
-            'quality': _coverQuality,
+            'maxShortEdge': MusicCacheService._maxCoverShortEdge,
+            'quality': MusicCacheService._coverQuality,
           },
         );
         if (res != null && res['ok'] == true) {
           sw.stop();
           AppLogger.instance.log(
             'MUSIC_CACHE',
-            '封面已缩放并压缩为 cover.webp (q=$_coverQuality): ${formatBytes(srcSize)} -> ${formatBytes((res['sizeBytes'] as num?)?.toInt() ?? 0)} (${sw.elapsedMilliseconds}ms)',
+            '封面已缩放并压缩为 cover.webp (q=${MusicCacheService._coverQuality}): ${MusicCacheService.formatBytes(srcSize)} -> ${MusicCacheService.formatBytes((res['sizeBytes'] as num?)?.toInt() ?? 0)} (${sw.elapsedMilliseconds}ms)',
           );
           return;
         }
@@ -306,7 +306,7 @@ extension _MusicCacheTranscode on MusicCacheService {
       await srcFile.copy(outPath);
       AppLogger.instance.log(
         'MUSIC_CACHE',
-        '封面直接复制: ${coverItem.name} -> cover$ext (${formatBytes(srcSize)})',
+        '封面直接复制: ${coverItem.name} -> cover$ext (${MusicCacheService.formatBytes(srcSize)})',
       );
     } finally {
       if (isTempSrc) {

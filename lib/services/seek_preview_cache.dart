@@ -118,11 +118,11 @@ extension _SeekPreviewCache on SeekPreviewService {
 
         final jpegBytes = encoded['jpeg'] as Uint8List;
         final slots = encoded['slots'] as List<int>;
-        final spriteTmp = File(p.join(videoDir.path, '$_spriteFileName.tmp'));
-        final spriteFinal = File(p.join(videoDir.path, _spriteFileName));
+        final spriteTmp = File(p.join(videoDir.path, '${SeekPreviewService._spriteFileName}.tmp'));
+        final spriteFinal = File(p.join(videoDir.path, SeekPreviewService._spriteFileName));
         final manifestTmp =
-            File(p.join(videoDir.path, '$_manifestFileName.tmp'));
-        final manifestFinal = File(p.join(videoDir.path, _manifestFileName));
+            File(p.join(videoDir.path, '${SeekPreviewService._manifestFileName}.tmp'));
+        final manifestFinal = File(p.join(videoDir.path, SeekPreviewService._manifestFileName));
 
         await spriteTmp.writeAsBytes(jpegBytes, flush: true);
         if (await spriteFinal.exists()) {
@@ -131,7 +131,7 @@ extension _SeekPreviewCache on SeekPreviewService {
         await spriteTmp.rename(spriteFinal.path);
 
         copiedMeta['sprite'] = {
-          'file': _spriteFileName,
+          'file': SeekPreviewService._spriteFileName,
           'cols': encoded['cols'],
           'rows': encoded['rows'],
           'tileW': encoded['tileW'],
@@ -183,7 +183,7 @@ extension _SeekPreviewCache on SeekPreviewService {
     final maxBytes = maxCacheMb * 1024 * 1024;
     if (maxBytes <= 0) return;
     try {
-      final root = await _rootCacheDir();
+      final root = await SeekPreviewService._rootCacheDir();
       final entries = <({Directory dir, int bytes, int lastAccessMs})>[];
       int totalBytes = 0;
 
@@ -192,7 +192,7 @@ extension _SeekPreviewCache on SeekPreviewService {
         int dirBytes = 0;
         int lastAccessMs = 0;
 
-        final mf = File(p.join(entity.path, _manifestFileName));
+        final mf = File(p.join(entity.path, SeekPreviewService._manifestFileName));
         if (await mf.exists()) {
           try {
             final j = jsonDecode(await mf.readAsString()) as Map<String, dynamic>;

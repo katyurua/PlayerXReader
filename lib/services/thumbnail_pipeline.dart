@@ -552,7 +552,7 @@ extension _ThumbnailPipeline on ThumbnailService {
   }
 
   void _putMemory(String key, Uint8List bytes) {
-    if (_memoryCache.length >= _maxMemoryItems) {
+    if (_memoryCache.length >= ThumbnailService._maxMemoryItems) {
       _memoryCache.remove(_memoryCache.keys.first);
     }
     _memoryCache[key] = bytes;

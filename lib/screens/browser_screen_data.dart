@@ -80,7 +80,7 @@ extension _BrowserScreenData on _BrowserScreenState {
       }
       if (mounted) {
         final targetKey = _dirScrollKey;
-        final savedOffset = _savedScrollOffsets[targetKey] ?? 0.0;
+        final savedOffset = _BrowserScreenState._savedScrollOffsets[targetKey] ?? 0.0;
         final ctrlAtLoad = _scrollController;
         _setState(() {
           _items = loaded;
@@ -116,14 +116,14 @@ extension _BrowserScreenData on _BrowserScreenState {
 
   Future<_ViewMode> _resolveDirViewMode(List<BrowserItem> loaded) async {
     final key = _dirScrollKey;
-    final mem = _savedViewModes[key];
+    final mem = _BrowserScreenState._savedViewModes[key];
     if (mem != null) return mem;
     try {
       final raw = await AppDatabase.instance.getKv('dir_view_$key');
       if (raw != null && raw.isNotEmpty) {
         for (final m in _ViewMode.values) {
           if (m.name == raw) {
-            _savedViewModes[key] = m;
+            _BrowserScreenState._savedViewModes[key] = m;
             return m;
           }
         }
@@ -163,7 +163,7 @@ extension _BrowserScreenData on _BrowserScreenState {
 
   Future<void> _loadDirSortConfig() async {
     final key = _dirScrollKey;
-    final cached = _savedSortConfigs[key];
+    final cached = _BrowserScreenState._savedSortConfigs[key];
     if (cached != null) {
       _sortConfig = cached;
       return;
@@ -172,7 +172,7 @@ extension _BrowserScreenData on _BrowserScreenState {
       final raw = await AppDatabase.instance.getKv('dir_sort_$key');
       if (raw != null && raw.isNotEmpty) {
         final cfg = _DirSortConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-        _savedSortConfigs[key] = cfg;
+        _BrowserScreenState._savedSortConfigs[key] = cfg;
         _sortConfig = cfg;
         return;
       }
@@ -182,7 +182,7 @@ extension _BrowserScreenData on _BrowserScreenState {
 
   Future<void> _updateDirSortConfig(_DirSortConfig next) async {
     final key = _dirScrollKey;
-    _savedSortConfigs[key] = next;
+    _BrowserScreenState._savedSortConfigs[key] = next;
     _setState(() {
       _sortConfig = next;
       _sortItems(_items);
