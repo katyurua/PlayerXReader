@@ -217,7 +217,7 @@ class _NeteaseLyricPickerSheetState extends State<NeteaseLyricPickerSheet> {
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      '线索(${hint.fromTag ? "Tag" : "文件名/目录"})：'
+                      '线索(${hint.fromCue ? "CUE" : (hint.fromTag ? "Tag" : "文件名/目录")})：'
                       '${hint.title}'
                       '${hint.artist != null ? " · ${hint.artist}" : ""}'
                       '${hint.album != null ? " · ${hint.album}" : ""}',

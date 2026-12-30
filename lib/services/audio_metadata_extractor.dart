@@ -41,6 +41,7 @@ class LyricSearchHint {
   final String? album;
   final int? durationMs;
   final bool fromTag;
+  final bool fromCue;
 
   const LyricSearchHint({
     required this.title,
@@ -48,6 +49,7 @@ class LyricSearchHint {
     this.album,
     this.durationMs,
     this.fromTag = false,
+    this.fromCue = false,
   });
 
   /// 生成用于网易云模糊搜索的候选关键词（去重，按精准度从高到低）。
@@ -189,12 +191,53 @@ class AudioMetadataExtractor {
     }
   }
 
-  /// 将文件内 Tag、文件名和文件夹名融合为最高优先级的搜索线索。
+  /// 将 CUE 曲目信息、文件内 Tag、文件名和文件夹名融合为最高优先级的搜索线索。
   static LyricSearchHint resolveSearchHint(
     BrowserItem item, {
     AudioTagMetadata? tag,
     int? playerDurationMs,
   }) {
+    if (item.isCueTrack) {
+      final cueTitle = _cleanText(item.cueTitle);
+      final cueArtist = _cleanText(item.cuePerformer);
+      final cueAlbum = _cleanText(item.cueAlbum);
+      final cueDurationMs = (item.cueStartMs != null &&
+              item.cueEndMs != null &&
+              item.cueEndMs! > item.cueStartMs!)
+          ? (item.cueEndMs! - item.cueStartMs!)
+          : null;
+      final durationMs = (playerDurationMs != null && playerDurationMs > 0)
+          ? playerDurationMs
+          : cueDurationMs;
+      final hasCueMeta = cueTitle != null || cueArtist != null || cueAlbum != null;
+
+      String? title = cueTitle ?? _cleanText(tag?.title);
+      String? artist =
+          cueArtist ?? _cleanText(tag?.artist) ?? _cleanText(tag?.albumArtist);
+      String? album = cueAlbum ?? _cleanText(tag?.album);
+
+      // 文件名/文件夹仅在 CUE 与 tag 均缺失时兜底，避免整轨 WAV 名干扰单曲搜索
+      if (title == null || title.isEmpty) {
+        final parsedFile = parseFileName(item.name);
+        title = parsedFile.title;
+        artist ??= parsedFile.artist;
+      }
+      final folderHints = _extractFolderHints(item.path);
+      album ??= folderHints.album;
+      artist ??= folderHints.artist;
+
+      return LyricSearchHint(
+        title: (title == null || title.isEmpty)
+            ? p.basenameWithoutExtension(item.name).trim()
+            : title,
+        artist: _cleanText(artist),
+        album: _cleanText(album),
+        durationMs: durationMs,
+        fromTag: !hasCueMeta && (tag?.hasPrimaryTag ?? false),
+        fromCue: hasCueMeta,
+      );
+    }
+
     String? title = _cleanText(tag?.title);
     String? artist = _cleanText(tag?.artist) ?? _cleanText(tag?.albumArtist);
     String? album = _cleanText(tag?.album);

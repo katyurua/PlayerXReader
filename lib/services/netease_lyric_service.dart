@@ -237,12 +237,16 @@ class NeteaseLyricService {
     return deleted;
   }
 
-  /// 提取用于搜索的歌曲线索（优先文件内 tag，缺失时退回文件名与文件夹名）。
+  /// 提取用于搜索的歌曲线索（CUE 轨道优先使用 CUE 元数据，否则优先文件内 tag）。
   Future<LyricSearchHint> buildSearchHint(
     BrowserItem item, {
     int? playerDurationMs,
   }) async {
-    final tag = await AudioMetadataExtractor.extract(item);
+    final hasCueTitle =
+        item.isCueTrack && (item.cueTitle?.trim().isNotEmpty ?? false);
+    final tag = hasCueTitle
+        ? null
+        : await AudioMetadataExtractor.extract(item);
     final hint = AudioMetadataExtractor.resolveSearchHint(
       item,
       tag: tag,
@@ -250,7 +254,7 @@ class NeteaseLyricService {
     );
     AppLogger.instance.log(
       'LYRICS',
-      '提取搜索线索(${item.name}): fromTag=${hint.fromTag}, title="${hint.title}", artist="${hint.artist ?? ''}", album="${hint.album ?? ''}", durationMs=${hint.durationMs}',
+      '提取搜索线索(${item.name}): fromCue=${hint.fromCue}, fromTag=${hint.fromTag}, title="${hint.title}", artist="${hint.artist ?? ''}", album="${hint.album ?? ''}", durationMs=${hint.durationMs}',
     );
     return hint;
   }
