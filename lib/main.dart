@@ -14,6 +14,8 @@ import 'services/smb_stream_proxy.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 64 * 1024 * 1024;
+  PaintingBinding.instance.imageCache.maximumSize = 200;
   MediaKit.ensureInitialized();
   final (_, _, _, _, pb, bs, _) = await (
     AppVersionService.instance.init(),

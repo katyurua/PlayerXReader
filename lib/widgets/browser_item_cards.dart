@@ -156,7 +156,12 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
                   ],
                 );
               }
-              return Image.memory(data, fit: widget.imageFit, cacheWidth: 256);
+              return Image.memory(
+                data,
+                fit: widget.imageFit,
+                cacheWidth: 256,
+                gaplessPlayback: true,
+              );
             }
             final isNonComicZip = widget.item.isComic &&
                 (StreamingZipReader.knownNonComicKeys
@@ -241,9 +246,11 @@ class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
   }
 
   Future<void> _load() async {
-    if (widget.item.isPlayableMedia) {
+    if (widget.item.isPlayableMedia && !widget.item.isCue) {
       final p = await MediaHistoryService.instance.getProgress(widget.item.cacheKey);
-      if (mounted) setState(() => _progress = p);
+      if (mounted && p?.displayText != _progress?.displayText) {
+        setState(() => _progress = p);
+      }
       if (widget.item.isAudio) {
         await _loadLoudness();
       } else if (_loudnessLabel != null && mounted) {
@@ -253,7 +260,9 @@ class MediaMetaSubtitleState extends State<MediaMetaSubtitle> {
     }
     if (widget.item.isComic) {
       final cp = await AppDatabase.instance.getComicProgress(widget.item.cacheKey);
-      if (mounted) setState(() => _comicProgress = cp);
+      if (mounted && cp != _comicProgress) {
+        setState(() => _comicProgress = cp);
+      }
     }
   }
 
@@ -408,9 +417,11 @@ class BrowserListItemTileState extends State<BrowserListItemTile> {
               height: thumbH,
               albumMode: widget.albumMode,
               folderKey: widget.folderKey,
-              onLoaded: () {
-                if (mounted) setState(() => _localNonce++);
-              },
+              onLoaded: (widget.item.isVideo || widget.item.isComic)
+                  ? () {
+                      if (mounted) setState(() => _localNonce++);
+                    }
+                  : null,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -496,9 +507,11 @@ class BrowserGridItemCardState extends State<BrowserGridItemCard> {
                   imageFit:
                       widget.isBookshelf ? BoxFit.contain : BoxFit.cover,
                   folderKey: widget.folderKey,
-                  onLoaded: () {
-                    if (mounted) setState(() => _localNonce++);
-                  },
+                  onLoaded: (widget.item.isVideo || widget.item.isComic)
+                      ? () {
+                          if (mounted) setState(() => _localNonce++);
+                        }
+                      : null,
                 ),
               ),
               const SizedBox(height: 4),

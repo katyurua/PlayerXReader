@@ -23,6 +23,20 @@ class MiniAudioPlayerBar extends StatefulWidget {
 
 class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
   MiniAudioState? _lastState;
+  final ValueNotifier<double> _progressNotifier = ValueNotifier<double>(0.0);
+
+  @override
+  void dispose() {
+    _progressNotifier.dispose();
+    super.dispose();
+  }
+
+  static double _calcProgress(MiniAudioState s) {
+    final totalMs = s.duration.inMilliseconds;
+    return totalMs > 0
+        ? (s.position.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        : 0.0;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,50 +61,65 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
 
     const topRadius = BorderRadius.zero;
 
-    return ValueListenableBuilder<MiniAudioState?>(
-      valueListenable: MiniAudioPlayerService.instance.state,
-      builder: (context, s, _) {
-        if (s != null) {
-          _lastState = s;
-        }
-        final visible = s != null;
-        final data = s ?? _lastState;
+    return RepaintBoundary(
+      child: ValueListenableBuilder<MiniAudioState?>(
+        valueListenable: MiniAudioPlayerService.instance.state,
+        builder: (context, s, _) {
+          if (s != null) {
+            _progressNotifier.value = _calcProgress(s);
+            final prev = _lastState;
+            // 仅当结构性字段变化时才重建整个控制栏，250ms 进度刷新仅驱动顶部细进度条
+            final sameStructure = prev != null &&
+                prev.item.cacheKey == s.item.cacheKey &&
+                prev.title == s.title &&
+                prev.artist == s.artist &&
+                identical(prev.coverBytes, s.coverBytes) &&
+                prev.isPlaying == s.isPlaying &&
+                prev.canGoPrev == s.canGoPrev &&
+                prev.canGoNext == s.canGoNext;
+            if (!sameStructure) {
+              _lastState = s;
+            }
+          }
+          final visible = s != null;
+          final data = _lastState;
 
-        return ClipRect(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, anim) {
-              return SizeTransition(
-                sizeFactor: anim,
-                axisAlignment: -1.0,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, 1),
-                    end: Offset.zero,
-                  ).animate(anim),
-                  child: child,
-                ),
-              );
-            },
-            child: !visible || data == null
-                ? const SizedBox.shrink(key: ValueKey('mini_empty'))
-                : _buildBar(
-                    key: const ValueKey('mini_visible'),
-                    s: data,
-                    bg: bg,
-                    fg: fg,
-                    subFg: subFg,
-                    accent: accent,
-                    topBorderColor: topBorderColor,
-                    seamColor: seamColor,
-                    topRadius: topRadius,
-                    isDark: isDark,
+          return ClipRect(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 260),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, anim) {
+                return SizeTransition(
+                  sizeFactor: anim,
+                  axisAlignment: -1.0,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 1),
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: child,
                   ),
-          ),
-        );
-      },
+                );
+              },
+              child: !visible || data == null
+                  ? const SizedBox.shrink(key: ValueKey('mini_empty'))
+                  : _buildBar(
+                      key: const ValueKey('mini_visible'),
+                      s: data,
+                      bg: bg,
+                      fg: fg,
+                      subFg: subFg,
+                      accent: accent,
+                      topBorderColor: topBorderColor,
+                      seamColor: seamColor,
+                      topRadius: topRadius,
+                      isDark: isDark,
+                    ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -106,11 +135,6 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
     required BorderRadius topRadius,
     required bool isDark,
   }) {
-    final totalMs = s.duration.inMilliseconds;
-    final progress = totalMs > 0
-        ? (s.position.inMilliseconds / totalMs).clamp(0.0, 1.0)
-        : 0.0;
-
     return SafeArea(
       key: key,
       top: false,
@@ -252,17 +276,20 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
                       const SizedBox(width: 6),
                     ],
                   ),
-                  // 顶部细进度条（独立 RepaintBoundary，避免进度刷新带动歌名跑马灯重绘）
+                  // 顶部细进度条（仅监听 _progressNotifier，独立 RepaintBoundary，零外层重建）
                   Positioned(
                     left: 0,
                     right: 0,
                     top: 0,
                     child: RepaintBoundary(
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        minHeight: 2.2,
-                        backgroundColor: fg.withValues(alpha: 0.08),
-                        valueColor: AlwaysStoppedAnimation<Color>(accent),
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: _progressNotifier,
+                        builder: (_, p, __) => LinearProgressIndicator(
+                          value: p,
+                          minHeight: 2.2,
+                          backgroundColor: fg.withValues(alpha: 0.08),
+                          valueColor: AlwaysStoppedAnimation<Color>(accent),
+                        ),
                       ),
                     ),
                   ),
