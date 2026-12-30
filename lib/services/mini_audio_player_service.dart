@@ -22,7 +22,6 @@ class MiniAudioState {
   final String? artist;
   final String? album;
   final AudioTagInfo? audioTag;
-  final AudioTagInfo? audioTag;
   final Uint8List? coverBytes;
   final LyricsDocument? lyrics;
   final List<BrowserItem> playlist;
@@ -92,6 +91,7 @@ class MiniAudioResumePayload {
   final List<BrowserItem> directoryItems;
   final int currentIndex;
   final PlayLoopMode loopMode;
+  final AudioTagInfo? audioTag;
   final Uint8List? coverBytes;
   final LyricsDocument? lyrics;
   final Duration position;
