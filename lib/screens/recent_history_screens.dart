@@ -198,7 +198,10 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
                                   : isSmb
                                       ? Icons.folder_shared_rounded
                                       : Icons.folder_rounded,
-                              color: const Color(0xFFFFC857),
+                              color: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? const Color(0xFFFFC857)
+                                  : const Color(0xFFD99400),
                             ),
                       title: Text(
                         r.title.isEmpty ? displayPath : r.title,
@@ -428,9 +431,9 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
                                 });
                               },
                             )
-                          : const Icon(
+                          : Icon(
                               Icons.play_circle_outline_rounded,
-                              color: Color(0xFF4F8EF7),
+                              color: Theme.of(context).colorScheme.primary,
                               size: 28,
                             ),
                       title: Text(

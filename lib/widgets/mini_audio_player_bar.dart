@@ -141,45 +141,7 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
                 children: [
                   Row(
                     children: [
-                      const SizedBox(width: 8),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints:
-                            const BoxConstraints(minWidth: 32, minHeight: 32),
-                        icon:
-                            Icon(Icons.fast_rewind_rounded, color: fg, size: 20),
-                        onPressed: s.canGoPrev
-                            ? MiniAudioPlayerService.instance.playPrevious
-                            : null,
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints:
-                            const BoxConstraints(minWidth: 34, minHeight: 34),
-                        icon: Icon(
-                          s.isPlaying
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          color: fg,
-                          size: 25,
-                        ),
-                        onPressed:
-                            MiniAudioPlayerService.instance.togglePlayPause,
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints:
-                            const BoxConstraints(minWidth: 32, minHeight: 32),
-                        icon: Icon(Icons.fast_forward_rounded,
-                            color: fg, size: 20),
-                        onPressed: s.canGoNext
-                            ? () => MiniAudioPlayerService.instance.playNext()
-                            : null,
-                      ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 12),
                       ClipRRect(
                         borderRadius: BorderRadius.circular(8),
                         child: SizedBox(
@@ -229,10 +191,59 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
                           ],
                         ),
                       ),
+                      const SizedBox(width: 4),
                       IconButton(
                         visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 32, minHeight: 32),
+                        icon:
+                            Icon(Icons.fast_rewind_rounded, color: fg, size: 20),
+                        onPressed: s.canGoPrev
+                            ? MiniAudioPlayerService.instance.playPrevious
+                            : null,
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 36, minHeight: 36),
+                        icon: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 160),
+                          transitionBuilder: (child, anim) => ScaleTransition(
+                            scale: anim,
+                            child: FadeTransition(opacity: anim, child: child),
+                          ),
+                          child: Icon(
+                            s.isPlaying
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            key: ValueKey<bool>(s.isPlaying),
+                            color: fg,
+                            size: 26,
+                          ),
+                        ),
+                        onPressed:
+                            MiniAudioPlayerService.instance.togglePlayPause,
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 32, minHeight: 32),
+                        icon: Icon(Icons.fast_forward_rounded,
+                            color: fg, size: 20),
+                        onPressed: s.canGoNext
+                            ? () => MiniAudioPlayerService.instance.playNext()
+                            : null,
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 32, minHeight: 32),
                         tooltip: '停止并关闭',
-                        icon: Icon(Icons.close_rounded, color: subFg, size: 20),
+                        icon: Icon(Icons.close_rounded, color: subFg, size: 19),
                         onPressed: () {
                           MiniAudioPlayerService.instance.stopAndDispose();
                         },
@@ -240,25 +251,26 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
                       const SizedBox(width: 6),
                     ],
                   ),
-                  // 底部与导航栏衔接的细进度条及分割阴影线
+                  // 顶部细进度条，避免与底部导航栏选中胶囊在视觉上抢焦点
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 2.2,
+                      backgroundColor: fg.withValues(alpha: 0.08),
+                      valueColor: AlwaysStoppedAnimation<Color>(accent),
+                    ),
+                  ),
+                  // 底部轻量分隔线
                   Positioned(
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 2.2,
-                          backgroundColor: fg.withValues(alpha: 0.08),
-                          valueColor: AlwaysStoppedAnimation<Color>(accent),
-                        ),
-                        Container(
-                          height: 0.6,
-                          color: seamColor,
-                        ),
-                      ],
+                    child: Container(
+                      height: 0.6,
+                      color: seamColor,
                     ),
                   ),
                 ],

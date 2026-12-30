@@ -91,9 +91,10 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
           height: widget.height,
         );
       }
-      return _buildDefaultFolderIcon(widget.width, widget.height);
+      return _buildDefaultFolderIcon(context, widget.width, widget.height);
     }
 
+    final scheme = Theme.of(context).colorScheme;
     if (!widget.item.isVideo && !widget.item.isComic && !widget.item.isAudio && !widget.item.isImage) {
       final IconData icon;
       if (widget.item.isSubtitle) {
@@ -107,10 +108,10 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
         width: widget.width,
         height: widget.height,
         decoration: BoxDecoration(
-          color: const Color(0xFF1E2433),
+          color: scheme.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(8),
         ),
-        child: Icon(icon, color: Colors.white54, size: 28),
+        child: Icon(icon, color: scheme.onSurfaceVariant, size: 28),
       );
     }
 
@@ -119,7 +120,7 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
       child: Container(
         width: widget.width,
         height: widget.height,
-        color: const Color(0xFF1A1E29),
+        color: scheme.surfaceContainerHigh,
         child: FutureBuilder<Uint8List?>(
           future: _future,
           builder: (context, snap) {
@@ -166,8 +167,8 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
                                 ? Icons.menu_book_rounded
                                 : Icons.movie_outlined,
                 color: widget.item.isAudio
-                    ? const Color(0xFF4F8EF7)
-                    : Colors.white54,
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
                 size: 28,
               ),
             );
@@ -523,15 +524,25 @@ class BrowserGridItemCardState extends State<BrowserGridItemCard> {
 
 
 
-Widget _buildDefaultFolderIcon(double width, double height) {
+Widget _buildDefaultFolderIcon(
+  BuildContext context,
+  double width,
+  double height,
+) {
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  final scheme = Theme.of(context).colorScheme;
   return Container(
     width: width,
     height: height,
     decoration: BoxDecoration(
-      color: const Color(0xFF1E2433),
+      color: scheme.surfaceContainerHigh,
       borderRadius: BorderRadius.circular(8),
     ),
-    child: const Icon(Icons.folder_rounded, color: Color(0xFFFFC857), size: 34),
+    child: Icon(
+      Icons.folder_rounded,
+      color: isDark ? const Color(0xFFFFC857) : const Color(0xFFE09F00),
+      size: 34,
+    ),
   );
 }
 
@@ -624,7 +635,7 @@ class _AlbumFolderCoverOrIconState extends State<_AlbumFolderCoverOrIcon> {
   Widget build(BuildContext context) {
     final data = _bytes;
     if (data == null) {
-      return _buildDefaultFolderIcon(widget.width, widget.height);
+      return _buildDefaultFolderIcon(context, widget.width, widget.height);
     }
     return RepaintBoundary(
       child: ClipRRect(
@@ -632,7 +643,7 @@ class _AlbumFolderCoverOrIconState extends State<_AlbumFolderCoverOrIcon> {
         child: Container(
           width: widget.width,
           height: widget.height,
-          color: const Color(0xFF1A1E29),
+          color: Theme.of(context).colorScheme.surfaceContainerHigh,
           child: Stack(
             fit: StackFit.expand,
             children: [

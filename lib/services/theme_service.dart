@@ -110,24 +110,51 @@ class ThemeService {
       seedColor: accent.seedColor,
       brightness: Brightness.light,
     );
+    final borderColor = scheme.outlineVariant.withValues(alpha: 0.6);
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
       colorScheme: scheme,
-      scaffoldBackgroundColor: scheme.surfaceContainerLowest,
-      cardColor: scheme.surface,
+      scaffoldBackgroundColor: scheme.surfaceContainerLow,
+      cardColor: scheme.surfaceContainerLowest,
+      cardTheme: CardThemeData(
+        color: scheme.surfaceContainerLowest,
+        elevation: 0,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: borderColor, width: 0.6),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: borderColor,
+        thickness: 0.6,
+        space: 1,
+      ),
       appBarTheme: AppBarTheme(
-        backgroundColor: scheme.surfaceContainerLowest,
+        backgroundColor: scheme.surfaceContainerLow,
         foregroundColor: scheme.onSurface,
         elevation: 0,
         scrolledUnderElevation: 0.5,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: scheme.surfaceContainer,
+        backgroundColor: scheme.surfaceContainerLowest,
         indicatorColor: scheme.secondaryContainer,
+        elevation: 0,
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: scheme.surface,
+        backgroundColor: scheme.surfaceContainerLowest,
+        showDragHandle: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: scheme.surfaceContainerLowest,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: borderColor, width: 0.6),
+        ),
       ),
     );
   }
@@ -147,6 +174,7 @@ class ThemeService {
         surfaceContainerHigh: const Color(0xFF0F1117),
         surfaceContainerHighest: const Color(0xFF171922),
       );
+      final oledBorder = Colors.white.withValues(alpha: 0.08);
       return ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
@@ -157,13 +185,16 @@ class ThemeService {
         cardTheme: CardThemeData(
           color: const Color(0xFF0B0C10),
           elevation: 0,
+          clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-              color: Colors.white.withValues(alpha: 0.08),
-              width: 0.6,
-            ),
+            side: BorderSide(color: oledBorder, width: 0.6),
           ),
+        ),
+        dividerTheme: DividerThemeData(
+          color: oledBorder,
+          thickness: 0.6,
+          space: 1,
         ),
         appBarTheme: const AppBarTheme(
           backgroundColor: Colors.black,
@@ -173,29 +204,69 @@ class ThemeService {
         navigationBarTheme: NavigationBarThemeData(
           backgroundColor: Colors.black,
           indicatorColor: oledScheme.secondaryContainer,
+          elevation: 0,
         ),
         bottomSheetTheme: const BottomSheetThemeData(
           backgroundColor: Color(0xFF0B0C10),
+          showDragHandle: true,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
         ),
-        dialogTheme: const DialogThemeData(
-          backgroundColor: Color(0xFF0D0E14),
+        dialogTheme: DialogThemeData(
+          backgroundColor: const Color(0xFF0D0E14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: oledBorder, width: 0.6),
+          ),
         ),
       );
     }
 
+    final darkBorder = Colors.white.withValues(alpha: 0.07);
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: baseScheme,
       scaffoldBackgroundColor: const Color(0xFF0E1015),
       cardColor: const Color(0xFF171A23),
+      cardTheme: CardThemeData(
+        color: const Color(0xFF171A23),
+        elevation: 0,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: darkBorder, width: 0.6),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: darkBorder,
+        thickness: 0.6,
+        space: 1,
+      ),
       appBarTheme: const AppBarTheme(
         backgroundColor: Color(0xFF0E1015),
         elevation: 0,
+        scrolledUnderElevation: 0,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: baseScheme.surfaceContainer,
+        backgroundColor: const Color(0xFF12151C),
         indicatorColor: baseScheme.secondaryContainer,
+        elevation: 0,
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Color(0xFF171A23),
+        showDragHandle: true,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: const Color(0xFF171A23),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: darkBorder, width: 0.6),
+        ),
       ),
     );
   }

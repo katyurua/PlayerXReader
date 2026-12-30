@@ -459,7 +459,10 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                       margin: const EdgeInsets.only(bottom: 8),
                       child: ListTile(
                         leading: CircleAvatar(
-                          backgroundColor: const Color(0xFFFFC857)
+                          backgroundColor: (Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? const Color(0xFFFFC857)
+                                  : const Color(0xFFE09F00))
                               .withValues(alpha: 0.16),
                           child: Icon(
                             isWebDav
@@ -467,7 +470,10 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                                 : isSmb
                                     ? Icons.folder_shared_rounded
                                     : Icons.folder_rounded,
-                            color: const Color(0xFFFFC857),
+                            color: Theme.of(context).brightness ==
+                                    Brightness.dark
+                                ? const Color(0xFFFFC857)
+                                : const Color(0xFFD99400),
                           ),
                         ),
                         title: Row(
@@ -635,8 +641,13 @@ class _HistoryTabState extends State<_HistoryTab> {
           Card(
             margin: const EdgeInsets.only(bottom: 10),
             child: ListTile(
-              leading: const CircleAvatar(
-                child: Icon(Icons.history_rounded, color: Color(0xFFFFC857)),
+              leading: CircleAvatar(
+                child: Icon(
+                  Icons.history_rounded,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFFFFC857)
+                      : const Color(0xFFD99400),
+                ),
               ),
               title: Text(context.l10n.recentVisits),
               subtitle: Text(context.l10n.recentVisitsSub),
@@ -650,10 +661,10 @@ class _HistoryTabState extends State<_HistoryTab> {
           Card(
             margin: EdgeInsets.only(bottom: _expCachedMusicEnabled ? 10 : 0),
             child: ListTile(
-              leading: const CircleAvatar(
+              leading: CircleAvatar(
                 child: Icon(
                   Icons.play_circle_outline_rounded,
-                  color: Color(0xFF4F8EF7),
+                  color: Theme.of(context).colorScheme.primary,
                 ),
               ),
               title: Text(context.l10n.recentPlays),
