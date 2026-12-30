@@ -12,6 +12,15 @@ class BrowserItem {
   /// 同目录下独立的封面图片（例如 `cover.jpg` / `cover.png`），供无内嵌封面的音频作为兜底封面。
   final BrowserItem? folderCoverItem;
 
+  /// CUE 虚拟分轨元信息（仅由 CuePlaylistHelper 展开生成）。
+  final String? cueTitle;
+  final String? cuePerformer;
+  final String? cueAlbum;
+  final int? cueTrackNumber;
+  final int? cueStartMs;
+  final int? cueEndMs;
+  final String? cueSourceKey;
+
   const BrowserItem({
     required this.name,
     required this.path,
@@ -21,6 +30,13 @@ class BrowserItem {
     required this.sourceType,
     this.smbServerId,
     this.folderCoverItem,
+    this.cueTitle,
+    this.cuePerformer,
+    this.cueAlbum,
+    this.cueTrackNumber,
+    this.cueStartMs,
+    this.cueEndMs,
+    this.cueSourceKey,
   });
 
   BrowserItem copyWith({
@@ -35,6 +51,13 @@ class BrowserItem {
       sourceType: sourceType,
       smbServerId: smbServerId,
       folderCoverItem: folderCoverItem ?? this.folderCoverItem,
+      cueTitle: cueTitle,
+      cuePerformer: cuePerformer,
+      cueAlbum: cueAlbum,
+      cueTrackNumber: cueTrackNumber,
+      cueStartMs: cueStartMs,
+      cueEndMs: cueEndMs,
+      cueSourceKey: cueSourceKey,
     );
   }
 
@@ -109,18 +132,20 @@ class BrowserItem {
 
   bool get isVideo => !isDirectory && _videoExtensions.contains(extension);
   bool get isAudio => !isDirectory && _audioExtensions.contains(extension);
+  bool get isCue => !isDirectory && extension == '.cue';
+  bool get isCueTrack => cueStartMs != null;
   bool get isComic => !isDirectory && _comicExtensions.contains(extension);
   bool get isImage => !isDirectory && _imageExtensions.contains(extension);
   bool get isSubtitle => !isDirectory && _allSubtitleExtensions.contains(extension);
   bool get isAutoSubtitle => !isDirectory && _autoSubtitleExtensions.contains(extension);
-  bool get isPlayableMedia => isVideo || isAudio;
+  bool get isPlayableMedia => isVideo || isAudio || isCue;
 
   /// 文件浏览器中显示所有非系统隐藏项（含非媒体文件）。
   bool get isVisibleInBrowser =>
       !isHiddenSystemEntry(name, isDirectory: isDirectory);
 
   bool get isSupported =>
-      isVisibleInBrowser && (isDirectory || isVideo || isAudio || isComic);
+      isVisibleInBrowser && (isDirectory || isVideo || isAudio || isCue || isComic);
 
   /// 判断当前字幕文件是否自动匹配给定视频文件名（如 movie123.srt / movie123.chs.ass / movie123.eng&chs.ass）。
   bool matchesVideoSubtitle(String videoName) {
@@ -146,9 +171,16 @@ class BrowserItem {
     return null;
   }
 
-  String get cacheKey => sourceType == MediaSourceType.local
+  String get _baseCacheKey => sourceType == MediaSourceType.local
       ? 'local:$path'
       : '${sourceType.name}:${smbServerId ?? ''}:$path:$size';
+
+  /// 物理文件缓存键（CUE 虚拟分轨指向同一 WAV 文件）。
+  String get physicalCacheKey => cueSourceKey ?? _baseCacheKey;
+
+  String get cacheKey => isCueTrack
+      ? '${_baseCacheKey}#cue_${cueTrackNumber ?? 0}_${cueStartMs ?? 0}'
+      : _baseCacheKey;
 
   String get formattedSize {
     if (isDirectory) return '';

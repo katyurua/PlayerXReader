@@ -70,6 +70,9 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
   Duration _duration = Duration.zero;
   bool _isPlaying = false;
   bool _opening = false;
+  bool _cueAdvancing = false;
+  String? _activePhysicalSourceKey;
+  final _trackPosCtrl = StreamController<Duration>.broadcast();
   bool _isInBackground = false;
   bool _handedOffToMini = false;
   bool _isExiting = false;
@@ -230,7 +233,28 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
   void _bindStreams() {
     _subs.add(_audio.positionStream.listen((p) {
       if (!mounted) return;
-      _position = p;
+      final item = _currentItem;
+      if (item.isCueTrack) {
+        final startMs = item.cueStartMs ?? 0;
+        final endMs = item.cueEndMs;
+        final relMs = (p.inMilliseconds - startMs).clamp(0, 360000000);
+        _position = Duration(milliseconds: relMs);
+        _trackPosCtrl.add(_position);
+        if (endMs != null &&
+            endMs > startMs &&
+            p.inMilliseconds >= endMs &&
+            !_opening &&
+            !_cueAdvancing &&
+            !_isExiting) {
+          _cueAdvancing = true;
+          unawaited(_playNext(fromCompletion: true).whenComplete(() {
+            _cueAdvancing = false;
+          }));
+        }
+      } else {
+        _position = p;
+        _trackPosCtrl.add(p);
+      }
       if (_isInBackground) {
         if (_isPlaying &&
             _playbackSettings.audioBackgroundPlayback &&
@@ -242,7 +266,18 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
 
     _subs.add(_audio.durationStream.listen((d) {
       if (!mounted) return;
-      setState(() => _duration = d);
+      final item = _currentItem;
+      Duration effectiveDur = d;
+      if (item.isCueTrack) {
+        final startMs = item.cueStartMs ?? 0;
+        final endMs = item.cueEndMs;
+        if (endMs != null && endMs > startMs) {
+          effectiveDur = Duration(milliseconds: endMs - startMs);
+        } else if (d.inMilliseconds > startMs) {
+          effectiveDur = Duration(milliseconds: d.inMilliseconds - startMs);
+        }
+      }
+      setState(() => _duration = effectiveDur);
       if (_isPlaying && _playbackSettings.audioBackgroundPlayback) {
         _syncBackgroundNotification(progressOnly: true);
       }
@@ -332,17 +367,44 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       });
     }
     try {
-      final saved = _playbackSettings.rememberAudioPosition
+      // CUE 虚拟分轨切换：若底层物理音频文件未变，直接 seek 到新曲目起点实现零延迟瞬切！
+      if (item.isCueTrack) {
+        final cueStart = Duration(milliseconds: item.cueStartMs ?? 0);
+        final cueDur = (item.cueEndMs != null && item.cueEndMs! > (item.cueStartMs ?? 0))
+            ? Duration(milliseconds: item.cueEndMs! - (item.cueStartMs ?? 0))
+            : Duration.zero;
+        if (mounted && cueDur > Duration.zero) {
+          setState(() => _duration = cueDur);
+        }
+        if (_activePhysicalSourceKey == item.physicalCacheKey) {
+          AppLogger.instance.log(
+            'CUE_PLAY',
+            '同整轨瞬切: "${item.name}" -> ${cueStart.inMilliseconds}ms',
+          );
+          await _audio.seek(cueStart);
+          await _audio.play();
+          if (_isExiting || !mounted || _currentItem.cacheKey != item.cacheKey) return;
+          unawaited(_loadCover(item));
+          unawaited(_loadLyrics(item));
+          unawaited(_prepareNextTrack());
+          _syncBackgroundNotification(includeArtwork: true);
+          return;
+        }
+      }
+
+      final saved = (!item.isCueTrack && _playbackSettings.rememberAudioPosition)
           ? await MediaHistoryService.instance.getProgress(item.cacheKey)
           : null;
       if (_isExiting || !mounted || _currentItem.cacheKey != item.cacheKey) return;
-      final startPos = (_playbackSettings.rememberAudioPosition &&
-              saved != null &&
-              saved.durationMs > 0 &&
-              saved.positionMs > 1500 &&
-              saved.positionMs < saved.durationMs - 5000)
-          ? Duration(milliseconds: saved.positionMs)
-          : Duration.zero;
+      final startPos = item.isCueTrack
+          ? Duration(milliseconds: item.cueStartMs ?? 0)
+          : ((_playbackSettings.rememberAudioPosition &&
+                  saved != null &&
+                  saved.durationMs > 0 &&
+                  saved.positionMs > 1500 &&
+                  saved.positionMs < saved.durationMs - 5000)
+              ? Duration(milliseconds: saved.positionMs)
+              : Duration.zero);
 
       final loudnessInfo = await AudioLoudnessService.instance.resolveForMedia3(
         item,
@@ -351,16 +413,19 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       if (_isExiting || !mounted || _currentItem.cacheKey != item.cacheKey) return;
 
       final uri = _resolveUri(item);
+      final allowGapless = _playbackSettings.audioGaplessEnabled && !item.isCueTrack;
+      final allowCrossfade = item.isCueTrack ? 0 : _playbackSettings.audioCrossfadeMs;
       await _audio.open(
         uri,
         mediaId: item.cacheKey,
         startPosition: startPos,
         playWhenReady: true,
         gainDb: loudnessInfo.appliedGainDb,
-        gaplessEnabled: _playbackSettings.audioGaplessEnabled,
-        crossfadeMs: _playbackSettings.audioCrossfadeMs,
+        gaplessEnabled: allowGapless,
+        crossfadeMs: allowCrossfade,
         fadeOnPlayPauseMs: _playbackSettings.audioFadeOnPlayPauseMs,
       );
+      _activePhysicalSourceKey = item.physicalCacheKey;
       if (_isExiting || !mounted || _currentItem.cacheKey != item.cacheKey) return;
       unawaited(_loadCover(item));
       unawaited(_loadLyrics(item));
@@ -422,6 +487,10 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       return;
     }
     final nextItem = _playlistCtrl.playlist[target];
+    if (_currentItem.isCueTrack || nextItem.isCueTrack) {
+      await _audio.setNextMediaItem();
+      return;
+    }
     final nextGain = await AudioLoudnessService.instance.resolveForMedia3(
       nextItem,
       _playbackSettings,
@@ -709,6 +778,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
     WidgetsBinding.instance.removeObserver(this);
     _saveTimer?.cancel();
     _lyricSavedSub?.cancel();
+    unawaited(_trackPosCtrl.close());
     for (final s in _subs) {
       s.cancel();
     }
@@ -1121,10 +1191,11 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
         backgroundColor: Colors.black,
         body: AudioPlayerView(
           title: _currentItem.name,
+          artist: _currentItem.cuePerformer,
           coverBytes: _coverBytes,
           lyrics: _lyrics,
           isPlaying: _isPlaying,
-          positionStream: _audio.positionStream,
+          positionStream: _trackPosCtrl.stream,
           initialPosition: _position,
           duration: _duration,
           loopMode: _playlistCtrl.loopMode,
@@ -1132,7 +1203,15 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
           canGoPrev: _playlistCtrl.canGoPrev,
           canGoNext: _playlistCtrl.canGoNext,
           onTogglePlay: () => unawaited(_audio.togglePlayPause()),
-          onSeek: (target) => unawaited(_audio.seek(target)),
+          onSeek: (target) {
+            final absTarget = _currentItem.isCueTrack
+                ? Duration(
+                    milliseconds: (_currentItem.cueStartMs ?? 0) +
+                        target.inMilliseconds,
+                  )
+                : target;
+            unawaited(_audio.seek(absTarget));
+          },
           onPrev: _playlistCtrl.canGoPrev ? () => unawaited(_playPrevious()) : null,
           onNext: _playlistCtrl.canGoNext ? () => unawaited(_playNext()) : null,
           onCycleMode: _cycleLoopMode,

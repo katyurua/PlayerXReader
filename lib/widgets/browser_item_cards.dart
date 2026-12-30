@@ -97,12 +97,19 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
     final scheme = Theme.of(context).colorScheme;
     if (!widget.item.isVideo && !widget.item.isComic && !widget.item.isAudio && !widget.item.isImage) {
       final IconData icon;
-      if (widget.item.isSubtitle) {
+      final Color iconColor;
+      if (widget.item.isCue) {
+        icon = Icons.queue_music_rounded;
+        iconColor = scheme.primary;
+      } else if (widget.item.isSubtitle) {
         icon = Icons.subtitles_outlined;
+        iconColor = scheme.onSurfaceVariant;
       } else if (widget.item.isImage) {
         icon = Icons.image_outlined;
+        iconColor = scheme.onSurfaceVariant;
       } else {
         icon = Icons.insert_drive_file_outlined;
+        iconColor = scheme.onSurfaceVariant;
       }
       return Container(
         width: widget.width,
@@ -111,7 +118,7 @@ class VideoThumbnailBoxState extends State<VideoThumbnailBox> {
           color: scheme.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(8),
         ),
-        child: Icon(icon, color: scheme.onSurfaceVariant, size: 28),
+        child: Icon(icon, color: iconColor, size: 28),
       );
     }
 

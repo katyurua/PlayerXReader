@@ -12,6 +12,7 @@ import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
 import '../services/album_folder_cover_service.dart';
 import '../services/app_database.dart';
+import '../services/cue_playlist_helper.dart';
 import '../services/audio_loudness_service.dart';
 import '../services/media_history_service.dart';
 import '../services/mini_audio_player_service.dart';
@@ -512,11 +513,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
 
     unawaited(_recordCurrentDirVisit());
-    if (item.isAudio && Platform.isAndroid) {
+    if ((item.isAudio || item.isCue) && Platform.isAndroid) {
       final miniState = MiniAudioPlayerService.instance.state.value;
       if (MiniAudioPlayerService.instance.hasActiveSession &&
           miniState != null &&
-          miniState.item.cacheKey == item.cacheKey) {
+          !item.isCue &&
+          (miniState.item.cacheKey == item.cacheKey ||
+              miniState.item.physicalCacheKey == item.physicalCacheKey)) {
         final payload = MiniAudioPlayerService.instance.detachForResume();
         if (payload != null) {
           await Navigator.of(context, rootNavigator: true).push(
@@ -531,13 +534,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
           );
         }
       } else {
-        final audioList = _items.where((e) => e.isAudio).toList();
-        final idx = audioList.indexWhere((e) => e.path == item.path);
+        final expanded = await CuePlaylistHelper.expandFolderCuePlaylist(
+          tappedItem: item,
+          directoryItems: _items,
+          fallbackAlbumTitle: widget.title,
+        );
+        if (!mounted || expanded.playlist.isEmpty) return;
         await Navigator.of(context, rootNavigator: true).push(
           MaterialPageRoute(
             builder: (_) => AudioPlayerScreen(
-              playlist: audioList,
-              initialIndex: idx >= 0 ? idx : 0,
+              playlist: expanded.playlist,
+              initialIndex: expanded.initialIndex,
               directoryItems: _items,
             ),
           ),
