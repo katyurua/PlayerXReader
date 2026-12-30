@@ -13,7 +13,9 @@ import '../models/browser_item.dart';
 import '../utils/cache_key_utils.dart';
 import 'app_database.dart';
 import 'app_logger.dart';
+import 'smb_service.dart';
 import 'thumbnail_service.dart';
+import 'webdav_service.dart';
 
 /// 专辑文件夹封面图标服务（低耦合独立模块）。
 ///
@@ -29,20 +31,26 @@ class AlbumFolderCoverService {
   static final AlbumFolderCoverService instance = AlbumFolderCoverService._();
 
   static const String _kvIndexKey = 'album_folder_cover_index_v1';
+  static const String _kvManualKey = 'album_folder_cover_manual_v1';
   static const String _statusReady = 'ready';
   static const String _statusNone = 'none';
   static const String _statusDisabled = 'disabled';
 
   static const int _maxDim = 256;
   static const int _jpegQuality = 80;
+  static const int _maxHdDim = 1080;
+  static const int _hdJpegQuality = 86;
   static const int _maxMemEntries = 64;
+  static const int _maxHdMemEntries = 12;
 
   /// 当任意文件夹封面被创建、刷新或禁用时递增，供 UI 按需刷新。
   final ValueNotifier<int> version = ValueNotifier<int>(0);
 
   Directory? _cacheDir;
   final Map<String, String> _status = {};
+  final Set<String> _manualKeys = {};
   final LinkedHashMap<String, Uint8List> _memBytes = LinkedHashMap();
+  final LinkedHashMap<String, Uint8List> _hdMemBytes = LinkedHashMap();
   final Set<String> _inFlight = {};
   Future<void>? _initFuture;
   bool _initialized = false;
@@ -55,6 +63,36 @@ class AlbumFolderCoverService {
     required String path,
   }) =>
       '${sourceType.name}:${smbServerId ?? ''}:${smbShare ?? ''}:$path';
+
+  /// 根据文件项推导其所属专辑文件夹的 `dirKey`（与浏览器目录键完全一致）。
+  static String buildDirKeyForItem(BrowserItem item) {
+    final norm = item.path.replaceAll('\\', '/');
+    String parentDir;
+    if (item.sourceType == MediaSourceType.local) {
+      final trimmed =
+          norm.endsWith('/') && norm.length > 1 ? norm.substring(0, norm.length - 1) : norm;
+      final idx = trimmed.lastIndexOf('/');
+      parentDir = idx <= 0 ? '/' : trimmed.substring(0, idx);
+    } else {
+      final clean = norm.replaceAll(RegExp(r'^/+|/+$'), '');
+      final idx = clean.lastIndexOf('/');
+      parentDir = idx < 0 ? '' : clean.substring(0, idx);
+    }
+    String? share;
+    final sid = item.smbServerId;
+    if (sid != null && sid.isNotEmpty) {
+      final cfg = item.sourceType == MediaSourceType.webdav
+          ? WebDavService.instance.getConfig(sid)
+          : SmbService.instance.getConfig(sid);
+      share = cfg?.share;
+    }
+    return buildDirKey(
+      sourceType: item.sourceType,
+      smbServerId: sid,
+      smbShare: share,
+      path: parentDir,
+    );
+  }
 
   Future<void> ensureInitialized() {
     if (_initialized) return Future.value();
@@ -81,6 +119,17 @@ class AlbumFolderCoverService {
           });
         }
       }
+      final rawManual = await AppDatabase.instance.getKv(_kvManualKey);
+      if (rawManual != null && rawManual.isNotEmpty) {
+        final decoded = jsonDecode(rawManual);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is String && item.isNotEmpty) {
+              _manualKeys.add(item);
+            }
+          }
+        }
+      }
       _initialized = true;
       version.value++;
     } catch (e) {
@@ -97,11 +146,26 @@ class AlbumFolderCoverService {
     }
   }
 
+  void _putHdMem(String dirKey, Uint8List bytes) {
+    _hdMemBytes.remove(dirKey);
+    _hdMemBytes[dirKey] = bytes;
+    while (_hdMemBytes.length > _maxHdMemEntries) {
+      _hdMemBytes.remove(_hdMemBytes.keys.first);
+    }
+  }
+
   String? _filePathForKey(String dirKey) {
     final dir = _cacheDir;
     if (dir == null) return null;
     final stem = CacheKeyUtils.safeFileStem(dirKey);
     return '${dir.path}/$stem.jpg';
+  }
+
+  String? _hdFilePathForKey(String dirKey) {
+    final dir = _cacheDir;
+    if (dir == null) return null;
+    final stem = CacheKeyUtils.safeFileStem(dirKey);
+    return '${dir.path}/${stem}_hd.jpg';
   }
 
   /// O(1) 判断当前目录是否已确认有封面（不含未初始化状态）。
@@ -143,9 +207,90 @@ class AlbumFolderCoverService {
   Future<void> _persistIndex() async {
     try {
       await AppDatabase.instance.setKv(_kvIndexKey, jsonEncode(_status));
+      await AppDatabase.instance.setKv(
+        _kvManualKey,
+        jsonEncode(_manualKeys.toList()),
+      );
     } catch (e) {
       AppLogger.instance.log('ALBUM_COVER', '保存索引失败: $e');
     }
+  }
+
+  /// 手动为整个专辑文件夹设置封面：
+  /// - 保存 256px 缩略图供浏览器文件夹图标使用；
+  /// - 保存 1080px 高清图供播放器与同专辑所有曲目使用；
+  /// - 立即同步 [albumItems] 中属于该文件夹的曲目缩略图缓存。
+  Future<Uint8List?> setManualCover(
+    String dirKey,
+    Uint8List rawBytes, {
+    List<BrowserItem> albumItems = const [],
+  }) async {
+    await ensureInitialized();
+    final dir = _cacheDir;
+    if (dir == null || rawBytes.length < 200) return null;
+
+    final processed = await Isolate.run<({Uint8List thumb, Uint8List hd})?>(
+      () => _encodeManualCoverPair(rawBytes),
+    );
+    if (processed == null || processed.thumb.isEmpty || processed.hd.isEmpty) {
+      AppLogger.instance.log('ALBUM_COVER', '手动封面解码/编码失败: $dirKey');
+      return null;
+    }
+
+    final thumbPath = _filePathForKey(dirKey);
+    final hdPath = _hdFilePathForKey(dirKey);
+    if (thumbPath == null || hdPath == null) return null;
+
+    await File(thumbPath).writeAsBytes(processed.thumb, flush: true);
+    await File(hdPath).writeAsBytes(processed.hd, flush: true);
+
+    _status[dirKey] = _statusReady;
+    _manualKeys.add(dirKey);
+    _putMem(dirKey, processed.thumb);
+    _putHdMem(dirKey, processed.hd);
+    await _persistIndex();
+
+    for (final it in albumItems) {
+      if (it.isAudio && buildDirKeyForItem(it) == dirKey) {
+        ThumbnailService.instance.overrideAudioCover(it, processed.hd);
+      }
+    }
+
+    version.value++;
+    AppLogger.instance.log(
+      'ALBUM_COVER',
+      '已手动设置专辑文件夹封面 (thumb=${processed.thumb.length}B, hd=${processed.hd.length}B): $dirKey',
+    );
+    return processed.hd;
+  }
+
+  /// 读取某首音频所属专辑文件夹的手动封面高清图（未设置时 O(1) 返回 null）。
+  Future<Uint8List?> loadManualCoverForAudio(BrowserItem item) async {
+    if (!item.isAudio) return null;
+    await ensureInitialized();
+    final dirKey = buildDirKeyForItem(item);
+    if (!_manualKeys.contains(dirKey)) return null;
+
+    final mem = _hdMemBytes.remove(dirKey);
+    if (mem != null) {
+      _hdMemBytes[dirKey] = mem;
+      return mem;
+    }
+
+    final hdPath = _hdFilePathForKey(dirKey);
+    if (hdPath != null) {
+      try {
+        final f = File(hdPath);
+        if (f.existsSync()) {
+          final bytes = await f.readAsBytes();
+          if (bytes.length > 200) {
+            _putHdMem(dirKey, bytes);
+            return bytes;
+          }
+        }
+      } catch (_) {}
+    }
+    return loadCoverBytes(dirKey);
   }
 
   /// 视图切换时调用：
@@ -200,6 +345,9 @@ class AlbumFolderCoverService {
       return;
     }
 
+    if (_manualKeys.contains(dirKey)) {
+      return;
+    }
     final current = _status[dirKey];
     if (current == _statusReady ||
         current == _statusNone ||
@@ -352,6 +500,39 @@ class AlbumFolderCoverService {
     return Uint8List.fromList(img.encodeJpg(resized, quality: _jpegQuality));
   }
 
+  static ({Uint8List thumb, Uint8List hd})? _encodeManualCoverPair(
+    Uint8List rawBytes,
+  ) {
+    final decoded = img.decodeImage(rawBytes);
+    if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+      return null;
+    }
+    img.Image resizeMax(int maxEdge) {
+      if (decoded.width <= maxEdge && decoded.height <= maxEdge) {
+        return decoded;
+      }
+      if (decoded.width >= decoded.height) {
+        return img.copyResize(
+          decoded,
+          width: maxEdge,
+          interpolation: img.Interpolation.average,
+        );
+      }
+      return img.copyResize(
+        decoded,
+        height: maxEdge,
+        interpolation: img.Interpolation.average,
+      );
+    }
+
+    final thumbImg = resizeMax(_maxDim);
+    final hdImg = resizeMax(_maxHdDim);
+    return (
+      thumb: Uint8List.fromList(img.encodeJpg(thumbImg, quality: _jpegQuality)),
+      hd: Uint8List.fromList(img.encodeJpg(hdImg, quality: _hdJpegQuality)),
+    );
+  }
+
   /// 统计专辑文件夹封面磁盘缓存总字节数。
   Future<int> getDiskCacheBytes() async {
     await ensureInitialized();
@@ -384,6 +565,8 @@ class AlbumFolderCoverService {
       } catch (_) {}
     }
     _memBytes.clear();
+    _hdMemBytes.clear();
+    _manualKeys.clear();
     _status.clear();
     await _persistIndex();
     version.value++;

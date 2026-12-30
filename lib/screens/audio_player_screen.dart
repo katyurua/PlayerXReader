@@ -19,6 +19,8 @@ import '../services/mini_audio_player_service.dart';
 import '../services/playlist_controller.dart';
 import '../services/smb_stream_proxy.dart';
 import '../services/thumbnail_service.dart';
+import '../services/album_folder_cover_service.dart';
+import '../widgets/album_cover_picker_sheet.dart';
 import '../widgets/audio_equalizer_sheet.dart';
 import '../widgets/audio_player_view.dart';
 import '../widgets/audio_signal_path_sheet.dart';
@@ -430,6 +432,36 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       setState(() => _coverBytes = bytes);
       _syncBackgroundNotification(includeArtwork: true);
     }
+  }
+
+  Future<void> _showCoverPickerSheet() async {
+    final item = _currentItem;
+    final rawBytes = await showAlbumCoverPickerSheet(
+      context,
+      currentItem: item,
+    );
+    if (rawBytes == null || rawBytes.isEmpty || !mounted) return;
+    final dirKey = AlbumFolderCoverService.buildDirKeyForItem(item);
+    final hdBytes = await AlbumFolderCoverService.instance.setManualCover(
+      dirKey,
+      rawBytes,
+      albumItems: _playlistCtrl.playlist,
+    );
+    if (!mounted) return;
+    if (hdBytes == null || hdBytes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('封面图片解析失败，请尝试其他图片')),
+      );
+      return;
+    }
+    if (_currentItem.cacheKey == item.cacheKey ||
+        AlbumFolderCoverService.buildDirKeyForItem(_currentItem) == dirKey) {
+      setState(() => _coverBytes = hdBytes);
+      _syncBackgroundNotification(includeArtwork: true);
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已设为当前专辑文件夹封面')),
+    );
   }
 
   Future<void> _loadLyrics(BrowserItem item, {bool forceReload = false}) async {
@@ -1102,6 +1134,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
           onPickLyrics: _showLyricsSheet,
           onOpenSettings: _showAppearanceSheet,
           onOpenEqualizer: () => unawaited(AudioEqualizerSheet.show(context)),
+          onPickCover: () => unawaited(_showCoverPickerSheet()),
           onOpenAudioInfo: () => unawaited(
             showAudioSignalPathSheet(
               context,

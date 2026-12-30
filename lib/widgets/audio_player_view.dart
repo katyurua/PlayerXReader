@@ -38,6 +38,7 @@ class AudioPlayerView extends StatefulWidget {
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenAudioInfo;
   final VoidCallback? onOpenEqualizer;
+  final VoidCallback? onPickCover;
   final double lyricsFontSize;
   final double lyricsLineHeight;
   final double lyricsLetterSpacing;
@@ -74,6 +75,7 @@ class AudioPlayerView extends StatefulWidget {
     this.onOpenSettings,
     this.onOpenAudioInfo,
     this.onOpenEqualizer,
+    this.onPickCover,
     this.lyricsFontSize = 25.0,
     this.lyricsLineHeight = 1.28,
     this.lyricsLetterSpacing = -0.2,
@@ -238,6 +240,8 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                           child: _ArtworkFrame(
                             coverBytes: widget.coverBytes,
                             softBottomFade: showLyricsPane,
+                            onLongPress:
+                                widget.coverBytes == null ? widget.onPickCover : null,
                           ),
                         ),
                       ),
@@ -451,6 +455,8 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                         child: _ArtworkFrame(
                           coverBytes: widget.coverBytes,
                           softBottomFade: false,
+                          onLongPress:
+                              widget.coverBytes == null ? widget.onPickCover : null,
                         ),
                       ),
                     ),
@@ -868,10 +874,12 @@ class _AmbientCoverBackground extends StatelessWidget {
 class _ArtworkFrame extends StatelessWidget {
   final Uint8List? coverBytes;
   final bool softBottomFade;
+  final VoidCallback? onLongPress;
 
   const _ArtworkFrame({
     required this.coverBytes,
     required this.softBottomFade,
+    this.onLongPress,
   });
 
   @override
@@ -879,6 +887,27 @@ class _ArtworkFrame extends StatelessWidget {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final screenWidth = MediaQuery.sizeOf(context).width;
     final coverCacheWidth = (screenWidth * dpr).round().clamp(512, 1080);
+    final placeholder = Container(
+      color: Colors.white.withValues(alpha: 0.08),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.music_note_rounded, color: Colors.white70, size: 72),
+            if (onLongPress != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                '长按选择封面',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.48),
+                  fontSize: 12.5,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
     final child = coverBytes != null
         ? Image.memory(
             coverBytes!,
@@ -886,12 +915,13 @@ class _ArtworkFrame extends StatelessWidget {
             cacheWidth: coverCacheWidth,
             gaplessPlayback: true,
           )
-        : Container(
-            color: Colors.white.withValues(alpha: 0.08),
-            child: const Center(
-              child: Icon(Icons.music_note_rounded, color: Colors.white70, size: 72),
-            ),
-          );
+        : (onLongPress != null
+            ? GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onLongPress: onLongPress,
+                child: placeholder,
+              )
+            : placeholder);
 
     final rounded = ClipRRect(
       borderRadius: BorderRadius.circular(18),

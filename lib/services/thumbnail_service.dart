@@ -17,6 +17,7 @@ import 'comic_cover_index_store.dart';
 import 'comic_cover_queue.dart';
 import 'comic_downscale_service.dart';
 import 'smb2_native_fs_service.dart';
+import 'album_folder_cover_service.dart';
 import 'app_logger.dart';
 import 'audio_cover_extractor.dart';
 import 'media_history_service.dart';
@@ -385,6 +386,15 @@ class ThumbnailService {
   };
 
   /// 供播放器在播放音频时直接读取或提取内嵌专辑封面（不受后台队列暂停标志限制）。
+  /// 手动覆盖某首音频的封面缓存（供专辑文件夹手动设封面联动使用）。
+  void overrideAudioCover(BrowserItem item, Uint8List bytes) {
+    if (!item.isAudio || bytes.length < 200) return;
+    final key = item.cacheKey;
+    _failedKeys.remove(key);
+    _putMemory(key, bytes);
+    unawaited(_writeToDisk(key, bytes));
+  }
+
   Future<Uint8List?> getAudioCoverForPlayer(BrowserItem item) async {
     if (!item.isAudio) return null;
     final key = item.cacheKey;
@@ -395,19 +405,27 @@ class ThumbnailService {
       _putMemory(key, diskBytes);
       return diskBytes;
     }
-    if (_failedKeys.contains(key)) return null;
-    final bytes = await _extractAudioCoverFast(
-      item,
-      targetGen: _generation,
-      allowDuringPlayback: true,
-    );
-    if (bytes != null && bytes.length > 500) {
-      _failedKeys.remove(key);
-      _putMemory(key, bytes);
-      unawaited(_writeToDisk(key, bytes));
-      return bytes;
+    if (!_failedKeys.contains(key)) {
+      final bytes = await _extractAudioCoverFast(
+        item,
+        targetGen: _generation,
+        allowDuringPlayback: true,
+      );
+      if (bytes != null && bytes.length > 500) {
+        _failedKeys.remove(key);
+        _putMemory(key, bytes);
+        unawaited(_writeToDisk(key, bytes));
+        return bytes;
+      }
+      _failedKeys.add(key);
     }
-    _failedKeys.add(key);
+    final manual = await AlbumFolderCoverService.instance.loadManualCoverForAudio(item);
+    if (manual != null && manual.length > 200) {
+      _failedKeys.remove(key);
+      _putMemory(key, manual);
+      unawaited(_writeToDisk(key, manual));
+      return manual;
+    }
     return null;
   }
 
