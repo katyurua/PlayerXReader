@@ -197,6 +197,7 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
                           children: [
                             _MarqueeText(
                               text: s.title,
+                              fadeColor: bg,
                               style: TextStyle(
                                 color: fg,
                                 fontSize: 13.5,
@@ -317,12 +318,14 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
 class _MarqueeText extends StatefulWidget {
   final String text;
   final TextStyle style;
+  final Color? fadeColor;
   final double gap;
   final double speedPxPerSec;
 
   const _MarqueeText({
     required this.text,
     required this.style,
+    this.fadeColor,
     this.gap = 40.0,
     this.speedPxPerSec = 36.0,
   });
@@ -341,6 +344,7 @@ class _MarqueeTextState extends State<_MarqueeText>
   TextDirection? _measuredDir;
   TextScaler? _measuredScaler;
   double _cachedTextW = 0.0;
+  double _cachedTextH = 0.0;
 
   double _activeCycleDist = 0.0;
   double _activeSpeed = 0.0;
@@ -372,7 +376,7 @@ class _MarqueeTextState extends State<_MarqueeText>
     super.dispose();
   }
 
-  double _measureTextWidth(
+  Size _measureTextSize(
     String text,
     TextStyle style,
     TextDirection dir,
@@ -382,7 +386,7 @@ class _MarqueeTextState extends State<_MarqueeText>
         _measuredStyle == style &&
         _measuredDir == dir &&
         _measuredScaler == scaler) {
-      return _cachedTextW;
+      return Size(_cachedTextW, _cachedTextH);
     }
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
@@ -391,12 +395,13 @@ class _MarqueeTextState extends State<_MarqueeText>
       textScaler: scaler,
     )..layout();
     _cachedTextW = painter.width;
+    _cachedTextH = painter.height;
     painter.dispose();
     _measuredText = text;
     _measuredStyle = style;
     _measuredDir = dir;
     _measuredScaler = scaler;
-    return _cachedTextW;
+    return Size(_cachedTextW, _cachedTextH);
   }
 
   void _ensureMarquee(double cycleDistance) {
@@ -453,8 +458,10 @@ class _MarqueeTextState extends State<_MarqueeText>
           );
         }
 
-        final textW = _measureTextWidth(widget.text, widget.style, dir, scaler);
-        if (textW <= maxW + 1.0) {
+        final textSize = _measureTextSize(widget.text, widget.style, dir, scaler);
+        final textW = textSize.width;
+        final textH = textSize.height;
+        if (textW <= maxW + 1.0 || textH <= 0) {
           _stopMarquee();
           return Text(
             widget.text,
@@ -467,9 +474,11 @@ class _MarqueeTextState extends State<_MarqueeText>
         final cycleDistance = textW + widget.gap;
         _ensureMarquee(cycleDistance);
         final anim = _offsetAnim!;
+        final fadeColor = widget.fadeColor;
 
         final strip = Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Text(
               widget.text,
@@ -487,33 +496,72 @@ class _MarqueeTextState extends State<_MarqueeText>
           ],
         );
 
+        // 使用显式有限高度 SizedBox + Stack/Positioned，避免 Column 无界高度下
+        // OverflowBox 坍缩及 ShaderMask(dstIn) 离屏层导致长标题不显示或掉帧
         return RepaintBoundary(
-          child: ShaderMask(
-            blendMode: BlendMode.dstIn,
-            shaderCallback: (rect) => const LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: [
-                Colors.transparent,
-                Colors.white,
-                Colors.white,
-                Colors.transparent,
-              ],
-              stops: [0.0, 0.04, 0.92, 1.0],
-            ).createShader(rect),
+          child: SizedBox(
+            width: maxW,
+            height: textH,
             child: ClipRect(
-              child: OverflowBox(
-                alignment: Alignment.centerLeft,
-                minWidth: 0,
-                maxWidth: double.infinity,
-                child: AnimatedBuilder(
-                  animation: anim,
-                  child: strip,
-                  builder: (_, child) => Transform.translate(
-                    offset: Offset(anim.value, 0),
-                    child: child,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    child: AnimatedBuilder(
+                      animation: anim,
+                      child: strip,
+                      builder: (_, child) => Transform.translate(
+                        offset: Offset(anim.value, 0),
+                        child: child,
+                      ),
+                    ),
                   ),
-                ),
+                  if (fadeColor != null) ...[
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 6,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                fadeColor,
+                                fadeColor.withValues(alpha: 0.0),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 16,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                fadeColor.withValues(alpha: 0.0),
+                                fadeColor,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
