@@ -496,7 +496,9 @@ class SeekPreviewService {
       if (await root.exists()) {
         await root.delete(recursive: true);
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('SEEK_PREVIEW', '捕获异常(L499): $e');
+    }
   }
 
   (double baseIntervalSec, int maxFrames) _qualityParams(
@@ -582,7 +584,9 @@ class SeekPreviewService {
           }
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('SEEK_PREVIEW', '捕获异常(L585): $e');
+    }
   }
 
   /// 异步非阻塞将当前内存帧打包为 Sprite Sheet JPEG 并原子替换旧文件。
@@ -803,7 +807,9 @@ class SeekPreviewService {
                     _diskLoadedCount++;
                     _tryLockFixedScaleFromJpeg(bytes);
                   }
-                } catch (_) {}
+                } catch (e) {
+                  AppLogger.instance.log('SEEK_PREVIEW', '捕获异常(L806): $e');
+                }
               }));
             }
             if (_memFrames.isNotEmpty) {
@@ -880,7 +886,9 @@ class SeekPreviewService {
           try {
             final j = jsonDecode(await mf.readAsString()) as Map<String, dynamic>;
             lastAccessMs = (j['lastAccessMs'] as num?)?.toInt() ?? 0;
-          } catch (_) {}
+          } catch (e) {
+            AppLogger.instance.log('SEEK_PREVIEW', '捕获异常(L883): $e');
+          }
         }
         if (lastAccessMs == 0) {
           lastAccessMs = (await entity.stat()).modified.millisecondsSinceEpoch;
@@ -911,7 +919,9 @@ class SeekPreviewService {
           '预览缓存超限，LRU 清理旧目录: ${p.basename(e.dir.path)} (${(e.bytes / (1024 * 1024)).toStringAsFixed(1)} MB)',
         );
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('SEEK_PREVIEW', '捕获异常(L914): $e');
+    }
   }
 
   Future<void> startForVideo({
@@ -956,7 +966,7 @@ class SeekPreviewService {
         : (item.sourceType == MediaSourceType.local
             ? item.path
             : SmbStreamProxy.instance.buildUrl(
-                serverId: item.smbServerId!,
+                serverId: item.requireServerId(),
                 smbPath: item.path,
                 size: item.size,
                 isPreview: true,
@@ -1211,7 +1221,9 @@ class SeekPreviewService {
             _totalExtractMs += _lastFrameMs;
             _tryLockFixedScaleFromJpeg(b);
           }
-        } catch (_) {}
+        } catch (e) {
+          AppLogger.instance.log('SEEK_PREVIEW', '捕获异常(L1214): $e');
+        }
         await f.delete().catchError((_) => f);
       }
       _emitDebugStats();
@@ -1464,7 +1476,9 @@ class SeekPreviewService {
         if (await batchDir.exists()) {
           await batchDir.delete(recursive: true).catchError((_) => batchDir);
         }
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('SEEK_PREVIEW', '捕获异常(L1467): $e');
+      }
       AppLogger.instance.log(
         'PREVIEW',
         '已停止后台预览抽帧并释放内存（Sprite Sheet 持久化已异步排队，不阻塞退出）',

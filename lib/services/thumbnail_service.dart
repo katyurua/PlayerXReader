@@ -566,7 +566,7 @@ class ThumbnailService {
     final String src = item.sourceType == MediaSourceType.local
         ? item.path
         : SmbStreamProxy.instance.buildUrl(
-            serverId: item.smbServerId!,
+            serverId: item.requireServerId(),
             smbPath: item.path,
             size: item.size,
             isThumbnail: true,
@@ -987,7 +987,7 @@ class ThumbnailService {
         return null;
       }
       final thumb = await Smb2NativeFsService.instance.readZipEntryThumb(
-        serverId: item.smbServerId!,
+        serverId: item.requireServerId(),
         smbPath: item.path,
         localHeaderOffset: first.localHeaderOffset,
         compressedSize: first.compressedSize,
@@ -1090,7 +1090,7 @@ class ThumbnailService {
       final isWebDav = item.sourceType == MediaSourceType.webdav;
       final preSw = Stopwatch()..start();
       await SmbStreamProxy.instance.prewarmContainerIndex(
-        serverId: item.smbServerId!,
+        serverId: item.requireServerId(),
         smbPath: item.path,
         totalSize: item.size,
         isWebDav: isWebDav,
@@ -1100,7 +1100,7 @@ class ThumbnailService {
         '容器索引预热完成: ${item.name} (${preSw.elapsedMilliseconds}ms)',
       );
       src = SmbStreamProxy.instance.buildUrl(
-        serverId: item.smbServerId!,
+        serverId: item.requireServerId(),
         smbPath: item.path,
         size: item.size,
         isThumbnail: true,

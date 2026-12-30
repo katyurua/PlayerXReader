@@ -288,7 +288,9 @@ class AlbumFolderCoverService {
             return bytes;
           }
         }
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('ALBUM_COVER', '捕获异常(L291): $e');
+      }
     }
     return loadCoverBytes(dirKey);
   }
@@ -313,7 +315,9 @@ class AlbumFolderCoverService {
         if (f.existsSync()) {
           try {
             await f.delete();
-          } catch (_) {}
+          } catch (e) {
+            AppLogger.instance.log('ALBUM_COVER', '捕获异常(L316): $e');
+          }
         }
       }
       await _persistIndex();
@@ -448,7 +452,9 @@ class AlbumFolderCoverService {
             final bytes = await f.readAsBytes();
             if (bytes.length > 200) return bytes;
           }
-        } catch (_) {}
+        } catch (e) {
+          AppLogger.instance.log('ALBUM_COVER', '捕获异常(L451): $e');
+        }
       } else {
         try {
           final bytes = await ThumbnailService.instance.getThumbnail(
@@ -456,7 +462,9 @@ class AlbumFolderCoverService {
             generation: ThumbnailService.instance.currentGeneration,
           );
           if (bytes != null && bytes.length > 200) return bytes;
-        } catch (_) {}
+        } catch (e) {
+          AppLogger.instance.log('ALBUM_COVER', '捕获异常(L459): $e');
+        }
       }
     }
 
@@ -465,7 +473,9 @@ class AlbumFolderCoverService {
       try {
         final bytes = await ThumbnailService.instance.getAudioCoverForPlayer(item);
         if (bytes != null && bytes.length > 200) return bytes;
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('ALBUM_COVER', '捕获异常(L468): $e');
+      }
       break;
     }
 
@@ -545,7 +555,9 @@ class AlbumFolderCoverService {
           total += await entity.length();
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('ALBUM_COVER', '捕获异常(L548): $e');
+    }
     return total;
   }
 
@@ -559,10 +571,14 @@ class AlbumFolderCoverService {
           if (entity is File) {
             try {
               await entity.delete();
-            } catch (_) {}
+            } catch (e) {
+              AppLogger.instance.log('ALBUM_COVER', '捕获异常(L562): $e');
+            }
           }
         }
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('ALBUM_COVER', '捕获异常(L565): $e');
+      }
     }
     _memBytes.clear();
     _hdMemBytes.clear();

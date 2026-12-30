@@ -43,7 +43,9 @@ List<({String name, String path, bool isDir, int size, int modMs})> _scanLocalFo
         size: isDir ? 0 : stat.size,
         modMs: stat.modified.millisecondsSinceEpoch,
       ));
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L46): $e');
+    }
   }
   return out;
 }
@@ -312,7 +314,9 @@ class MusicCacheService {
     for (final client in _activeHttpClients.toList()) {
       try {
         client.close(force: true);
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L315): $e');
+      }
     }
     _activeHttpClients.clear();
   }
@@ -372,14 +376,18 @@ class MusicCacheService {
       if (await tmpFile.exists()) {
         try {
           await tmpFile.delete();
-        } catch (_) {}
+        } catch (e) {
+          AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L375): $e');
+        }
       }
       return false;
     } finally {
       _activeHttpClients.remove(client);
       try {
         client.close();
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L382): $e');
+      }
     }
   }
 
@@ -413,7 +421,7 @@ class MusicCacheService {
       return remote.path;
     }
     return SmbStreamProxy.instance.buildUrl(
-      serverId: remote.smbServerId!,
+      serverId: remote.requireServerId(),
       smbPath: remote.path,
       size: remote.size,
       isWebDav: remote.sourceType == MediaSourceType.webdav,
@@ -577,7 +585,9 @@ class MusicCacheService {
         if (dims != null) {
           shortEdge = dims.width < dims.height ? dims.width : dims.height;
         }
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L580): $e');
+      }
 
       final needCompress = shortEdge > _maxCoverShortEdge || srcSize > _maxCoverBytes;
       AppLogger.instance.log(
@@ -622,7 +632,9 @@ class MusicCacheService {
       if (isTempSrc) {
         try {
           await File(localSrcPath).delete();
-        } catch (_) {}
+        } catch (e) {
+          AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L625): $e');
+        }
       }
     }
   }
@@ -722,7 +734,9 @@ class MusicCacheService {
               cueBytes = await File(dlCue).readAsBytes();
               try {
                 await File(dlCue).delete();
-              } catch (_) {}
+              } catch (e) {
+                AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L725): $e');
+              }
             }
           }
           if (cueBytes == null) continue;
@@ -1047,7 +1061,9 @@ class MusicCacheService {
       if (await d.exists()) {
         await d.delete(recursive: true);
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L1050): $e');
+    }
   }
 
   Future<int> _measureDirectoryBytes(String dirPath) async {
@@ -1059,10 +1075,14 @@ class MusicCacheService {
         if (entity is File) {
           try {
             total += await entity.length();
-          } catch (_) {}
+          } catch (e) {
+            AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L1062): $e');
+          }
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L1065): $e');
+    }
     return total;
   }
 
@@ -1099,7 +1119,9 @@ class MusicCacheService {
             measuredBytes: bytes,
           ));
           continue;
-        } catch (_) {}
+        } catch (e) {
+          AppLogger.instance.log('MUSIC_CACHE', '捕获异常(L1102): $e');
+        }
       }
       // 兜底：无 manifest 时也展示
       out.add(CachedAlbumInfo(

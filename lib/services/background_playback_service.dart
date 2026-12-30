@@ -86,7 +86,9 @@ class BackgroundPlaybackService {
           if (c is String) _handleSequencedPayload(c);
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('BG_PLAY', '捕获异常(L89): $e');
+    }
   }
 
   void _ensureInit() {
@@ -115,7 +117,9 @@ class BackgroundPlaybackService {
       if (status.isDenied) {
         await Permission.notification.request();
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('BG_PLAY', '捕获异常(L118): $e');
+    }
   }
 
   /// 将封面图缩小到适合通知栏 / Binder 传输的尺寸，防止大图触发 TransactionTooLargeException。
@@ -133,7 +137,9 @@ class BackgroundPlaybackService {
       if (out != null && out.length <= 350 * 1024) {
         return out;
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('BG_PLAY', '捕获异常(L136): $e');
+    }
     return null;
   }
 
@@ -164,7 +170,9 @@ class BackgroundPlaybackService {
     try {
       await _channel.invokeMethod('startOrUpdate', args);
       _isRunning = true;
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('BG_PLAY', '捕获异常(L167): $e');
+    }
   }
 
   Future<void> updateProgress({
@@ -179,7 +187,9 @@ class BackgroundPlaybackService {
         'positionMs': positionMs,
         'durationMs': durationMs,
       });
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('BG_PLAY', '捕获异常(L182): $e');
+    }
   }
 
   Future<void> stop() async {
@@ -187,6 +197,8 @@ class BackgroundPlaybackService {
     _isRunning = false;
     try {
       await _channel.invokeMethod('stop');
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('BG_PLAY', '捕获异常(L190): $e');
+    }
   }
 }

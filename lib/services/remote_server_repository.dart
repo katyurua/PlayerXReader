@@ -113,7 +113,7 @@ class RemoteServerRepository {
     required int length,
   }) async {
     if (item.sourceType == MediaSourceType.webdav) {
-      final cfg = WebDavService.instance.getConfig(item.smbServerId!);
+      final cfg = WebDavService.instance.getConfig(item.requireServerId());
       if (cfg == null) throw StateError('WebDAV not connected');
       return WebDavService.instance.readRange(
         cfg,
@@ -123,7 +123,7 @@ class RemoteServerRepository {
       );
     }
     final bytes = await Smb2NativeFsService.instance.readRange(
-      serverId: item.smbServerId!,
+      serverId: item.requireServerId(),
       smbPath: item.path,
       offset: offset,
       length: length,

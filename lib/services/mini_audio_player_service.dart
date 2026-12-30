@@ -438,7 +438,7 @@ class MiniAudioPlayerService {
       final uri = item.sourceType == MediaSourceType.local
           ? item.path
           : SmbStreamProxy.instance.buildUrl(
-              serverId: item.smbServerId!,
+              serverId: item.requireServerId(),
               smbPath: item.path,
               size: item.size,
               isWebDav: item.sourceType == MediaSourceType.webdav,
@@ -605,7 +605,7 @@ class MiniAudioPlayerService {
     final nextUri = nextItem.sourceType == MediaSourceType.local
         ? nextItem.path
         : SmbStreamProxy.instance.buildUrl(
-            serverId: nextItem.smbServerId!,
+            serverId: nextItem.requireServerId(),
             smbPath: nextItem.path,
             size: nextItem.size,
             isWebDav: nextItem.sourceType == MediaSourceType.webdav,

@@ -179,6 +179,15 @@ class BrowserItem {
   /// 物理文件缓存键（CUE 虚拟分轨指向同一 WAV 文件）。
   String get physicalCacheKey => cueSourceKey ?? _baseCacheKey;
 
+  /// 安全获取远程服务 ID，避免缺失时触发空指针强解包。
+  String requireServerId() {
+    final id = smbServerId?.trim();
+    if (id == null || id.isEmpty) {
+      throw StateError('远程资源缺少 serverId: $name ($path)');
+    }
+    return id;
+  }
+
   String get cacheKey => isCueTrack
       ? '${_baseCacheKey}#cue_${cueTrackNumber ?? 0}_${cueStartMs ?? 0}'
       : _baseCacheKey;

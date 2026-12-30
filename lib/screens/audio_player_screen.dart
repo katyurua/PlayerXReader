@@ -350,7 +350,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       return item.path;
     }
     return SmbStreamProxy.instance.buildUrl(
-      serverId: item.smbServerId!,
+      serverId: item.requireServerId(),
       smbPath: item.path,
       size: item.size,
       isWebDav: item.sourceType == MediaSourceType.webdav,

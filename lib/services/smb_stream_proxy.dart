@@ -639,7 +639,7 @@ class SmbStreamProxy {
         if (zip.canUseNativePageTransport) {
           await Smb2NativeFsService.instance.registerZipSource(
             token: token!,
-            serverId: zip.item.smbServerId!,
+            serverId: zip.item.requireServerId(),
             smbPath: zip.item.path,
             entries: zip.nativePageDescriptors,
           );

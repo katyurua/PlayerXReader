@@ -376,7 +376,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
     try {
       await _controller.platform.future.timeout(const Duration(seconds: 3));
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '捕获异常(L379): $e');
+    }
     if (_player.platform is NativePlayer) {
       final native = _player.platform as NativePlayer;
       // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
@@ -437,17 +439,23 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _brightnessModified = false;
     try {
       await ScreenBrightness().resetApplicationScreenBrightness();
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '捕获异常(L440): $e');
+    }
   }
 
   Future<void> _initBrightness() async {
     try {
       _brightness = await ScreenBrightness().application;
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '捕获异常(L446): $e');
+    }
     try {
       VolumeController.instance.showSystemUI = false;
       _systemVolume = await VolumeController.instance.getVolume();
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '捕获异常(L450): $e');
+    }
   }
 
   void _bindStreams() {
@@ -534,7 +542,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       if (raw != null && raw.isNotEmpty) {
         delay = double.tryParse(raw) ?? 0.0;
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '捕获异常(L537): $e');
+    }
     await _applySubtitleDelay(delay, persist: false);
   }
 
@@ -609,7 +619,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       final String uri = item.sourceType == MediaSourceType.local
           ? item.path
           : SmbStreamProxy.instance.buildUrl(
-              serverId: item.smbServerId!,
+              serverId: item.requireServerId(),
               smbPath: item.path,
               size: item.size,
               isWebDav: item.sourceType == MediaSourceType.webdav,
@@ -1039,7 +1049,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           final uri = item.sourceType == MediaSourceType.local
               ? item.path
               : SmbStreamProxy.instance.buildUrl(
-                  serverId: item.smbServerId!,
+                  serverId: item.requireServerId(),
                   smbPath: item.path,
                   size: item.size,
                   isWebDav: item.sourceType == MediaSourceType.webdav,
@@ -1053,7 +1063,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           await Future.delayed(const Duration(milliseconds: 350));
           actualHwdec = await native.getProperty('hwdec-current');
         }
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('PLAYER', '捕获异常(L1056): $e');
+      }
     }
     AppLogger.instance.log(
       'PLAYER',
@@ -1086,7 +1098,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final String uri = sub.sourceType == MediaSourceType.local
         ? sub.path
         : SmbStreamProxy.instance.buildUrl(
-            serverId: sub.smbServerId!,
+            serverId: sub.requireServerId(),
             smbPath: sub.path,
             size: sub.size,
             isWebDav: sub.sourceType == MediaSourceType.webdav,
@@ -1215,7 +1227,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       if (_playbackSettings.stopBufferOnExit) {
         await _player.stop().timeout(const Duration(seconds: 2), onTimeout: () {});
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '捕获异常(L1218): $e');
+    }
 
     ThumbnailService.instance.setPlaybackPaused(false);
     if (exitItem.isVideo && exitPosMs >= 3000) {
@@ -1531,7 +1545,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       try {
                         await ScreenBrightness()
                             .setApplicationScreenBrightness(_brightness);
-                      } catch (_) {}
+                      } catch (e) {
+                        AppLogger.instance.log('PLAYER', '捕获异常(L1534): $e');
+                      }
                       if (mounted) {
                         setState(() => _gestureHint =
                             '亮度 ${(_brightness * 100).round()}%');
@@ -1540,7 +1556,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       _systemVolume = (_systemVolume + delta).clamp(0.0, 1.0);
                       try {
                         await VolumeController.instance.setVolume(_systemVolume);
-                      } catch (_) {}
+                      } catch (e) {
+                        AppLogger.instance.log('PLAYER', '捕获异常(L1543): $e');
+                      }
                       if (mounted) {
                         setState(() => _gestureHint =
                             '系统音量 ${(_systemVolume * 100).round()}%');
