@@ -1077,5 +1077,14 @@
   },
   "libMedia3Desc": "Music engine (Gapless queue, crossfade, EBU R128 loudness normalization)",
   "libWebViewDesc": "WebView vertical comic rendering engine",
-  "ok": "OK"
+  "ok": "OK",
+  "quickAccessTitle": "Quick Access",
+  "quickAccessEmptyHint": "Long-press a folder in the file browser and tap \"Add to Quick Access\" to pin it here",
+  "quickAccessRemoveTooltip": "Remove from Quick Access",
+  "videoPlaybackSettingsTitle": "Video Playback Settings",
+  "videoPlaybackSettingsSub": "Buffering, thumbnails, seek preview, audio/subtitle language, background playback",
+  "audioSettingsTitle": "Audio Settings",
+  "audioSettingsSub": "Background playback, loudness normalization, default lyrics layout",
+  "stopAndCloseTooltip": "Stop and close",
+  "localCachedTag": "Local · Cached"
 }

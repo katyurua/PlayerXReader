@@ -412,8 +412,8 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.movie_outlined),
-                  title: const Text('视频播放设置'),
-                  subtitle: const Text('缓冲、缩略图、进度条预览、音轨/字幕语言、视频后台播放'),
+                  title: Text(context.l10n.videoPlaybackSettingsTitle),
+                  subtitle: Text(context.l10n.videoPlaybackSettingsSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,
@@ -425,8 +425,8 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.music_note_rounded),
-                  title: const Text('音频设置'),
-                  subtitle: const Text('音频后台播放、响度标准化、默认歌词排版'),
+                  title: Text(context.l10n.audioSettingsTitle),
+                  subtitle: Text(context.l10n.audioSettingsSub),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,

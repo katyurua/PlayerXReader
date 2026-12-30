@@ -1077,5 +1077,14 @@
   },
   "libMedia3Desc": "音乐播放引擎（Gapless 无缝队列 / 交叉淡化 / EBU R128 响度归一化）",
   "libWebViewDesc": "WebView 条漫渲染引擎",
-  "ok": "确定"
+  "ok": "确定",
+  "quickAccessTitle": "快速访问",
+  "quickAccessEmptyHint": "在文件浏览器中长按文件夹，点击“添加到快速访问”即可固定在此处",
+  "quickAccessRemoveTooltip": "从快速访问移除",
+  "videoPlaybackSettingsTitle": "视频播放设置",
+  "videoPlaybackSettingsSub": "缓冲、缩略图、进度条预览、音轨/字幕语言、视频后台播放",
+  "audioSettingsTitle": "音频设置",
+  "audioSettingsSub": "音频后台播放、响度标准化、默认歌词排版",
+  "stopAndCloseTooltip": "停止并关闭",
+  "localCachedTag": "本地 · 缓存"
 }

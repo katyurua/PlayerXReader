@@ -69,7 +69,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
         context,
         MaterialPageRoute(
           builder: (_) => BrowserScreen(
-            title: r.title.isEmpty ? '本地文件' : r.title,
+            title: r.title.isEmpty ? context.l10n.localFilesTitle : r.title,
             sourceType: MediaSourceType.local,
             initialPath: r.dirPath.isEmpty ? '/storage/emulated/0' : r.dirPath,
           ),
@@ -110,7 +110,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _selecting ? '已选 ${_selectedKeys.length} 项' : '最近访问',
+          _selecting ? context.l10n.selectedCount(_selectedKeys.length) : context.l10n.recentVisits,
         ),
         actions: [
           if (_selecting) ...[
@@ -120,7 +120,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
                     ? Icons.deselect
                     : Icons.select_all,
               ),
-              tooltip: _selectedKeys.length == _records.length ? '取消全选' : '全选',
+              tooltip: _selectedKeys.length == _records.length ? context.l10n.deselectAll : context.l10n.selectAll,
               onPressed: () {
                 setState(() {
                   if (_selectedKeys.length == _records.length) {
@@ -177,7 +177,7 @@ class _RecentVisitsScreenState extends State<RecentVisitsScreen> {
                         MusicCacheService.instance.isCachedMusicPath(r.dirPath);
                     final sourceLabel = isWebDav
                         ? 'WebDAV'
-                        : (isSmb ? 'SMB' : (isCachedLocal ? '本地 · 缓存' : '本地'));
+                        : (isSmb ? 'SMB' : (isCachedLocal ? context.l10n.localCachedTag : context.l10n.localTag));
                     return ListTile(
                       leading: _selecting
                           ? Checkbox(
@@ -346,7 +346,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _selecting ? '已选 ${_selectedKeys.length} 项' : '最近播放',
+          _selecting ? context.l10n.selectedCount(_selectedKeys.length) : context.l10n.recentPlays,
         ),
         actions: [
           if (_selecting) ...[
@@ -356,7 +356,7 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
                     ? Icons.deselect
                     : Icons.select_all,
               ),
-              tooltip: _selectedKeys.length == _records.length ? '取消全选' : '全选',
+              tooltip: _selectedKeys.length == _records.length ? context.l10n.deselectAll : context.l10n.selectAll,
               onPressed: () {
                 setState(() {
                   if (_selectedKeys.length == _records.length) {
@@ -415,8 +415,8 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
                         : isSmb
                             ? 'SMB · /${r.smbShare ?? ''}/${r.itemPath}'
                             : (isCachedLocal
-                                ? '本地 · 缓存 · ${r.itemPath}'
-                                : '本地 · ${r.itemPath}');
+                                ? '${context.l10n.localCachedTag} · ${r.itemPath}'
+                                : '${context.l10n.localTag} · ${r.itemPath}');
                     return ListTile(
                       leading: _selecting
                           ? Checkbox(

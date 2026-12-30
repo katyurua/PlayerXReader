@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n_ext.dart';
 import '../services/mini_audio_player_service.dart';
 
 /// 与底部导航栏同风格的音乐控制栏，视觉上从导航栏后方平滑弹出/收回。
@@ -242,7 +243,7 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
                         padding: EdgeInsets.zero,
                         constraints:
                             const BoxConstraints(minWidth: 32, minHeight: 32),
-                        tooltip: '停止并关闭',
+                        tooltip: context.l10n.stopAndCloseTooltip,
                         icon: Icon(Icons.close_rounded, color: subFg, size: 19),
                         onPressed: () {
                           MiniAudioPlayerService.instance.stopAndDispose();

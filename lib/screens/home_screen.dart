@@ -205,7 +205,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
         context,
         MaterialPageRoute(
           builder: (_) => BrowserScreen(
-            title: r.title.isEmpty ? '本地存储' : r.title,
+            title: r.title.isEmpty ? context.l10n.localStorageTitle : r.title,
             sourceType: MediaSourceType.local,
             initialPath: r.dirPath.isEmpty ? '/storage/emulated/0' : r.dirPath,
           ),
@@ -399,7 +399,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                 Row(
                   children: [
                     Text(
-                      '快速访问',
+                      context.l10n.quickAccessTitle,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const Spacer(),
@@ -430,7 +430,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              '在文件浏览器中长按文件夹，点击“添加到快速访问”即可固定在此处',
+                              context.l10n.quickAccessEmptyHint,
                               style: Theme.of(context)
                                   .textTheme
                                   .bodySmall
@@ -454,7 +454,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                             ? '/${q.smbShare ?? ''}${q.dirPath.isEmpty ? '' : '/${q.dirPath}'}'
                             : q.dirPath;
                     final sourceLabel =
-                        isWebDav ? 'WebDAV' : (isSmb ? 'SMB' : '本地');
+                        isWebDav ? 'WebDAV' : (isSmb ? 'SMB' : context.l10n.localTag);
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       child: ListTile(
@@ -511,7 +511,7 @@ class _NetworkStorageTabState extends State<_NetworkStorageTab> {
                         onTap: () => _openQuickAccess(q),
                         trailing: IconButton(
                           icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                          tooltip: '从快速访问移除',
+                          tooltip: context.l10n.quickAccessRemoveTooltip,
                           onPressed: () => _removeQuickAccess(q),
                         ),
                       ),
