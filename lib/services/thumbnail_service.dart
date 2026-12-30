@@ -389,7 +389,7 @@ class ThumbnailService {
   /// 手动覆盖某首音频的封面缓存（供专辑文件夹手动设封面联动使用）。
   void overrideAudioCover(BrowserItem item, Uint8List bytes) {
     if (!item.isAudio || bytes.length < 200) return;
-    final key = item.cacheKey;
+    final key = item.physicalCacheKey;
     _failedKeys.remove(key);
     _putMemory(key, bytes);
     unawaited(_writeToDisk(key, bytes));
@@ -397,7 +397,7 @@ class ThumbnailService {
 
   Future<Uint8List?> getAudioCoverForPlayer(BrowserItem item) async {
     if (!item.isAudio) return null;
-    final key = item.cacheKey;
+    final key = item.physicalCacheKey;
     final mem = _memoryCache[key];
     if (mem != null && mem.length > 500) return mem;
     final diskBytes = await _readFromDisk(key);

@@ -131,7 +131,8 @@ class BrowserItem {
   }
 
   bool get isVideo => !isDirectory && _videoExtensions.contains(extension);
-  bool get isAudio => !isDirectory && _audioExtensions.contains(extension);
+  bool get isAudio =>
+      !isDirectory && (isCueTrack || _audioExtensions.contains(extension));
   bool get isCue => !isDirectory && extension == '.cue';
   bool get isCueTrack => cueStartMs != null;
   bool get isComic => !isDirectory && _comicExtensions.contains(extension);
