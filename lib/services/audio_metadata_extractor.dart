@@ -177,7 +177,7 @@ class AudioMetadataExtractor {
       }
 
       // 4. MP3 ID3v1 尾部兜底
-      final ext = p.extension(item.name).toLowerCase();
+      final ext = p.extension(item.path).toLowerCase();
       if (ext == '.mp3' && totalSize >= 128) {
         final tail = await readRange(totalSize - 128, 128);
         return _parseId3v1(tail);

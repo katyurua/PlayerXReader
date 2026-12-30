@@ -133,19 +133,11 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
   }
 
   String _displayTitle() {
-    final localTitle = widget.title.trim();
-    if (localTitle.isNotEmpty) return localTitle;
-    final lTitle = widget.lyrics?.title?.trim();
-    if (lTitle != null && lTitle.isNotEmpty) return lTitle;
-    return widget.title;
+    return widget.title.trim();
   }
 
   String _displayArtist() {
-    final lArtist = widget.lyrics?.artist?.trim();
-    if (lArtist != null && lArtist.isNotEmpty) return lArtist;
-    final a = widget.artist?.trim();
-    if (a != null && a.isNotEmpty) return a;
-    return '';
+    return widget.artist?.trim() ?? '';
   }
 
   String _fmtDuration(Duration d) {

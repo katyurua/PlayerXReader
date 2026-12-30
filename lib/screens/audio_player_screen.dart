@@ -1207,8 +1207,16 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       child: Scaffold(
         backgroundColor: Colors.black,
         body: AudioPlayerView(
-          title: _currentItem.name,
-          artist: _currentItem.cuePerformer,
+          title: (_currentItem.isCueTrack &&
+                  (_currentItem.cueTitle?.trim().isNotEmpty ?? false))
+              ? _currentItem.cueTitle!.trim()
+              : ((_audioTag?.title?.trim().isNotEmpty ?? false)
+                  ? _audioTag!.title!.trim()
+                  : AudioTagService.stripExtension(_currentItem.name)),
+          artist: (_currentItem.isCueTrack &&
+                  (_currentItem.cuePerformer?.trim().isNotEmpty ?? false))
+              ? _currentItem.cuePerformer!.trim()
+              : _audioTag?.artist?.trim(),
           coverBytes: _coverBytes,
           lyrics: _lyrics,
           isPlaying: _isPlaying,

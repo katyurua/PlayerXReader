@@ -540,7 +540,10 @@ class ThumbnailService {
       );
       if (ff != null && ff.length > 500) return ff;
     }
-    if (!_directParsedAudioExts.contains(item.extension)) {
+    final effExt = item.extension.isNotEmpty
+        ? item.extension
+        : p.extension(item.path).toLowerCase();
+    if (!_directParsedAudioExts.contains(effExt)) {
       final ff = await _extractAudioCoverWithFfmpeg(
         item,
         targetGen: targetGen,

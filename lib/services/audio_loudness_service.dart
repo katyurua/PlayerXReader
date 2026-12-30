@@ -147,7 +147,7 @@ class AudioLoudnessService {
 
   /// 读取单曲响度记录并校验元数据指纹。
   Future<AudioLoudnessRecord?> getValid(BrowserItem item) async {
-    final key = item.cacheKey;
+    final key = item.physicalCacheKey;
     final fp = fingerprintOf(item);
     final mem = _memCache[key];
     if (mem != null) {
@@ -227,7 +227,7 @@ class AudioLoudnessService {
     required double truePeak,
     required double lra,
   }) async {
-    final key = item.cacheKey;
+    final key = item.physicalCacheKey;
     final record = AudioLoudnessRecord(
       cacheKey: key,
       fingerprint: fingerprintOf(item),
@@ -256,7 +256,7 @@ class AudioLoudnessService {
     bool forceRescan = false,
   }) async {
     if (!item.isAudio) return null;
-    final key = item.cacheKey;
+    final key = item.physicalCacheKey;
     if (_inFlightKeys.contains(key)) return null;
 
     if (!forceRescan) {
