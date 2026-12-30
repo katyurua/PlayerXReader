@@ -252,16 +252,18 @@ class _MiniAudioPlayerBarState extends State<MiniAudioPlayerBar> {
                       const SizedBox(width: 6),
                     ],
                   ),
-                  // 顶部细进度条，避免与底部导航栏选中胶囊在视觉上抢焦点
+                  // 顶部细进度条（独立 RepaintBoundary，避免进度刷新带动歌名跑马灯重绘）
                   Positioned(
                     left: 0,
                     right: 0,
                     top: 0,
-                    child: LinearProgressIndicator(
-                      value: progress,
-                      minHeight: 2.2,
-                      backgroundColor: fg.withValues(alpha: 0.08),
-                      valueColor: AlwaysStoppedAnimation<Color>(accent),
+                    child: RepaintBoundary(
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 2.2,
+                        backgroundColor: fg.withValues(alpha: 0.08),
+                        valueColor: AlwaysStoppedAnimation<Color>(accent),
+                      ),
                     ),
                   ),
                   // 底部轻量分隔线
@@ -302,67 +304,120 @@ class _MarqueeText extends StatefulWidget {
   State<_MarqueeText> createState() => _MarqueeTextState();
 }
 
-class _MarqueeTextState extends State<_MarqueeText> {
-  final ScrollController _scrollCtrl = ScrollController();
-  bool _running = false;
-  int _generation = 0;
+class _MarqueeTextState extends State<_MarqueeText>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _animCtrl;
+  Animation<double>? _offsetAnim;
+
+  String? _measuredText;
+  TextStyle? _measuredStyle;
+  TextDirection? _measuredDir;
+  TextScaler? _measuredScaler;
+  double _cachedTextW = 0.0;
+
+  double _activeCycleDist = 0.0;
+  double _activeSpeed = 0.0;
+  bool _isAnimating = false;
+
+  static const int _pauseMs = 1400;
+
+  @override
+  void initState() {
+    super.initState();
+    _animCtrl = AnimationController(vsync: this);
+  }
 
   @override
   void didUpdateWidget(covariant _MarqueeText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.text != widget.text) {
-      _generation++;
-      _running = false;
-      if (_scrollCtrl.hasClients) {
-        _scrollCtrl.jumpTo(0);
-      }
+    if (oldWidget.text != widget.text ||
+        oldWidget.style != widget.style ||
+        oldWidget.gap != widget.gap ||
+        oldWidget.speedPxPerSec != widget.speedPxPerSec) {
+      _stopMarquee();
+      _measuredText = null;
     }
   }
 
   @override
   void dispose() {
-    _generation++;
-    _scrollCtrl.dispose();
+    _animCtrl.dispose();
     super.dispose();
   }
 
-  void _startLoopIfNeeded(double scrollDistance) {
-    if (_running || scrollDistance <= 0) return;
-    _running = true;
-    final gen = _generation;
-    Future<void>(() async {
-      while (mounted && gen == _generation) {
-        await Future<void>.delayed(const Duration(milliseconds: 1400));
-        if (!mounted || gen != _generation || !_scrollCtrl.hasClients) break;
-        final durationMs = (scrollDistance / widget.speedPxPerSec * 1000)
-            .round()
-            .clamp(1200, 30000);
-        try {
-          await _scrollCtrl.animateTo(
-            scrollDistance,
-            duration: Duration(milliseconds: durationMs),
-            curve: Curves.linear,
-          );
-        } catch (_) {
-          break;
-        }
-        if (!mounted || gen != _generation || !_scrollCtrl.hasClients) break;
-        await Future<void>.delayed(const Duration(milliseconds: 600));
-        if (!mounted || gen != _generation || !_scrollCtrl.hasClients) break;
-        _scrollCtrl.jumpTo(0);
-      }
-      if (gen == _generation) {
-        _running = false;
-      }
-    });
+  double _measureTextWidth(
+    String text,
+    TextStyle style,
+    TextDirection dir,
+    TextScaler scaler,
+  ) {
+    if (_measuredText == text &&
+        _measuredStyle == style &&
+        _measuredDir == dir &&
+        _measuredScaler == scaler) {
+      return _cachedTextW;
+    }
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      maxLines: 1,
+      textDirection: dir,
+      textScaler: scaler,
+    )..layout();
+    _cachedTextW = painter.width;
+    painter.dispose();
+    _measuredText = text;
+    _measuredStyle = style;
+    _measuredDir = dir;
+    _measuredScaler = scaler;
+    return _cachedTextW;
+  }
+
+  void _ensureMarquee(double cycleDistance) {
+    if (_isAnimating &&
+        (_activeCycleDist - cycleDistance).abs() < 0.5 &&
+        _activeSpeed == widget.speedPxPerSec) {
+      return;
+    }
+    final scrollMs =
+        (cycleDistance / widget.speedPxPerSec * 1000).round().clamp(1200, 30000);
+    final totalMs = _pauseMs + scrollMs;
+    _activeCycleDist = cycleDistance;
+    _activeSpeed = widget.speedPxPerSec;
+    _animCtrl.duration = Duration(milliseconds: totalMs);
+    _offsetAnim = TweenSequence<double>([
+      TweenSequenceItem<double>(
+        tween: ConstantTween<double>(0.0),
+        weight: _pauseMs.toDouble(),
+      ),
+      TweenSequenceItem<double>(
+        tween: Tween<double>(begin: 0.0, end: -cycleDistance),
+        weight: scrollMs.toDouble(),
+      ),
+    ]).animate(_animCtrl);
+    _isAnimating = true;
+    _animCtrl
+      ..reset()
+      ..repeat();
+  }
+
+  void _stopMarquee() {
+    if (_isAnimating) {
+      _animCtrl.stop();
+      _animCtrl.value = 0.0;
+      _isAnimating = false;
+    }
+    _activeCycleDist = 0.0;
   }
 
   @override
   Widget build(BuildContext context) {
+    final dir = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth;
         if (maxW <= 0 || !maxW.isFinite) {
+          _stopMarquee();
           return Text(
             widget.text,
             maxLines: 1,
@@ -371,20 +426,9 @@ class _MarqueeTextState extends State<_MarqueeText> {
           );
         }
 
-        final painter = TextPainter(
-          text: TextSpan(text: widget.text, style: widget.style),
-          maxLines: 1,
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout();
-        final textW = painter.width;
-        painter.dispose();
-
+        final textW = _measureTextWidth(widget.text, widget.style, dir, scaler);
         if (textW <= maxW + 1.0) {
-          if (_running) {
-            _generation++;
-            _running = false;
-          }
+          _stopMarquee();
           return Text(
             widget.text,
             maxLines: 1,
@@ -394,36 +438,56 @@ class _MarqueeTextState extends State<_MarqueeText> {
         }
 
         final cycleDistance = textW + widget.gap;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _startLoopIfNeeded(cycleDistance);
-        });
+        _ensureMarquee(cycleDistance);
+        final anim = _offsetAnim!;
 
-        return ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (rect) => const LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [
-              Colors.transparent,
-              Colors.white,
-              Colors.white,
-              Colors.transparent,
-            ],
-            stops: [0.0, 0.04, 0.92, 1.0],
-          ).createShader(rect),
-          child: SingleChildScrollView(
-            controller: _scrollCtrl,
-            scrollDirection: Axis.horizontal,
-            physics: const NeverScrollableScrollPhysics(),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(widget.text,
-                    maxLines: 1, softWrap: false, style: widget.style),
-                SizedBox(width: widget.gap),
-                Text(widget.text,
-                    maxLines: 1, softWrap: false, style: widget.style),
+        final strip = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.text,
+              maxLines: 1,
+              softWrap: false,
+              style: widget.style,
+            ),
+            SizedBox(width: widget.gap),
+            Text(
+              widget.text,
+              maxLines: 1,
+              softWrap: false,
+              style: widget.style,
+            ),
+          ],
+        );
+
+        return RepaintBoundary(
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (rect) => const LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [
+                Colors.transparent,
+                Colors.white,
+                Colors.white,
+                Colors.transparent,
               ],
+              stops: [0.0, 0.04, 0.92, 1.0],
+            ).createShader(rect),
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.centerLeft,
+                minWidth: 0,
+                maxWidth: double.infinity,
+                child: AnimatedBuilder(
+                  animation: anim,
+                  child: strip,
+                  builder: (_, child) => Transform.translate(
+                    offset: Offset(anim.value, 0),
+                    child: child,
+                  ),
+                ),
+              ),
             ),
           ),
         );

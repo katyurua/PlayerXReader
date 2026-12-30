@@ -713,34 +713,15 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
             ),
             const Divider(height: 1, color: Colors.white12),
             Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: _playlistCtrl.playlist.length,
-                itemBuilder: (_, i) {
-                  final it = _playlistCtrl.playlist[i];
-                  final active = i == _playlistCtrl.currentIndex;
-                  return ListTile(
-                    leading: Icon(
-                      active ? Icons.equalizer_rounded : Icons.music_note_rounded,
-                      color: active ? const Color(0xFF4F8EF7) : Colors.white60,
-                    ),
-                    title: Text(
-                      it.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: active ? const Color(0xFF4F8EF7) : Colors.white,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.normal,
-                      ),
-                    ),
-                    onTap: () async {
-                      Navigator.pop(ctx);
-                      if (i == _playlistCtrl.currentIndex) return;
-                      await _saveProgress();
-                      _playlistCtrl.currentIndex = i;
-                      await _openCurrent();
-                    },
-                  );
+              child: _CenteredPlaylistView(
+                playlist: _playlistCtrl.playlist,
+                currentIndex: _playlistCtrl.currentIndex,
+                onSelect: (i) async {
+                  Navigator.pop(ctx);
+                  if (i == _playlistCtrl.currentIndex) return;
+                  await _saveProgress();
+                  _playlistCtrl.currentIndex = i;
+                  await _openCurrent();
                 },
               ),
             ),
@@ -1148,6 +1129,99 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
           onBack: _exitToMini,
         ),
       ),
+    );
+  }
+}
+
+
+class _CenteredPlaylistView extends StatefulWidget {
+  final List<BrowserItem> playlist;
+  final int currentIndex;
+  final ValueChanged<int> onSelect;
+
+  const _CenteredPlaylistView({
+    required this.playlist,
+    required this.currentIndex,
+    required this.onSelect,
+  });
+
+  @override
+  State<_CenteredPlaylistView> createState() => _CenteredPlaylistViewState();
+}
+
+class _CenteredPlaylistViewState extends State<_CenteredPlaylistView> {
+  static const double _itemExtent = 56.0;
+  ScrollController? _scrollCtrl;
+  bool _centered = false;
+
+  @override
+  void dispose() {
+    _scrollCtrl?.dispose();
+    super.dispose();
+  }
+
+  double _calcTargetOffset(double viewportHeight) {
+    final totalH = widget.playlist.length * _itemExtent;
+    final maxExtent = (totalH - viewportHeight).clamp(0.0, double.infinity);
+    final raw =
+        widget.currentIndex * _itemExtent + _itemExtent / 2 - viewportHeight / 2;
+    return raw.clamp(0.0, maxExtent);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxH = constraints.maxHeight;
+        final totalH = widget.playlist.length * _itemExtent;
+        final effectiveH = maxH.isFinite ? maxH.clamp(0.0, totalH) : totalH;
+        final target = _calcTargetOffset(effectiveH);
+
+        if (_scrollCtrl == null) {
+          _scrollCtrl = ScrollController(initialScrollOffset: target);
+        } else if (!_centered) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || _centered) return;
+            final ctrl = _scrollCtrl;
+            if (ctrl != null && ctrl.hasClients) {
+              final maxExt = ctrl.position.maxScrollExtent;
+              final desired = _calcTargetOffset(ctrl.position.viewportDimension)
+                  .clamp(0.0, maxExt);
+              if ((ctrl.offset - desired).abs() > 1.0) {
+                ctrl.jumpTo(desired);
+              }
+              _centered = true;
+            }
+          });
+        }
+
+        return ListView.builder(
+          controller: _scrollCtrl,
+          shrinkWrap: true,
+          itemExtent: _itemExtent,
+          itemCount: widget.playlist.length,
+          itemBuilder: (_, i) {
+            final it = widget.playlist[i];
+            final active = i == widget.currentIndex;
+            return ListTile(
+              leading: Icon(
+                active ? Icons.equalizer_rounded : Icons.music_note_rounded,
+                color: active ? const Color(0xFF4F8EF7) : Colors.white60,
+              ),
+              title: Text(
+                it.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: active ? const Color(0xFF4F8EF7) : Colors.white,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.normal,
+                ),
+              ),
+              onTap: () => widget.onSelect(i),
+            );
+          },
+        );
+      },
     );
   }
 }
