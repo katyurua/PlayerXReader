@@ -99,8 +99,10 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       _isPlaying = _audio.isPlaying;
     }
 
-    _bindBackgroundCommands();
-    _bindStreams();
+    if (resume != null) {
+      _bindBackgroundCommands();
+      _bindStreams();
+    }
     _lyricSavedSub = NeteaseLyricService.instance.onLyricSaved.listen((evt) {
       if (!mounted || _isExiting) return;
       if (evt.cacheKey != _currentItem.cacheKey) return;
@@ -162,6 +164,8 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       );
     }
     if (_isExiting || !mounted) return;
+    _bindBackgroundCommands();
+    _bindStreams();
     final ps = await PlaybackSettings.load(forceRefresh: true);
     if (_isExiting || !mounted) return;
     final savedLoop = await AppDatabase.instance.getKv('player_loop_mode_v1');
@@ -362,6 +366,13 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
       unawaited(_loadLyrics(item));
       unawaited(_prepareNextTrack());
       _syncBackgroundNotification(includeArtwork: true);
+    } catch (e, st) {
+      AppLogger.instance.log('MEDIA3', '打开音频异常(${item.name}): $e\n$st');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('音频加载失败：$e')),
+        );
+      }
     } finally {
       _opening = false;
     }
@@ -704,7 +715,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen>
     if (!_handedOffToMini) {
       BackgroundPlaybackService.instance.clearCommandHandler(this);
       unawaited(BackgroundPlaybackService.instance.stop());
-      unawaited(_audio.stop());
+      unawaited(_audio.stop(expectedMediaId: _currentItem.cacheKey));
     }
     super.dispose();
   }

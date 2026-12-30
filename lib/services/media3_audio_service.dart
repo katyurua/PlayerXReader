@@ -352,14 +352,21 @@ class Media3AudioService {
     await _channel.invokeMethod('setSpeed', {'speed': speed.clamp(0.25, 4.0)});
   }
 
-  Future<void> stop() async {
+  Future<void> stop({String? expectedMediaId}) async {
     if (!Platform.isAndroid) return;
     _ensureInit();
     _isPlaying = false;
     _isBuffering = false;
     _playingCtrl.add(false);
     _bufferingCtrl.add(false);
-    await _channel.invokeMethod('stop');
+    AppLogger.instance.log(
+      'MEDIA3',
+      '停止音频播放${expectedMediaId != null ? " (expectedMediaId=$expectedMediaId)" : ""}',
+    );
+    await _channel.invokeMethod(
+      'stop',
+      expectedMediaId != null ? {'expectedMediaId': expectedMediaId} : null,
+    );
   }
 
   Future<void> release() async {

@@ -465,15 +465,20 @@ class MiniAudioPlayerService {
     bool stopForegroundService = true,
   }) async {
     if (!_active && state.value == null) return;
+    // 立即同步取消订阅并清空活跃状态，避免 await _saveProgress() 期间触发旧专辑事件或竞态
+    final snapshot = state.value;
+    final prevName = snapshot?.item.name ?? '';
+    final prevMediaId = snapshot?.item.cacheKey;
     _saveTimer?.cancel();
     _saveTimer = null;
-    await _saveProgress();
     _cancelSubs();
-    final prevName = state.value?.item.name ?? '';
     _active = false;
     _playlistCtrl = null;
     state.value = null;
     BackgroundPlaybackService.instance.clearCommandHandler(this);
+    if (snapshot != null) {
+      await _saveProgressSnapshot(snapshot);
+    }
     if (stopForegroundService) {
       await BackgroundPlaybackService.instance.stop();
     }
@@ -481,7 +486,7 @@ class MiniAudioPlayerService {
       SmbStreamProxy.instance.cancelPlaybackStreams();
     }
     try {
-      await Media3AudioService.instance.stop();
+      await Media3AudioService.instance.stop(expectedMediaId: prevMediaId);
     } catch (_) {}
     if (prevName.isNotEmpty) {
       AppLogger.instance.log(
@@ -511,6 +516,10 @@ class MiniAudioPlayerService {
   Future<void> _saveProgress() async {
     final cur = state.value;
     if (cur == null) return;
+    await _saveProgressSnapshot(cur);
+  }
+
+  Future<void> _saveProgressSnapshot(MiniAudioState cur) async {
     final posMs = cur.position.inMilliseconds;
     final durMs = cur.duration.inMilliseconds;
     if (posMs <= 0 && durMs <= 0) return;

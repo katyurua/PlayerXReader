@@ -73,6 +73,9 @@ class Media3AudioHandler(
     private var activeGainDb: Float = 0f
     private var activeFadeFactor: Float = 1f
     private var activeMediaId: String? = null
+    private var activeUri: String? = null
+    private var activeStartPosMs: Long = 0L
+    private var openSeq: Long = 0L
     private var activeSpeed: Float = 1.0f
 
     // Gapless 预队列状态
@@ -315,7 +318,7 @@ class Media3AudioHandler(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (player !== exo) return
-                logMsg("onPlayerError: code=${error.errorCodeName} msg=${error.message}")
+                logMsg("onPlayerError: seq=$openSeq mediaId=$activeMediaId uri=$activeUri code=${error.errorCodeName} msg=${error.message}")
                 channel.invokeMethod("onError", "${error.errorCodeName}: ${error.message ?: "unknown"}")
                 emitState(exo)
             }
@@ -787,8 +790,19 @@ class Media3AudioHandler(
                     pendingNextMediaId = null
                     pendingNextGainDb = 0f
 
+                    // 若上一个实例曾进入致命错误态，彻底重建 ExoPlayer，防止无法再次起播
+                    val prevPlayer = player
+                    if (prevPlayer != null && prevPlayer.playerError != null) {
+                        logMsg("open: 检测到上次 playerError=${prevPlayer.playerError?.errorCodeName}，重建 ExoPlayer 实例")
+                        releasePlayer()
+                    }
                     val exo = ensurePlayer()
+                    openSeq++
+                    val prevMediaId = activeMediaId
+                    val prevState = exo.playbackState
                     activeMediaId = mediaId
+                    activeUri = uriStr
+                    activeStartPosMs = startPosMs.coerceAtLeast(0L)
                     activeGainDb = gainDb.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
                     activeFadeFactor = if (playWhenReady && fadeOnPlayPauseMs > 0) 0f else 1f
                     if (speed != null) {
@@ -798,8 +812,9 @@ class Media3AudioHandler(
 
                     val uri = parseMediaUri(uriStr)
                     val mediaItem = MediaItem.Builder().setUri(uri).setMediaId(mediaId).build()
-                    logMsg("open: mediaId=$mediaId uri=$uri startPosMs=$startPosMs playWhenReady=$playWhenReady gainDb=$activeGainDb gapless=$gaplessEnabled crossfadeMs=$crossfadeMs fadePpMs=$fadeOnPlayPauseMs")
-                    exo.setMediaItem(mediaItem, startPosMs.coerceAtLeast(0L))
+                    logMsg("open: seq=$openSeq prevMediaId=$prevMediaId prevState=$prevState mediaId=$mediaId uri=$uri startPosMs=$startPosMs playWhenReady=$playWhenReady gainDb=$activeGainDb gapless=$gaplessEnabled crossfadeMs=$crossfadeMs fadePpMs=$fadeOnPlayPauseMs")
+                    exo.stop()
+                    exo.setMediaItem(mediaItem, activeStartPosMs)
                     applyGainAndFade(exo, activeGainDb, activeFadeFactor, loudnessEnhancer)
                     exo.playWhenReady = playWhenReady
                     exo.prepare()
@@ -860,17 +875,7 @@ class Media3AudioHandler(
                 }
 
                 "play" -> {
-                    player?.let {
-                        if (fadeOnPlayPauseMs > 0) {
-                            activeFadeFactor = 0f
-                            applyGainAndFade(it, activeGainDb, 0f, loudnessEnhancer)
-                            it.play()
-                            startPlayPauseFade(0f, 1f, fadeOnPlayPauseMs, pauseOnEnd = false)
-                        } else {
-                            it.play()
-                        }
-                        emitState(it)
-                    }
+                    resumeOrRecoverPlay()
                     result.success(null)
                 }
 
@@ -898,15 +903,7 @@ class Media3AudioHandler(
                                 emitState(it)
                             }
                         } else {
-                            if (fadeOnPlayPauseMs > 0) {
-                                activeFadeFactor = 0f
-                                applyGainAndFade(it, activeGainDb, 0f, loudnessEnhancer)
-                                it.play()
-                                startPlayPauseFade(0f, 1f, fadeOnPlayPauseMs, pauseOnEnd = false)
-                            } else {
-                                it.play()
-                            }
-                            emitState(it)
+                            resumeOrRecoverPlay()
                         }
                     }
                     result.success(null)
@@ -967,6 +964,15 @@ class Media3AudioHandler(
                 }
 
                 "stop" -> {
+                    val expectedMediaId = call.argument<String>("expectedMediaId")
+                    if (!expectedMediaId.isNullOrEmpty() &&
+                        !activeMediaId.isNullOrEmpty() &&
+                        expectedMediaId != activeMediaId
+                    ) {
+                        logMsg("ignore stale stop: expectedMediaId=$expectedMediaId activeMediaId=$activeMediaId seq=$openSeq")
+                        result.success(null)
+                        return@post
+                    }
                     stopPositionTicker()
                     stopCrossfade()
                     stopPlayPauseFade()
@@ -974,8 +980,10 @@ class Media3AudioHandler(
                     pendingNextMediaId = null
                     pendingNextGainDb = 0f
                     activeMediaId = null
+                    activeUri = null
+                    activeStartPosMs = 0L
                     player?.let {
-                        logMsg("stop")
+                        logMsg("stop: seq=$openSeq expectedMediaId=$expectedMediaId")
                         it.stop()
                         it.clearMediaItems()
                         emitState(it)
@@ -1103,6 +1111,64 @@ class Media3AudioHandler(
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun resumeOrRecoverPlay() {
+        var exo = player
+        if (exo == null || exo.playerError != null) {
+            val savedUri = activeUri
+            val savedId = activeMediaId
+            if (!savedUri.isNullOrEmpty()) {
+                logMsg("resumeOrRecoverPlay: playerError=${exo?.playerError?.errorCodeName}，重建并恢复 mediaId=$savedId")
+                val savedPos = exo?.currentPosition?.coerceAtLeast(0L) ?: activeStartPosMs
+                val savedGain = activeGainDb
+                releasePlayer()
+                exo = ensurePlayer()
+                activeUri = savedUri
+                activeMediaId = savedId
+                activeStartPosMs = savedPos
+                activeGainDb = savedGain
+                val item = MediaItem.Builder()
+                    .setUri(parseMediaUri(savedUri))
+                    .setMediaId(savedId ?: savedUri)
+                    .build()
+                exo.setMediaItem(item, savedPos)
+                exo.prepare()
+            } else if (exo == null) {
+                return
+            }
+        }
+        val activeExo = exo ?: return
+        if (activeExo.playbackState == Player.STATE_IDLE) {
+            if (activeExo.mediaItemCount > 0) {
+                logMsg("resumeOrRecoverPlay: 处于 STATE_IDLE，补调 prepare() mediaId=$activeMediaId")
+                activeExo.prepare()
+            } else if (!activeUri.isNullOrEmpty()) {
+                val savedUri = activeUri!!
+                val savedId = activeMediaId ?: savedUri
+                logMsg("resumeOrRecoverPlay: 队列为空但存在 activeUri，重建 MediaItem 并 prepare() mediaId=$savedId")
+                val item = MediaItem.Builder()
+                    .setUri(parseMediaUri(savedUri))
+                    .setMediaId(savedId)
+                    .build()
+                activeExo.setMediaItem(item, activeStartPosMs.coerceAtLeast(0L))
+                activeExo.prepare()
+            }
+        } else if (activeExo.playbackState == Player.STATE_ENDED) {
+            completedSent = false
+            activeExo.seekTo(0L)
+        }
+        if (fadeOnPlayPauseMs > 0) {
+            activeFadeFactor = 0f
+            applyGainAndFade(activeExo, activeGainDb, 0f, loudnessEnhancer)
+            activeExo.play()
+            startPlayPauseFade(0f, 1f, fadeOnPlayPauseMs, pauseOnEnd = false)
+        } else {
+            activeFadeFactor = 1f
+            applyGainAndFade(activeExo, activeGainDb, 1f, loudnessEnhancer)
+            activeExo.play()
+        }
+        emitState(activeExo)
     }
 
     private fun releasePlayer() {
