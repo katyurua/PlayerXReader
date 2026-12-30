@@ -122,6 +122,7 @@ class MiniAudioPlayerService {
   PlaylistController? _playlistCtrl;
   final List<StreamSubscription<dynamic>> _subs = [];
   bool _advancing = false;
+  String? _activePhysicalSourceKey;
   Timer? _saveTimer;
 
   bool get hasActiveSession => _active && state.value != null;
@@ -159,6 +160,28 @@ class MiniAudioPlayerService {
     return null;
   }
 
+  static Duration _trackRelativePosition(BrowserItem item, Duration absPos) {
+    if (!item.isCueTrack) return absPos;
+    final startMs = item.cueStartMs ?? 0;
+    final relMs = (absPos.inMilliseconds - startMs).clamp(0, 1 << 30);
+    final endMs = item.cueEndMs;
+    if (endMs != null && endMs > startMs) {
+      return Duration(milliseconds: relMs.clamp(0, endMs - startMs));
+    }
+    return Duration(milliseconds: relMs);
+  }
+
+  static Duration _trackRelativeDuration(BrowserItem item, Duration absDur) {
+    if (!item.isCueTrack) return absDur;
+    final startMs = item.cueStartMs ?? 0;
+    final endMs = item.cueEndMs;
+    if (endMs != null && endMs > startMs) {
+      return Duration(milliseconds: endMs - startMs);
+    }
+    final rem = absDur.inMilliseconds - startMs;
+    return rem > 0 ? Duration(milliseconds: rem) : Duration.zero;
+  }
+
   Future<void> _hydrateAudioTag(BrowserItem item) async {
     final tag = await AudioTagService.instance.readFor(item);
     final cur = state.value;
@@ -188,6 +211,7 @@ class MiniAudioPlayerService {
   }) {
     _cancelSubs();
     _active = true;
+    _activePhysicalSourceKey = item.physicalCacheKey;
     _playlistCtrl = PlaylistController(
       playlist: playlist,
       currentIndex: currentIndex,
@@ -225,12 +249,25 @@ class MiniAudioPlayerService {
     _subs.add(m3.positionStream.listen((pos) {
       final cur = state.value;
       if (cur == null) return;
+      if (cur.item.isCueTrack) {
+        final endMs = cur.item.cueEndMs;
+        if (!_advancing && endMs != null && pos.inMilliseconds >= endMs) {
+          AppLogger.instance.log(
+            'MINI_AUDIO',
+            'CUE 轨道播毕自动切歌: ${cur.item.name} (pos=${pos.inMilliseconds}ms >= end=${endMs}ms)',
+          );
+          unawaited(playNext(fromCompletion: true));
+          return;
+        }
+        state.value = cur.copyWith(position: _trackRelativePosition(cur.item, pos));
+        return;
+      }
       state.value = cur.copyWith(position: pos);
     }));
     _subs.add(m3.durationStream.listen((dur) {
       final cur = state.value;
       if (cur == null) return;
-      state.value = cur.copyWith(duration: dur);
+      state.value = cur.copyWith(duration: _trackRelativeDuration(cur.item, dur));
     }));
     _subs.add(m3.mediaItemTransitionStream.listen((evt) {
       if (_advancing) return;
@@ -257,8 +294,12 @@ class MiniAudioPlayerService {
       if (action.startsWith('seek:')) {
         final posMs = int.tryParse(action.substring(5));
         if (posMs != null) {
+          final cur = state.value;
+          final absMs = (cur != null && cur.item.isCueTrack)
+              ? (cur.item.cueStartMs ?? 0) + posMs
+              : posMs;
           unawaited(
-            Media3AudioService.instance.seek(Duration(milliseconds: posMs)),
+            Media3AudioService.instance.seek(Duration(milliseconds: absMs)),
           );
         }
         return;
@@ -328,6 +369,7 @@ class MiniAudioPlayerService {
     _cancelSubs();
     BackgroundPlaybackService.instance.clearCommandHandler(this);
     _active = false;
+    _activePhysicalSourceKey = null;
     _playlistCtrl = null;
     state.value = null;
     AppLogger.instance.log(
@@ -360,7 +402,8 @@ class MiniAudioPlayerService {
     final target = ctrl.resolveNextIndex(fromCompletion: fromCompletion);
     if (target == null) return;
     if (target == -1) {
-      await Media3AudioService.instance.seek(Duration.zero);
+      final startMs = cur.item.isCueTrack ? (cur.item.cueStartMs ?? 0) : 0;
+      await Media3AudioService.instance.seek(Duration(milliseconds: startMs));
       await Media3AudioService.instance.play();
       return;
     }
@@ -374,7 +417,8 @@ class MiniAudioPlayerService {
     final target = ctrl.resolvePrevIndex();
     if (target == null) return;
     if (target == -1) {
-      await Media3AudioService.instance.seek(Duration.zero);
+      final startMs = cur.item.isCueTrack ? (cur.item.cueStartMs ?? 0) : 0;
+      await Media3AudioService.instance.seek(Duration(milliseconds: startMs));
       await Media3AudioService.instance.play();
       return;
     }
@@ -399,6 +443,60 @@ class MiniAudioPlayerService {
               size: item.size,
               isWebDav: item.sourceType == MediaSourceType.webdav,
             );
+      final samePhysical = _activePhysicalSourceKey != null &&
+          _activePhysicalSourceKey == item.physicalCacheKey &&
+          cur.item.isCueTrack &&
+          item.isCueTrack;
+      final cueStartMs = item.isCueTrack ? (item.cueStartMs ?? 0) : 0;
+      final initialDur = _trackRelativeDuration(item, Duration.zero);
+      final cachedTag = AudioTagService.instance.getCached(item);
+      final keepCover = samePhysical ? cur.coverBytes : null;
+
+      // 先立即刷新迷你播放栏与通知栏（CUE 曲目无需等网络/磁盘读取即可切换标题）
+      state.value = MiniAudioState(
+        item: item,
+        title: _resolveDisplayTitle(item, cachedTag),
+        artist: _resolveDisplayArtist(item, cachedTag),
+        album: _resolveDisplayAlbum(item, cachedTag),
+        audioTag: cachedTag,
+        coverBytes: keepCover,
+        lyrics: null,
+        playlist: cur.playlist,
+        directoryItems: cur.directoryItems,
+        currentIndex: index,
+        loopMode: ctrl.loopMode,
+        isPlaying: true,
+        position: Duration.zero,
+        duration: initialDur,
+      );
+      unawaited(_syncNotification(includeArtwork: keepCover != null));
+
+      if (samePhysical) {
+        AppLogger.instance.log(
+          'MINI_AUDIO',
+          '同文件 CUE 轨道瞬时跳转: ${item.name} (start=${cueStartMs}ms)',
+        );
+        await Media3AudioService.instance.seek(Duration(milliseconds: cueStartMs));
+        await Media3AudioService.instance.play();
+      } else {
+        final ps = await PlaybackSettings.load();
+        final info = await AudioLoudnessService.instance.resolveForMedia3(item, ps);
+        final useGapless = ps.audioGaplessEnabled && !item.isCueTrack;
+        final crossfadeMs = item.isCueTrack ? 0 : ps.audioCrossfadeMs;
+        await Media3AudioService.instance.open(
+          uri,
+          mediaId: item.cacheKey,
+          startPosition: Duration(milliseconds: cueStartMs),
+          playWhenReady: true,
+          gainDb: info.appliedGainDb,
+          gaplessEnabled: useGapless,
+          crossfadeMs: crossfadeMs,
+          fadeOnPlayPauseMs: ps.audioFadeOnPlayPauseMs,
+        );
+        _activePhysicalSourceKey = item.physicalCacheKey;
+      }
+
+      // 异步并行补齐歌词、音频 tag 与封面
       final metaResults = await Future.wait([
         LyricsService.instance.loadFor(
           item,
@@ -406,38 +504,23 @@ class MiniAudioPlayerService {
         ),
         AudioTagService.instance.readFor(item),
       ]);
-      final lyrics = metaResults[0] as LyricsDocument?;
-      final audioTag = metaResults[1] as AudioTagInfo?;
-      state.value = MiniAudioState(
-        item: item,
-        title: _resolveDisplayTitle(item, audioTag),
-        artist: _resolveDisplayArtist(item, audioTag),
-        album: _resolveDisplayAlbum(item, audioTag),
-        audioTag: audioTag,
-        coverBytes: null,
-        lyrics: lyrics,
-        playlist: cur.playlist,
-        directoryItems: cur.directoryItems,
-        currentIndex: index,
-        loopMode: ctrl.loopMode,
-        isPlaying: true,
-        position: Duration.zero,
-        duration: Duration.zero,
-      );
-      final ps = await PlaybackSettings.load();
-      final info = await AudioLoudnessService.instance.resolveForMedia3(item, ps);
-      await Media3AudioService.instance.open(
-        uri,
-        mediaId: item.cacheKey,
-        playWhenReady: true,
-        gainDb: info.appliedGainDb,
-        gaplessEnabled: ps.audioGaplessEnabled,
-        crossfadeMs: ps.audioCrossfadeMs,
-        fadeOnPlayPauseMs: ps.audioFadeOnPlayPauseMs,
-      );
+      final latest = state.value;
+      if (_active && latest != null && latest.item.cacheKey == item.cacheKey) {
+        final lyrics = metaResults[0] as LyricsDocument?;
+        final audioTag = metaResults[1] as AudioTagInfo?;
+        state.value = latest.copyWith(
+          title: _resolveDisplayTitle(item, audioTag),
+          artist: _resolveDisplayArtist(item, audioTag),
+          album: _resolveDisplayAlbum(item, audioTag),
+          audioTag: audioTag,
+          lyrics: lyrics,
+        );
+        unawaited(_syncNotification(includeArtwork: false));
+      }
       unawaited(_prepareNextMedia3Track());
-      unawaited(_loadCoverFor(item));
-      _syncNotification(includeArtwork: true);
+      if (keepCover == null) {
+        unawaited(_loadCoverFor(item));
+      }
     } finally {
       _advancing = false;
     }
@@ -452,6 +535,7 @@ class MiniAudioPlayerService {
       await _saveProgress();
       ctrl.currentIndex = index;
       final item = ctrl.currentItem;
+      _activePhysicalSourceKey = item.physicalCacheKey;
       final ps = await PlaybackSettings.load();
       final info = await AudioLoudnessService.instance.resolveForMedia3(item, ps);
       unawaited(Media3AudioService.instance.setLoudnessGain(info.appliedGainDb));
@@ -496,8 +580,9 @@ class MiniAudioPlayerService {
     final ctrl = _playlistCtrl;
     if (!_active || ctrl == null) return;
     final ps = await PlaybackSettings.load();
+    final curItem = state.value?.item;
     final needPreQueue = ps.audioGaplessEnabled || ps.audioCrossfadeMs > 0;
-    if (!needPreQueue) {
+    if (!needPreQueue || (curItem != null && curItem.isCueTrack)) {
       await Media3AudioService.instance.setNextMediaItem();
       return;
     }
@@ -507,6 +592,10 @@ class MiniAudioPlayerService {
       return;
     }
     final nextItem = ctrl.playlist[target];
+    if (nextItem.isCueTrack) {
+      await Media3AudioService.instance.setNextMediaItem();
+      return;
+    }
     final nextGain = await AudioLoudnessService.instance.resolveForMedia3(
       nextItem,
       ps,
@@ -544,6 +633,7 @@ class MiniAudioPlayerService {
     _saveTimer = null;
     _cancelSubs();
     _active = false;
+    _activePhysicalSourceKey = null;
     _playlistCtrl = null;
     state.value = null;
     BackgroundPlaybackService.instance.clearCommandHandler(this);
