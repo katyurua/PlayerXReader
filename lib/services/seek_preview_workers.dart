@@ -1,6 +1,6 @@
 part of 'seek_preview_service.dart';
 
-extension _SeekPreviewWorkers on SeekPreviewService {
+extension SeekPreviewWorkers on SeekPreviewService {
   Future<void> startForVideo({
     required BrowserItem item,
     required int durationMs,

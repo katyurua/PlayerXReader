@@ -1,6 +1,6 @@
 part of 'music_cache_service.dart';
 
-extension _MusicCacheAlbumJob on MusicCacheService {
+extension MusicCacheAlbumJob on MusicCacheService {
   /// 主入口：将指定音乐文件夹（支持 CUE 整轨拆分与普通音轨）并行转码缓存为本地 Opus。
   Future<CachedAlbumInfo?> cacheAlbumFolder(
     BrowserItem folder, {
