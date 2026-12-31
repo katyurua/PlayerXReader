@@ -20,11 +20,13 @@ class EpisodePickerSheet {
       return await showModalBottomSheet<int>(
         context: context,
         isScrollControlled: true,
+        showDragHandle: false,
         backgroundColor: const Color(0xFF181A24),
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
         ),
         builder: (ctx) => SafeArea(
+          top: false,
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.of(ctx).size.height * 0.96,
@@ -33,7 +35,7 @@ class EpisodePickerSheet {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 8),
                   child: Row(
                     children: [
                       Text(

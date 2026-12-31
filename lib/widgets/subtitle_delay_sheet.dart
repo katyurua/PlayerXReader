@@ -26,6 +26,7 @@ class SubtitleDelaySheet extends StatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      showDragHandle: false,
       backgroundColor: const Color(0xFF181A24),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
@@ -127,8 +128,9 @@ class _SubtitleDelaySheetState extends State<SubtitleDelaySheet> {
     final sliderVal = _delaySec.clamp(_sliderMin, _sliderMax);
 
     return SafeArea(
+      top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+        padding: const EdgeInsets.fromLTRB(18, 10, 18, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

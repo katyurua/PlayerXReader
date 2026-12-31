@@ -30,6 +30,7 @@ Future<void> showPlayerSpeedSheet({
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    showDragHandle: false,
     backgroundColor: const Color(0xFF141923),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
@@ -222,7 +223,7 @@ Future<void> showPlayerTracksSheet({
               child: Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
                     child: Row(
                       children: [
                         const Text(
