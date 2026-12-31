@@ -8,7 +8,7 @@ enum SeekPreviewQuality { accurate, balanced, performance }
 enum AudioLoudnessMode { off, track, album }
 
 /// 视频播放器夜间声音模式（动态范围压缩，压低爆炸声等尖峰）。
-enum NightAudioMode { off, mild, strong }
+enum NightAudioMode { off, mild, strong, test }
 
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';

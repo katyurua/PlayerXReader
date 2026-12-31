@@ -273,6 +273,7 @@ Future<void> showPlayerTracksSheet({
                             (mode: NightAudioMode.off, label: '关闭'),
                             (mode: NightAudioMode.mild, label: '柔和'),
                             (mode: NightAudioMode.strong, label: '强力'),
+                            (mode: NightAudioMode.test, label: '测试'),
                           ])
                             Padding(
                               padding: const EdgeInsets.only(left: 6),

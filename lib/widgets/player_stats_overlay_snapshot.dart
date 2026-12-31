@@ -550,8 +550,12 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
                       valueColor: const Color(0xFFFFC857))
                   : const _StatRow('夜间模式', '关闭');
             }
-            final label =
-                nightAudioMode == NightAudioMode.strong ? '强力' : '柔和';
+            final label = switch (nightAudioMode) {
+              NightAudioMode.mild => '柔和',
+              NightAudioMode.strong => '强力',
+              NightAudioMode.test => '测试',
+              NightAudioMode.off => '关闭',
+            };
             return _StatRow(
               '夜间模式',
               hasNightFilter ? '$label (生效中)' : '$label (未生效/滤镜缺失)',

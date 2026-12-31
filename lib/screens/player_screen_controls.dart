@@ -415,6 +415,9 @@ extension _PlayerScreenControls on _PlayerScreenState {
       case NightAudioMode.strong:
         // 等效 threshold=-24dB, makeup=+5dB（去掉额外 alimiter 依赖，降低精简 FFmpeg 滤镜缺失风险）
         return '@nightmode:lavfi=[acompressor=threshold=0.063:ratio=6:attack=5:release=200:makeup=1.78]';
+      case NightAudioMode.test:
+        // 极限压缩测试档：threshold=-40dB(0.01), ratio=20:1, attack=1ms, release=50ms, makeup=6x(+15.6dB), knee=1
+        return '@nightmode:lavfi=[acompressor=threshold=0.01:ratio=20:attack=1:release=50:makeup=6:knee=1]';
       case NightAudioMode.off:
         return '';
     }
