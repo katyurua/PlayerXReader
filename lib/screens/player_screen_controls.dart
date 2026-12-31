@@ -484,7 +484,7 @@ extension _PlayerScreenControls on _PlayerScreenState {
         );
         return;
       }
-      await native.setProperty('af', nextAf);
+      await native.command(['af', 'set', nextAf]);
       final actualAf = (await native.getProperty('af')).trim();
       final ao = (await native.getProperty('current-ao')).trim();
       final aid = (await native.getProperty('aid')).trim();

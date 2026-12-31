@@ -151,6 +151,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _player = Player(
       configuration: const PlayerConfiguration(
         bufferSize: 32 * 1024 * 1024,
+        logLevel: MPVLogLevel.info,
       ),
     );
     _controller = VideoController(

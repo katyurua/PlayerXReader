@@ -166,6 +166,22 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
   }
 
   void _bindStreams() {
+    _subs.add(_player.stream.log.listen((log) {
+      final p = log.prefix.toLowerCase();
+      final lvl = log.level.toLowerCase();
+      if (lvl == 'error' ||
+          lvl == 'fatal' ||
+          lvl == 'warn' ||
+          p.contains('af') ||
+          p.contains('lavfi') ||
+          p.contains('ao') ||
+          p.contains('ad')) {
+        AppLogger.instance.log(
+          'MPV',
+          '[${log.level}] ${log.prefix}: ${log.text.trim()}',
+        );
+      }
+    }));
     _subs.add(_player.stream.position.listen((p) {
       if (mounted && !_isDraggingSeek) {
         if (_isInBackground) {
