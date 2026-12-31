@@ -67,6 +67,7 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
   required Duration duration,
   required bool useHardwareDecode,
   required String Function(Duration) formatDuration,
+  NightAudioMode nightAudioMode = NightAudioMode.off,
 }) async {
   final st = player.state;
   final Map<String, String> p = {};
@@ -539,6 +540,26 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
           _StatRow('源格式', orDash(aSrcLine)),
           _StatRow('输出格式', orDash(aOutLine)),
           _StatRow('AO / 缓冲', '$ao  ·  $aBuf  ·  延迟 $aDelay'),
+          () {
+            final afLower = af.toLowerCase();
+            final hasNightFilter =
+                afLower.contains('nightmode') || afLower.contains('acompressor');
+            if (nightAudioMode == NightAudioMode.off) {
+              return hasNightFilter
+                  ? _StatRow('夜间模式', '关闭 (残留滤镜)',
+                      valueColor: const Color(0xFFFFC857))
+                  : const _StatRow('夜间模式', '关闭');
+            }
+            final label =
+                nightAudioMode == NightAudioMode.strong ? '强力' : '柔和';
+            return _StatRow(
+              '夜间模式',
+              hasNightFilter ? '$label (生效中)' : '$label (未生效/滤镜缺失)',
+              valueColor: hasNightFilter
+                  ? const Color(0xFF4ADE80)
+                  : const Color(0xFFFFC857),
+            );
+          }(),
           if (af != '-') _StatRow('音频滤镜', af),
         ],
       ),

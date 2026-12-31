@@ -262,6 +262,9 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
       await _player.open(media);
       await _applyPlaybackRate(_speed);
       unawaited(_restoreSubtitleDelay(item));
+      if (item.isVideo) {
+        unawaited(_applyNightAudioMode(_playbackSettings.nightAudioMode));
+      }
 
       final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
       final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);

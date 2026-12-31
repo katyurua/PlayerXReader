@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../models/playback_settings.dart';
+
 part 'player_stats_overlay_snapshot.dart';
 
 

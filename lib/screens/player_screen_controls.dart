@@ -406,6 +406,93 @@ extension _PlayerScreenControls on _PlayerScreenState {
     AppLogger.instance.log('PLAYER', '加载外挂字幕: ${sub.name}');
   }
 
+
+  String _nightAudioFilterFor(NightAudioMode mode) {
+    switch (mode) {
+      case NightAudioMode.mild:
+        return '@nightmode:lavfi=[acompressor=threshold=-18dB:ratio=3:attack=15:release=250:makeup=2dB]';
+      case NightAudioMode.strong:
+        return '@nightmode:lavfi=[acompressor=threshold=-24dB:ratio=6:attack=5:release=200:makeup=5dB,alimiter=limit=0.9]';
+      case NightAudioMode.off:
+        return '';
+    }
+  }
+
+  /// 按括号层级安全拆分 mpv `af` 滤镜链，移除旧的 `@nightmode` 项而不影响其它滤镜。
+  String _stripNightModeFilter(String currentAf) {
+    if (currentAf.trim().isEmpty) return '';
+    final parts = <String>[];
+    final buf = StringBuffer();
+    var bracketDepth = 0;
+    for (var i = 0; i < currentAf.length; i++) {
+      final ch = currentAf[i];
+      if (ch == '[') {
+        bracketDepth++;
+      } else if (ch == ']' && bracketDepth > 0) {
+        bracketDepth--;
+      }
+      if (ch == ',' && bracketDepth == 0) {
+        final item = buf.toString().trim();
+        if (item.isNotEmpty && !item.startsWith('@nightmode:')) {
+          parts.add(item);
+        }
+        buf.clear();
+      } else {
+        buf.write(ch);
+      }
+    }
+    final tail = buf.toString().trim();
+    if (tail.isNotEmpty && !tail.startsWith('@nightmode:')) {
+      parts.add(tail);
+    }
+    return parts.join(',');
+  }
+
+  /// 实时应用或关闭夜间声音模式（动态范围压缩），失败时仅记录日志不中断播放。
+  Future<void> _applyNightAudioMode(
+    NightAudioMode mode, {
+    bool persist = false,
+  }) async {
+    if (!_currentItem.isVideo) return;
+    if (persist) {
+      _playbackSettings = _playbackSettings.copyWith(nightAudioMode: mode);
+      if (mounted) _setState(() {});
+      unawaited(_playbackSettings.save());
+    }
+    if (_player.platform is! NativePlayer) {
+      AppLogger.instance.log('PLAYER', '夜间声音模式跳过: 非 NativePlayer 平台 (mode=${mode.name})');
+      return;
+    }
+    final native = _player.platform as NativePlayer;
+    try {
+      final prevAf = (await native.getProperty('af')).trim();
+      final baseAf = _stripNightModeFilter(prevAf);
+      final nightFilter = _nightAudioFilterFor(mode);
+      final nextAf = [
+        if (baseAf.isNotEmpty) baseAf,
+        if (nightFilter.isNotEmpty) nightFilter,
+      ].join(',');
+      if (prevAf == nextAf) {
+        AppLogger.instance.log(
+          'PLAYER',
+          '夜间声音模式无需变更: mode=${mode.name}, af="$nextAf"',
+        );
+        return;
+      }
+      await native.setProperty('af', nextAf);
+      final actualAf = (await native.getProperty('af')).trim();
+      AppLogger.instance.log(
+        'PLAYER',
+        '夜间声音模式已应用: mode=${mode.name}, prevAf="$prevAf", targetAf="$nextAf", actualAf="$actualAf"',
+      );
+    } catch (e) {
+      AppLogger.instance.log(
+        'PLAYER',
+        '夜间声音模式应用失败(已回退不中断播放): mode=${mode.name}, err=$e',
+      );
+    }
+  }
+
   void _showTracksSheet() {
     _resetHideTimer();
     final item = _currentItem;
@@ -422,6 +509,10 @@ extension _PlayerScreenControls on _PlayerScreenState {
       externalSubtitles: _externalSubtitles,
       activeExternalSubKey: _activeExternalSubKey,
       onSelectExternalSubtitle: _loadExternalSubtitle,
+      nightAudioMode: _playbackSettings.nightAudioMode,
+      onNightAudioModeChanged: item.isVideo
+          ? (mode) => _applyNightAudioMode(mode, persist: true)
+          : null,
       onPickExternalSubtitle: () => showExternalSubtitlePickerSheet(
         context: context,
         initialItems: widget.directoryItems,
@@ -444,6 +535,7 @@ extension _PlayerScreenControls on _PlayerScreenState {
         duration: _duration,
         useHardwareDecode: _useHardwareDecode,
         formatDuration: _fmt,
+        nightAudioMode: _playbackSettings.nightAudioMode,
       );
       if (mounted && _showStats) {
         _setState(() => _statsSnapshot = snap);
