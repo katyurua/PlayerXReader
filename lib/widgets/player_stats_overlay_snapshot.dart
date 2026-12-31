@@ -67,9 +67,6 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
   required Duration duration,
   required bool useHardwareDecode,
   required String Function(Duration) formatDuration,
-  NightAudioMode nightAudioMode = NightAudioMode.off,
-  bool nightAudioActive = false,
-  String? nightAudioError,
 }) async {
   final st = player.state;
   final Map<String, String> p = {};
@@ -542,35 +539,6 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
           _StatRow('源格式', orDash(aSrcLine)),
           _StatRow('输出格式', orDash(aOutLine)),
           _StatRow('AO / 缓冲', '$ao  ·  $aBuf  ·  延迟 $aDelay'),
-          () {
-            if (nightAudioMode == NightAudioMode.off) {
-              return nightAudioActive
-                  ? _StatRow('夜间模式', '关闭 (原生未释放)',
-                      valueColor: const Color(0xFFFFC857))
-                  : const _StatRow('夜间模式', '关闭');
-            }
-            final label = switch (nightAudioMode) {
-              NightAudioMode.mild => '柔和',
-              NightAudioMode.strong => '强力',
-              NightAudioMode.test => '测试',
-              NightAudioMode.off => '关闭',
-            };
-            if (nightAudioActive) {
-              return _StatRow(
-                '夜间模式',
-                '$label (原生生效中)',
-                valueColor: const Color(0xFF4ADE80),
-              );
-            }
-            final errSuffix = (nightAudioError != null && nightAudioError.isNotEmpty)
-                ? ': $nightAudioError'
-                : '';
-            return _StatRow(
-              '夜间模式',
-              '$label (未生效$errSuffix)',
-              valueColor: const Color(0xFFFFC857),
-            );
-          }(),
           if (af != '-') _StatRow('音频滤镜', af),
         ],
       ),

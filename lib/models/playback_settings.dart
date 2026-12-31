@@ -7,9 +7,6 @@ enum SeekPreviewQuality { accurate, balanced, performance }
 
 enum AudioLoudnessMode { off, track, album }
 
-/// 视频播放器夜间声音模式（动态范围压缩，压低爆炸声等尖峰）。
-enum NightAudioMode { off, mild, strong, test }
-
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';
   static const List<int> bufferSizeOptionsMb = [
@@ -56,7 +53,6 @@ class PlaybackSettings {
   final double lyricsLineSpacing;
   final bool lyricsCenterAlign;
   final bool audioShowLyrics;
-  final NightAudioMode nightAudioMode;
 
   const PlaybackSettings({
     this.cacheSeconds = 15,
@@ -88,7 +84,6 @@ class PlaybackSettings {
     this.lyricsLineSpacing = 10.0,
     this.lyricsCenterAlign = false,
     this.audioShowLyrics = true,
-    this.nightAudioMode = NightAudioMode.off,
   });
 
   PlaybackSettings copyWith({
@@ -121,7 +116,6 @@ class PlaybackSettings {
     double? lyricsLineSpacing,
     bool? lyricsCenterAlign,
     bool? audioShowLyrics,
-    NightAudioMode? nightAudioMode,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
@@ -164,7 +158,6 @@ class PlaybackSettings {
           (lyricsLineSpacing ?? this.lyricsLineSpacing).clamp(2.0, 28.0),
       lyricsCenterAlign: lyricsCenterAlign ?? this.lyricsCenterAlign,
       audioShowLyrics: audioShowLyrics ?? this.audioShowLyrics,
-      nightAudioMode: nightAudioMode ?? this.nightAudioMode,
     );
   }
 
@@ -198,7 +191,6 @@ class PlaybackSettings {
         'lyricsLineSpacing': lyricsLineSpacing,
         'lyricsCenterAlign': lyricsCenterAlign,
         'audioShowLyrics': audioShowLyrics,
-        'nightAudioMode': nightAudioMode.name,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -248,10 +240,6 @@ class PlaybackSettings {
       lyricsLineSpacing: ((json['lyricsLineSpacing'] as num?)?.toDouble() ?? 10.0).clamp(2.0, 28.0),
       lyricsCenterAlign: json['lyricsCenterAlign'] as bool? ?? false,
       audioShowLyrics: json['audioShowLyrics'] as bool? ?? true,
-      nightAudioMode: NightAudioMode.values.firstWhere(
-        (m) => m.name == (json['nightAudioMode'] as String?),
-        orElse: () => NightAudioMode.off,
-      ),
     );
   }
 

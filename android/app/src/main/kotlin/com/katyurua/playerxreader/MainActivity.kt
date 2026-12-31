@@ -34,7 +34,6 @@ class MainActivity : FlutterActivity() {
     private var interceptVolumeKeys: Boolean = false
     private var comicDownscaleHandler: ComicDownscaleHandler? = null
     private var nativeSmbAvioHandler: NativeSmbAvioHandler? = null
-    private var nightAudioEffectHandler: NightAudioEffectHandler? = null
     private var nativeHttpProxyHandler: NativeHttpProxyHandler? = null
     private var media3AudioHandler: Media3AudioHandler? = null
     private var musicCacheNativeHandler: MusicCacheNativeHandler? = null
@@ -135,7 +134,6 @@ class MainActivity : FlutterActivity() {
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
-        nightAudioEffectHandler = NightAudioEffectHandler(flutterEngine.dartExecutor.binaryMessenger)
 
         PlaybackForegroundService.onMediaCommand = { payload ->
             mainHandler.post {
@@ -313,8 +311,6 @@ class MainActivity : FlutterActivity() {
         musicCacheNativeHandler = null
         nativeSmbAvioHandler?.dispose()
         nativeSmbAvioHandler = null
-        nightAudioEffectHandler?.dispose()
-        nightAudioEffectHandler = null
         pipChannel?.setMethodCallHandler(null)
         pipChannel = null
         volumeKeyChannel?.setMethodCallHandler(null)

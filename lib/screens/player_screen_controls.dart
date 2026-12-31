@@ -407,57 +407,6 @@ extension _PlayerScreenControls on _PlayerScreenState {
   }
 
 
-  /// 释放 Android 原生 DynamicsProcessing（退出播放器或关闭夜间模式时调用，避免影响其它应用）。
-  Future<void> _releaseNightAudioEffect() async {
-    try {
-      await _PlayerScreenState._nightAudioChannel.invokeMethod('release');
-    } catch (e) {
-      AppLogger.instance.log('PLAYER', '释放原生夜间声音模式异常: $e');
-    }
-    _nightAudioActive = false;
-    _nightAudioError = null;
-  }
-
-  /// 通过 Android 原生 DynamicsProcessing (API 28+) 应用夜间声音模式。
-  /// 实机日志证实 media_kit 精简 libmpv 未编入任何 libavfilter 音频滤镜（连 volume 都缺失），
-  /// 因此直接走系统 AudioFlinger 输出混音压缩器 + 限幅器。
-  Future<void> _applyNightAudioMode(
-    NightAudioMode mode, {
-    bool persist = false,
-  }) async {
-    if (!_currentItem.isVideo) return;
-    if (persist) {
-      _playbackSettings = _playbackSettings.copyWith(nightAudioMode: mode);
-      if (mounted) _setState(() {});
-      unawaited(_playbackSettings.save());
-    }
-    try {
-      final res = await _PlayerScreenState._nightAudioChannel.invokeMapMethod<String, dynamic>(
-        'setMode',
-        {'mode': mode.name},
-      );
-      final active = res?['active'] == true;
-      final hasControl = res?['hasControl'] == true;
-      final supported = res?['supported'] == true;
-      final sdkInt = res?['sdkInt'];
-      final error = res?['error'] as String?;
-      _nightAudioActive = active;
-      _nightAudioError = error;
-      if (mounted) _setState(() {});
-      AppLogger.instance.log(
-        'PLAYER',
-        '原生夜间声音模式(DynamicsProcessing): mode=${mode.name}, supported=$supported, sdk=$sdkInt, active=$active, hasControl=$hasControl, error=${error ?? "none"}',
-      );
-    } catch (e) {
-      _nightAudioActive = false;
-      _nightAudioError = e.toString();
-      if (mounted) _setState(() {});
-      AppLogger.instance.log(
-        'PLAYER',
-        '原生夜间声音模式调用失败: mode=${mode.name}, err=$e',
-      );
-    }
-  }
 
   void _showTracksSheet() {
     _resetHideTimer();
@@ -475,10 +424,6 @@ extension _PlayerScreenControls on _PlayerScreenState {
       externalSubtitles: _externalSubtitles,
       activeExternalSubKey: _activeExternalSubKey,
       onSelectExternalSubtitle: _loadExternalSubtitle,
-      nightAudioMode: _playbackSettings.nightAudioMode,
-      onNightAudioModeChanged: item.isVideo
-          ? (mode) => _applyNightAudioMode(mode, persist: true)
-          : null,
       onPickExternalSubtitle: () => showExternalSubtitlePickerSheet(
         context: context,
         initialItems: widget.directoryItems,
@@ -501,9 +446,6 @@ extension _PlayerScreenControls on _PlayerScreenState {
         duration: _duration,
         useHardwareDecode: _useHardwareDecode,
         formatDuration: _fmt,
-        nightAudioMode: _playbackSettings.nightAudioMode,
-        nightAudioActive: _nightAudioActive,
-        nightAudioError: _nightAudioError,
       );
       if (mounted && _showStats) {
         _setState(() => _statsSnapshot = snap);

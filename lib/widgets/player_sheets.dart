@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
-import '../models/playback_settings.dart';
 import '../models/smb_server.dart';
 import '../services/remote_server_repository.dart';
 import '../services/app_logger.dart';
@@ -192,8 +191,6 @@ Future<void> showPlayerTracksSheet({
   String? activeExternalSubKey,
   Future<void> Function(BrowserItem sub)? onSelectExternalSubtitle,
   Future<BrowserItem?> Function()? onPickExternalSubtitle,
-  NightAudioMode nightAudioMode = NightAudioMode.off,
-  Future<void> Function(NightAudioMode mode)? onNightAudioModeChanged,
 }) {
   final tracks = player.state.tracks;
   final screenSize = MediaQuery.of(context).size;
@@ -214,7 +211,6 @@ Future<void> showPlayerTracksSheet({
       var currentSub = player.state.track.subtitle;
       final extSubs = List<BrowserItem>.from(externalSubtitles);
       var activeExtKey = activeExternalSubKey;
-      var currentNightMode = nightAudioMode;
       return StatefulBuilder(
         builder: (ctx, setSheetState) {
           return SafeArea(
@@ -249,72 +245,6 @@ Future<void> showPlayerTracksSheet({
                     ),
                   ),
                   const Divider(height: 1, color: Colors.white12),
-                  if (onNightAudioModeChanged != null) ...[
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      color: Colors.white.withValues(alpha: 0.03),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.bedtime_rounded,
-                              size: 15, color: Color(0xFF4F8EF7)),
-                          const SizedBox(width: 6),
-                          const Text(
-                            '夜间声音模式',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
-                              color: Colors.white70,
-                            ),
-                          ),
-                          const Spacer(),
-                          for (final option in const [
-                            (mode: NightAudioMode.off, label: '关闭'),
-                            (mode: NightAudioMode.mild, label: '柔和'),
-                            (mode: NightAudioMode.strong, label: '强力'),
-                            (mode: NightAudioMode.test, label: '测试'),
-                          ])
-                            Padding(
-                              padding: const EdgeInsets.only(left: 6),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: () {
-                                  if (currentNightMode == option.mode) return;
-                                  setSheetState(
-                                      () => currentNightMode = option.mode);
-                                  onNightAudioModeChanged(option.mode);
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: currentNightMode == option.mode
-                                        ? const Color(0xFF4F8EF7)
-                                        : Colors.white.withValues(alpha: 0.08),
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  child: Text(
-                                    option.label,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight:
-                                          currentNightMode == option.mode
-                                              ? FontWeight.w600
-                                              : FontWeight.w400,
-                                      color: currentNightMode == option.mode
-                                          ? Colors.white
-                                          : Colors.white70,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 1, color: Colors.white12),
-                  ],
                   Expanded(
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
