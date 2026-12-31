@@ -6,7 +6,7 @@
 
 ## 简体中文
 
-轻量级 Android 多媒体与漫画播放器（当前版本：`1.0.4+5`），支持 **SMB 2.0 / 3.0 / 3.1.1**、**WebDAV (HTTP/HTTPS)** 与本地存储浏览。采用双播放引擎架构：**视频播放基于 `libmpv` (`media_kit`)**，**音乐播放基于 `AndroidX Media3 (ExoPlayer 1.11.2)`**，内置流式 HTTP Range 代理、视频/漫画缩略图缓存、进度条拖动预览抽帧引擎、流式 CBZ/ZIP/文件夹漫画阅读器，并提供 **简体中文 / English** 双语界面切换。
+轻量级 Android 多媒体与漫画播放器（当前版本：`1.0.5+6`），支持 **SMB 2.0 / 3.0 / 3.1.1**、**WebDAV (HTTP/HTTPS)** 与本地存储浏览。采用双播放引擎架构：**视频播放基于 `libmpv` (`media_kit`)**，**音乐播放基于 `AndroidX Media3 (ExoPlayer 1.11.2)`**，内置流式 HTTP Range 代理、视频/漫画缩略图缓存、进度条拖动预览抽帧引擎、流式 CBZ/ZIP/文件夹漫画阅读器，并提供 **简体中文 / English** 双语界面切换。
 
 ### 核心功能
 
@@ -73,7 +73,7 @@ flutter build apk --release --split-per-abi --android-skip-build-dependency-vali
 
 ## English
 
-A lightweight Android multimedia & comic reader (`1.0.4+5`) supporting **SMB 2.0 / 3.0 / 3.1.1** (Android NDK `libsmb2`), **WebDAV (HTTP/HTTPS)**, and local storage. It runs a dual playback engine: **`libmpv` (`media_kit`) for video** and **`AndroidX Media3 (ExoPlayer 1.11.2)` for music**, paired with a native HTTP Range proxy, FFmpeg AVIO thumbnails & seek previews, a streaming CBZ/ZIP/folder comic reader, and full **Simplified Chinese / English** localization.
+A lightweight Android multimedia & comic reader (`1.0.5+6`) supporting **SMB 2.0 / 3.0 / 3.1.1** (Android NDK `libsmb2`), **WebDAV (HTTP/HTTPS)**, and local storage. It runs a dual playback engine: **`libmpv` (`media_kit`) for video** and **`AndroidX Media3 (ExoPlayer 1.11.2)` for music**, paired with a native HTTP Range proxy, FFmpeg AVIO thumbnails & seek previews, a streaming CBZ/ZIP/folder comic reader, and full **Simplified Chinese / English** localization.
 
 ### Key Features
 

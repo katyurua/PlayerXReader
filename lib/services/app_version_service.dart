@@ -12,7 +12,7 @@ class AppVersionService {
     'com.katyurua.playerxreader/bg_playback',
   );
 
-  String _version = '1.0.4';
+  String _version = '1.0.5';
   String get version => _version;
 
   Future<void> init() async {
