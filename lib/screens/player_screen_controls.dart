@@ -407,19 +407,32 @@ extension _PlayerScreenControls on _PlayerScreenState {
   }
 
 
-  String _nightAudioFilterFor(NightAudioMode mode) {
+  /// 为指定夜间模式返回按优先级排列的候选 lavfi 滤镜列表。
+  /// 实机日志证实 media_kit libmpv-android-video-build v1.1.7 未编入 acompressor，
+  /// 因此依次尝试 dynaudnorm -> compand -> speechnorm -> alimiter。
+  List<String> _nightAudioFilterCandidates(NightAudioMode mode) {
     switch (mode) {
       case NightAudioMode.mild:
-        // 等效 threshold=-18dB, makeup=+2dB（使用纯线性浮点以兼容所有精简 FFmpeg 版本）
-        return '@nightmode:lavfi=[acompressor=threshold=0.125:ratio=3:attack=15:release=250:makeup=1.26]';
+        return const [
+          '@nightmode:lavfi=[dynaudnorm=f=200:g=15:p=0.9:m=6.0:s=12]',
+          '@nightmode:lavfi=[compand=attacks=0.02:decays=0.25:points=-80/-80|-30/-18|-10/-10|0/-3]',
+          '@nightmode:lavfi=[speechnorm=p=0.9:e=4.0:c=2.0]',
+        ];
       case NightAudioMode.strong:
-        // 等效 threshold=-24dB, makeup=+5dB（去掉额外 alimiter 依赖，降低精简 FFmpeg 滤镜缺失风险）
-        return '@nightmode:lavfi=[acompressor=threshold=0.063:ratio=6:attack=5:release=200:makeup=1.78]';
+        return const [
+          '@nightmode:lavfi=[dynaudnorm=f=150:g=11:p=0.9:m=12.0:s=6]',
+          '@nightmode:lavfi=[compand=attacks=0.01:decays=0.2:points=-80/-80|-40/-18|-15/-12|0/-6]',
+          '@nightmode:lavfi=[speechnorm=p=0.9:e=12.0:c=4.0]',
+        ];
       case NightAudioMode.test:
-        // 极限压缩测试档：threshold=-40dB(0.01), ratio=20:1, attack=1ms, release=50ms, makeup=6x(+15.6dB), knee=1
-        return '@nightmode:lavfi=[acompressor=threshold=0.01:ratio=20:attack=1:release=50:makeup=6:knee=1]';
+        return const [
+          '@nightmode:lavfi=[dynaudnorm=f=75:g=5:p=0.95:m=30.0:s=0]',
+          '@nightmode:lavfi=[compand=attacks=0.005:decays=0.08:points=-90/-90|-60/-12|-20/-10|0/-10]',
+          '@nightmode:lavfi=[speechnorm=p=0.95:e=30.0:c=8.0]',
+          '@nightmode:lavfi=[volume=volume=0.25]',
+        ];
       case NightAudioMode.off:
-        return '';
+        return const [];
     }
   }
 
@@ -472,28 +485,54 @@ extension _PlayerScreenControls on _PlayerScreenState {
     try {
       final prevAf = (await native.getProperty('af')).trim();
       final baseAf = _stripNightModeFilter(prevAf);
-      final nightFilter = _nightAudioFilterFor(mode);
-      final nextAf = [
-        if (baseAf.isNotEmpty) baseAf,
-        if (nightFilter.isNotEmpty) nightFilter,
-      ].join(',');
-      if (prevAf == nextAf) {
+      final candidates = _nightAudioFilterCandidates(mode);
+      if (candidates.isEmpty) {
+        if (prevAf == baseAf) {
+          AppLogger.instance.log(
+            'PLAYER',
+            '夜间声音模式无需变更: mode=${mode.name}, af="$baseAf"',
+          );
+          return;
+        }
+        await native.command(['af', 'set', baseAf]);
+        final actualAf = (await native.getProperty('af')).trim();
+        final ao = (await native.getProperty('current-ao')).trim();
+        final aid = (await native.getProperty('aid')).trim();
         AppLogger.instance.log(
           'PLAYER',
-          '夜间声音模式无需变更: mode=${mode.name}, af="$nextAf"',
+          '夜间声音模式已关闭: prevAf="$prevAf", actualAf="$actualAf", ao=$ao, aid=$aid',
         );
         return;
       }
-      await native.command(['af', 'set', nextAf]);
-      final actualAf = (await native.getProperty('af')).trim();
-      final ao = (await native.getProperty('current-ao')).trim();
-      final aid = (await native.getProperty('aid')).trim();
-      final mute = (await native.getProperty('mute')).trim();
-      final vol = (await native.getProperty('volume')).trim();
-      AppLogger.instance.log(
-        'PLAYER',
-        '夜间声音模式已应用: mode=${mode.name}, prevAf="$prevAf", targetAf="$nextAf", actualAf="$actualAf", ao=$ao, aid=$aid, mute=$mute, vol=$vol',
-      );
+
+      var applied = false;
+      for (final nightFilter in candidates) {
+        final nextAf = [
+          if (baseAf.isNotEmpty) baseAf,
+          nightFilter,
+        ].join(',');
+        await native.command(['af', 'set', nextAf]);
+        final actualAf = (await native.getProperty('af')).trim();
+        final ao = (await native.getProperty('current-ao')).trim();
+        final aid = (await native.getProperty('aid')).trim();
+        final mute = (await native.getProperty('mute')).trim();
+        final vol = (await native.getProperty('volume')).trim();
+        final ok = actualAf.toLowerCase().contains('nightmode');
+        AppLogger.instance.log(
+          'PLAYER',
+          '夜间声音模式尝试: mode=${mode.name}, ok=$ok, targetAf="$nightFilter", actualAf="$actualAf", ao=$ao, aid=$aid, mute=$mute, vol=$vol',
+        );
+        if (ok) {
+          applied = true;
+          break;
+        }
+      }
+      if (!applied) {
+        AppLogger.instance.log(
+          'PLAYER',
+          '夜间声音模式所有候选 lavfi 滤镜均不可用: mode=${mode.name}',
+        );
+      }
     } catch (e) {
       AppLogger.instance.log(
         'PLAYER',

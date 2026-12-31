@@ -543,7 +543,7 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
           () {
             final afLower = af.toLowerCase();
             final hasNightFilter =
-                afLower.contains('nightmode') || afLower.contains('acompressor');
+                afLower.contains('nightmode') || afLower.contains('dynaudnorm') || afLower.contains('compand') || afLower.contains('speechnorm') || afLower.contains('acompressor');
             if (nightAudioMode == NightAudioMode.off) {
               return hasNightFilter
                   ? _StatRow('夜间模式', '关闭 (残留滤镜)',
