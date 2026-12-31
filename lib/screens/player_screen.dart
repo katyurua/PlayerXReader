@@ -82,6 +82,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   DateTime _lastBgProgressSync = DateTime.fromMillisecondsSinceEpoch(0);
   double _subtitleDelaySec = 0.0;
   static const MethodChannel _pipChannel = MethodChannel('com.katyurua.playerxreader/pip');
+  static const MethodChannel _nightAudioChannel = MethodChannel('com.katyurua.playerxreader/night_audio');
+  bool _nightAudioActive = false;
+  String? _nightAudioError;
   bool _isInPipMode = false;
   List<BrowserItem> _externalSubtitles = [];
   String? _activeExternalSubKey;
@@ -218,6 +221,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     _pipChannel.setMethodCallHandler(null);
+    unawaited(_releaseNightAudioEffect());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(SeekPreviewService.instance.stopAndClear());
     if (!_handedOffToMini) {

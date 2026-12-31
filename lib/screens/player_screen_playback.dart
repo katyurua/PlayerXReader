@@ -249,6 +249,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
       _onDemandPreviewTimer?.cancel();
     unawaited(Smb2AvioService.instance.releaseSession(_currentItem));
     unawaited(SeekPreviewService.instance.stopAndClear());
+    unawaited(_releaseNightAudioEffect());
       SmbStreamProxy.instance.cancelPlaybackStreams();
       final String uri = item.sourceType == MediaSourceType.local
           ? item.path
@@ -278,6 +279,9 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
       await _player.open(media);
       await _applyPlaybackRate(_speed);
       unawaited(_restoreSubtitleDelay(item));
+      if (item.isVideo) {
+        unawaited(_applyNightAudioMode(_playbackSettings.nightAudioMode));
+      }
 
       final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
       final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);
@@ -303,9 +307,14 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
           }
           await _restoreSavedTracks(item, savedAudio, savedSub);
           if (_player.platform is NativePlayer) {
-            await _verifyNightAudioOrFallback(
-              _player.platform as NativePlayer,
-              itemName: item.name,
+            final np = _player.platform as NativePlayer;
+            final ao = (await np.getProperty('current-ao')).trim();
+            final aid = (await np.getProperty('aid')).trim();
+            final mute = (await np.getProperty('mute')).trim();
+            final vol = (await np.getProperty('volume')).trim();
+            AppLogger.instance.log(
+              'PLAYER',
+              '起播音频状态: ${item.name} -> ao=$ao, aid=$aid, mute=$mute, vol=$vol, nightMode=${_playbackSettings.nightAudioMode.name}(active=$_nightAudioActive)',
             );
           }
         } catch (e) {

@@ -407,66 +407,20 @@ extension _PlayerScreenControls on _PlayerScreenState {
   }
 
 
-  /// 为指定夜间模式返回按优先级排列的候选 lavfi 滤镜列表。
-  /// 实机日志证实 media_kit libmpv-android-video-build v1.1.7 未编入 acompressor，
-  /// 因此依次尝试 dynaudnorm -> compand -> speechnorm -> alimiter。
-  List<String> _nightAudioFilterCandidates(NightAudioMode mode) {
-    switch (mode) {
-      case NightAudioMode.mild:
-        return const [
-          '@nightmode:lavfi=[dynaudnorm=f=200:g=15:p=0.9:m=6.0:s=12]',
-          '@nightmode:lavfi=[compand=attacks=0.02:decays=0.25:points=-80/-80|-30/-18|-10/-10|0/-3]',
-          '@nightmode:lavfi=[speechnorm=p=0.9:e=4.0:c=2.0]',
-        ];
-      case NightAudioMode.strong:
-        return const [
-          '@nightmode:lavfi=[dynaudnorm=f=150:g=11:p=0.9:m=12.0:s=6]',
-          '@nightmode:lavfi=[compand=attacks=0.01:decays=0.2:points=-80/-80|-40/-18|-15/-12|0/-6]',
-          '@nightmode:lavfi=[speechnorm=p=0.9:e=12.0:c=4.0]',
-        ];
-      case NightAudioMode.test:
-        return const [
-          '@nightmode:lavfi=[dynaudnorm=f=75:g=5:p=0.95:m=30.0:s=0]',
-          '@nightmode:lavfi=[compand=attacks=0.005:decays=0.08:points=-90/-90|-60/-12|-20/-10|0/-10]',
-          '@nightmode:lavfi=[speechnorm=p=0.95:e=30.0:c=8.0]',
-          '@nightmode:lavfi=[volume=volume=0.25]',
-        ];
-      case NightAudioMode.off:
-        return const [];
+  /// 释放 Android 原生 DynamicsProcessing（退出播放器或关闭夜间模式时调用，避免影响其它应用）。
+  Future<void> _releaseNightAudioEffect() async {
+    try {
+      await _PlayerScreenState._nightAudioChannel.invokeMethod('release');
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '释放原生夜间声音模式异常: $e');
     }
+    _nightAudioActive = false;
+    _nightAudioError = null;
   }
 
-  /// 按括号层级安全拆分 mpv `af` 滤镜链，移除旧的 `@nightmode` 项而不影响其它滤镜。
-  String _stripNightModeFilter(String currentAf) {
-    if (currentAf.trim().isEmpty) return '';
-    final parts = <String>[];
-    final buf = StringBuffer();
-    var bracketDepth = 0;
-    for (var i = 0; i < currentAf.length; i++) {
-      final ch = currentAf[i];
-      if (ch == '[') {
-        bracketDepth++;
-      } else if (ch == ']' && bracketDepth > 0) {
-        bracketDepth--;
-      }
-      if (ch == ',' && bracketDepth == 0) {
-        final item = buf.toString().trim();
-        if (item.isNotEmpty && !item.startsWith('@nightmode:')) {
-          parts.add(item);
-        }
-        buf.clear();
-      } else {
-        buf.write(ch);
-      }
-    }
-    final tail = buf.toString().trim();
-    if (tail.isNotEmpty && !tail.startsWith('@nightmode:')) {
-      parts.add(tail);
-    }
-    return parts.join(',');
-  }
-
-  /// 实时应用或关闭夜间声音模式（动态范围压缩），失败时仅记录日志不中断播放。
+  /// 通过 Android 原生 DynamicsProcessing (API 28+) 应用夜间声音模式。
+  /// 实机日志证实 media_kit 精简 libmpv 未编入任何 libavfilter 音频滤镜（连 volume 都缺失），
+  /// 因此直接走系统 AudioFlinger 输出混音压缩器 + 限幅器。
   Future<void> _applyNightAudioMode(
     NightAudioMode mode, {
     bool persist = false,
@@ -477,148 +431,30 @@ extension _PlayerScreenControls on _PlayerScreenState {
       if (mounted) _setState(() {});
       unawaited(_playbackSettings.save());
     }
-    if (_player.platform is! NativePlayer) {
-      AppLogger.instance.log('PLAYER', '夜间声音模式跳过: 非 NativePlayer 平台 (mode=${mode.name})');
-      return;
-    }
-    final native = _player.platform as NativePlayer;
     try {
-      final prevAf = (await native.getProperty('af')).trim();
-      final baseAf = _stripNightModeFilter(prevAf);
-      final candidates = _nightAudioFilterCandidates(mode);
-      if (candidates.isEmpty) {
-        if (prevAf == baseAf) {
-          AppLogger.instance.log(
-            'PLAYER',
-            '夜间声音模式无需变更: mode=${mode.name}, af="$baseAf"',
-          );
-          return;
-        }
-        await native.command(['af', 'set', baseAf]);
-        final actualAf = (await native.getProperty('af')).trim();
-        final ao = (await native.getProperty('current-ao')).trim();
-        final aid = (await native.getProperty('aid')).trim();
-        AppLogger.instance.log(
-          'PLAYER',
-          '夜间声音模式已关闭: prevAf="$prevAf", actualAf="$actualAf", ao=$ao, aid=$aid',
-        );
-        return;
-      }
-
-      var applied = false;
-      for (final nightFilter in candidates) {
-        final nextAf = [
-          if (baseAf.isNotEmpty) baseAf,
-          nightFilter,
-        ].join(',');
-        await native.command(['af', 'set', nextAf]);
-        final actualAf = (await native.getProperty('af')).trim();
-        final ao = (await native.getProperty('current-ao')).trim();
-        final aid = (await native.getProperty('aid')).trim();
-        final mute = (await native.getProperty('mute')).trim();
-        final vol = (await native.getProperty('volume')).trim();
-        final ok = actualAf.toLowerCase().contains('nightmode');
-        AppLogger.instance.log(
-          'PLAYER',
-          '夜间声音模式尝试: mode=${mode.name}, ok=$ok, targetAf="$nightFilter", actualAf="$actualAf", ao=$ao, aid=$aid, mute=$mute, vol=$vol',
-        );
-        if (ok) {
-          applied = true;
-          break;
-        }
-      }
-      if (!applied) {
-        AppLogger.instance.log(
-          'PLAYER',
-          '夜间声音模式所有候选 lavfi 滤镜均不可用: mode=${mode.name}',
-        );
-      }
+      final res = await _PlayerScreenState._nightAudioChannel.invokeMapMethod<String, dynamic>(
+        'setMode',
+        {'mode': mode.name},
+      );
+      final active = res?['active'] == true;
+      final hasControl = res?['hasControl'] == true;
+      final supported = res?['supported'] == true;
+      final sdkInt = res?['sdkInt'];
+      final error = res?['error'] as String?;
+      _nightAudioActive = active;
+      _nightAudioError = error;
+      if (mounted) _setState(() {});
+      AppLogger.instance.log(
+        'PLAYER',
+        '原生夜间声音模式(DynamicsProcessing): mode=${mode.name}, supported=$supported, sdk=$sdkInt, active=$active, hasControl=$hasControl, error=${error ?? "none"}',
+      );
     } catch (e) {
+      _nightAudioActive = false;
+      _nightAudioError = e.toString();
+      if (mounted) _setState(() {});
       AppLogger.instance.log(
         'PLAYER',
-        '夜间声音模式应用失败(已回退不中断播放): mode=${mode.name}, err=$e',
-      );
-    }
-  }
-
-
-  /// 起播音频管线（ao/aid）就绪后再挂载夜间声音模式滤镜。
-  /// 实机日志证实：在 open() 前设置 lavfi=[acompressor=...] 会导致 libmpv 把 aid 置为 no 且 ao 为空；
-  /// 在 ao=opensles、aid=1 就绪后动态挂载则工作正常。
-  Future<void> _verifyNightAudioOrFallback(
-    NativePlayer np, {
-    required String itemName,
-  }) async {
-    var ao = (await np.getProperty('current-ao')).trim();
-    var aid = (await np.getProperty('aid')).trim();
-    var mute = (await np.getProperty('mute')).trim();
-    var vol = (await np.getProperty('volume')).trim();
-    var af = (await np.getProperty('af')).trim();
-    final realTracks = _player.state.tracks.audio
-        .where((a) => a.id != 'auto' && a.id != 'no')
-        .toList();
-
-    AppLogger.instance.log(
-      'PLAYER',
-      '起播音频状态: $itemName -> ao=$ao, aid=$aid, realAudioTracks=${realTracks.length}, mute=$mute, vol=$vol, af="$af"',
-    );
-
-    if (!_currentItem.isVideo ||
-        _playbackSettings.nightAudioMode == NightAudioMode.off) {
-      return;
-    }
-
-    // 最多等待 ~600ms 确认 ao 与有效 aid 已完全启动（如 opensles + aid=1）
-    for (var attempt = 0; attempt < 6; attempt++) {
-      if (ao.isNotEmpty && aid != 'no' && aid != 'auto' && aid.isNotEmpty) {
-        break;
-      }
-      await Future.delayed(const Duration(milliseconds: 100));
-      if (!mounted || _currentItem.name != itemName) return;
-      ao = (await np.getProperty('current-ao')).trim();
-      aid = (await np.getProperty('aid')).trim();
-    }
-
-    if (ao.isEmpty || aid == 'no') {
-      AppLogger.instance.log(
-        'PLAYER',
-        '夜间声音模式延迟挂载跳过: 音频输出尚未就绪 (ao=$ao, aid=$aid)',
-      );
-      return;
-    }
-
-    await _applyNightAudioMode(_playbackSettings.nightAudioMode);
-
-    // 挂载后复检一次：若 mpv 意外把 aid 置为 no，立即清除 @nightmode 并显式恢复音轨对象
-    await Future.delayed(const Duration(milliseconds: 120));
-    if (!mounted || _currentItem.name != itemName) return;
-    final afterAid = (await np.getProperty('aid')).trim();
-    final afterAo = (await np.getProperty('current-ao')).trim();
-    final afterAf = (await np.getProperty('af')).trim();
-    if (afterAid == 'no' && realTracks.isNotEmpty) {
-      final cleanAf = _stripNightModeFilter(afterAf);
-      AppLogger.instance.log(
-        'PLAYER',
-        '延迟挂载夜间声音模式后 aid=no，移除 @nightmode 并显式重选音轨 id=${realTracks.first.id}',
-      );
-      try {
-        await np.setProperty('af', cleanAf);
-        await _player.setAudioTrack(realTracks.first);
-        await Future.delayed(const Duration(milliseconds: 120));
-        final rAo = (await np.getProperty('current-ao')).trim();
-        final rAid = (await np.getProperty('aid')).trim();
-        final rAf = (await np.getProperty('af')).trim();
-        AppLogger.instance.log(
-          'PLAYER',
-          '夜间声音模式回退完成: $itemName -> ao=$rAo, aid=$rAid, af="$rAf"',
-        );
-      } catch (e) {
-        AppLogger.instance.log('PLAYER', '夜间声音模式回退异常: $e');
-      }
-    } else {
-      AppLogger.instance.log(
-        'PLAYER',
-        '夜间声音模式延迟挂载复检正常: $itemName -> ao=$afterAo, aid=$afterAid, af="$afterAf"',
+        '原生夜间声音模式调用失败: mode=${mode.name}, err=$e',
       );
     }
   }
@@ -666,6 +502,8 @@ extension _PlayerScreenControls on _PlayerScreenState {
         useHardwareDecode: _useHardwareDecode,
         formatDuration: _fmt,
         nightAudioMode: _playbackSettings.nightAudioMode,
+        nightAudioActive: _nightAudioActive,
+        nightAudioError: _nightAudioError,
       );
       if (mounted && _showStats) {
         _setState(() => _statsSnapshot = snap);
