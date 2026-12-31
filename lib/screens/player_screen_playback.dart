@@ -290,15 +290,9 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
           }
           await _restoreSavedTracks(item, savedAudio, savedSub);
           if (_player.platform is NativePlayer) {
-            final np = _player.platform as NativePlayer;
-            final ao = (await np.getProperty('current-ao')).trim();
-            final aid = (await np.getProperty('aid')).trim();
-            final mute = (await np.getProperty('mute')).trim();
-            final vol = (await np.getProperty('volume')).trim();
-            final af = (await np.getProperty('af')).trim();
-            AppLogger.instance.log(
-              'PLAYER',
-              '起播音频状态: ${item.name} -> ao=$ao, aid=$aid, mute=$mute, vol=$vol, af="$af"',
+            await _verifyNightAudioOrFallback(
+              _player.platform as NativePlayer,
+              itemName: item.name,
             );
           }
         } catch (e) {

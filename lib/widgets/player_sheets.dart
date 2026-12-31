@@ -200,6 +200,7 @@ Future<void> showPlayerTracksSheet({
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    showDragHandle: false,
     backgroundColor: const Color(0xFF141923),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(14)),

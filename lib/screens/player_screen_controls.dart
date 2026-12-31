@@ -413,8 +413,8 @@ extension _PlayerScreenControls on _PlayerScreenState {
         // 等效 threshold=-18dB, makeup=+2dB（使用纯线性浮点以兼容所有精简 FFmpeg 版本）
         return '@nightmode:lavfi=[acompressor=threshold=0.125:ratio=3:attack=15:release=250:makeup=1.26]';
       case NightAudioMode.strong:
-        // 等效 threshold=-24dB, makeup=+5dB + 防削波限幅
-        return '@nightmode:lavfi=[acompressor=threshold=0.063:ratio=6:attack=5:release=200:makeup=1.78,alimiter=limit=0.9]';
+        // 等效 threshold=-24dB, makeup=+5dB（去掉额外 alimiter 依赖，降低精简 FFmpeg 滤镜缺失风险）
+        return '@nightmode:lavfi=[acompressor=threshold=0.063:ratio=6:attack=5:release=200:makeup=1.78]';
       case NightAudioMode.off:
         return '';
     }
@@ -496,6 +496,51 @@ extension _PlayerScreenControls on _PlayerScreenState {
         'PLAYER',
         '夜间声音模式应用失败(已回退不中断播放): mode=${mode.name}, err=$e',
       );
+    }
+  }
+
+
+  /// 起播后自检：若挂载 @nightmode 导致 mpv 将 aid 置为 no（滤镜初始化失败），
+  /// 立即移除 @nightmode 并恢复 aid=auto，确保绝不出现静音。
+  Future<void> _verifyNightAudioOrFallback(
+    NativePlayer np, {
+    required String itemName,
+  }) async {
+    final ao = (await np.getProperty('current-ao')).trim();
+    final aid = (await np.getProperty('aid')).trim();
+    final mute = (await np.getProperty('mute')).trim();
+    final vol = (await np.getProperty('volume')).trim();
+    final af = (await np.getProperty('af')).trim();
+    final realTracks = _player.state.tracks.audio
+        .where((a) => a.id != 'auto' && a.id != 'no')
+        .toList();
+    AppLogger.instance.log(
+      'PLAYER',
+      '起播音频状态: $itemName -> ao=$ao, aid=$aid, realAudioTracks=${realTracks.length}, mute=$mute, vol=$vol, af="$af"',
+    );
+    if (aid == 'no' &&
+        realTracks.isNotEmpty &&
+        _playbackSettings.nightAudioMode != NightAudioMode.off &&
+        af.toLowerCase().contains('nightmode')) {
+      final cleanAf = _stripNightModeFilter(af);
+      AppLogger.instance.log(
+        'PLAYER',
+        '检测到夜间声音模式导致 aid=no（疑似精简 libmpv 不支持该 lavfi 滤镜），自动移除 @nightmode 并恢复 aid=auto',
+      );
+      try {
+        await np.setProperty('af', cleanAf);
+        await np.setProperty('aid', 'auto');
+        await Future.delayed(const Duration(milliseconds: 120));
+        final rAo = (await np.getProperty('current-ao')).trim();
+        final rAid = (await np.getProperty('aid')).trim();
+        final rAf = (await np.getProperty('af')).trim();
+        AppLogger.instance.log(
+          'PLAYER',
+          '夜间声音模式自动回退完成: $itemName -> ao=$rAo, aid=$rAid, af="$rAf"',
+        );
+      } catch (e) {
+        AppLogger.instance.log('PLAYER', '夜间声音模式自动回退异常: $e');
+      }
     }
   }
 
