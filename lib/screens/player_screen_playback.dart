@@ -259,12 +259,13 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
         uri,
         start: savedMs > 3000 ? Duration(milliseconds: savedMs) : null,
       );
+      // 在 open() 之前同步挂载/清理夜间声音模式滤镜，避免起播/续播 seek 时动态重配 af 导致音频输出静音
+      if (item.isVideo) {
+        await _applyNightAudioMode(_playbackSettings.nightAudioMode);
+      }
       await _player.open(media);
       await _applyPlaybackRate(_speed);
       unawaited(_restoreSubtitleDelay(item));
-      if (item.isVideo) {
-        unawaited(_applyNightAudioMode(_playbackSettings.nightAudioMode));
-      }
 
       final savedAudio = await MediaHistoryService.instance.getAudioTrack(item.cacheKey);
       final savedSub = await MediaHistoryService.instance.getSubtitleTrack(item.cacheKey);
@@ -288,6 +289,18 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
             }
           }
           await _restoreSavedTracks(item, savedAudio, savedSub);
+          if (_player.platform is NativePlayer) {
+            final np = _player.platform as NativePlayer;
+            final ao = (await np.getProperty('current-ao')).trim();
+            final aid = (await np.getProperty('aid')).trim();
+            final mute = (await np.getProperty('mute')).trim();
+            final vol = (await np.getProperty('volume')).trim();
+            final af = (await np.getProperty('af')).trim();
+            AppLogger.instance.log(
+              'PLAYER',
+              '起播音频状态: ${item.name} -> ao=$ao, aid=$aid, mute=$mute, vol=$vol, af="$af"',
+            );
+          }
         } catch (e) {
           AppLogger.instance.log('PLAYER', '等待视频轨道/时长就绪超时: ${item.name} ($e)');
         }

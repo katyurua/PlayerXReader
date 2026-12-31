@@ -410,9 +410,11 @@ extension _PlayerScreenControls on _PlayerScreenState {
   String _nightAudioFilterFor(NightAudioMode mode) {
     switch (mode) {
       case NightAudioMode.mild:
-        return '@nightmode:lavfi=[acompressor=threshold=-18dB:ratio=3:attack=15:release=250:makeup=2dB]';
+        // 等效 threshold=-18dB, makeup=+2dB（使用纯线性浮点以兼容所有精简 FFmpeg 版本）
+        return '@nightmode:lavfi=[acompressor=threshold=0.125:ratio=3:attack=15:release=250:makeup=1.26]';
       case NightAudioMode.strong:
-        return '@nightmode:lavfi=[acompressor=threshold=-24dB:ratio=6:attack=5:release=200:makeup=5dB,alimiter=limit=0.9]';
+        // 等效 threshold=-24dB, makeup=+5dB + 防削波限幅
+        return '@nightmode:lavfi=[acompressor=threshold=0.063:ratio=6:attack=5:release=200:makeup=1.78,alimiter=limit=0.9]';
       case NightAudioMode.off:
         return '';
     }
@@ -481,9 +483,13 @@ extension _PlayerScreenControls on _PlayerScreenState {
       }
       await native.setProperty('af', nextAf);
       final actualAf = (await native.getProperty('af')).trim();
+      final ao = (await native.getProperty('current-ao')).trim();
+      final aid = (await native.getProperty('aid')).trim();
+      final mute = (await native.getProperty('mute')).trim();
+      final vol = (await native.getProperty('volume')).trim();
       AppLogger.instance.log(
         'PLAYER',
-        '夜间声音模式已应用: mode=${mode.name}, prevAf="$prevAf", targetAf="$nextAf", actualAf="$actualAf"',
+        '夜间声音模式已应用: mode=${mode.name}, prevAf="$prevAf", targetAf="$nextAf", actualAf="$actualAf", ao=$ao, aid=$aid, mute=$mute, vol=$vol',
       );
     } catch (e) {
       AppLogger.instance.log(

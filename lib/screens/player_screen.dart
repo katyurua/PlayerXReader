@@ -221,7 +221,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     unawaited(SeekPreviewService.instance.stopAndClear());
     if (!_handedOffToMini) {
       BackgroundPlaybackService.instance.clearCommandHandler(this);
-      unawaited(BackgroundPlaybackService.instance.stop());
+      // 若已由 _exitPlayer() 主动停止，避免路由销毁时二次调用 stop() 与快速重进的新播放器竞态
+      if (!_isExiting) {
+        unawaited(BackgroundPlaybackService.instance.stop());
+      }
     }
     _hideTimer?.cancel();
     _saveTimer?.cancel();
