@@ -259,10 +259,6 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
         uri,
         start: savedMs > 3000 ? Duration(milliseconds: savedMs) : null,
       );
-      // 在 open() 之前同步挂载/清理夜间声音模式滤镜，避免起播/续播 seek 时动态重配 af 导致音频输出静音
-      if (item.isVideo) {
-        await _applyNightAudioMode(_playbackSettings.nightAudioMode);
-      }
       await _player.open(media);
       await _applyPlaybackRate(_speed);
       unawaited(_restoreSubtitleDelay(item));
@@ -275,7 +271,8 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
           savedSub != null ||
           _externalSubtitles.isNotEmpty ||
           _playbackSettings.preferredAudioLangs.isNotEmpty ||
-          _playbackSettings.preferredSubtitleLangs.isNotEmpty) {
+          _playbackSettings.preferredSubtitleLangs.isNotEmpty ||
+          (item.isVideo && _playbackSettings.nightAudioMode != NightAudioMode.off)) {
         try {
           await _player.stream.duration
               .firstWhere((d) => d > Duration.zero)

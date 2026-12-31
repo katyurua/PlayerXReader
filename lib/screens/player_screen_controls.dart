@@ -500,47 +500,84 @@ extension _PlayerScreenControls on _PlayerScreenState {
   }
 
 
-  /// 起播后自检：若挂载 @nightmode 导致 mpv 将 aid 置为 no（滤镜初始化失败），
-  /// 立即移除 @nightmode 并恢复 aid=auto，确保绝不出现静音。
+  /// 起播音频管线（ao/aid）就绪后再挂载夜间声音模式滤镜。
+  /// 实机日志证实：在 open() 前设置 lavfi=[acompressor=...] 会导致 libmpv 把 aid 置为 no 且 ao 为空；
+  /// 在 ao=opensles、aid=1 就绪后动态挂载则工作正常。
   Future<void> _verifyNightAudioOrFallback(
     NativePlayer np, {
     required String itemName,
   }) async {
-    final ao = (await np.getProperty('current-ao')).trim();
-    final aid = (await np.getProperty('aid')).trim();
-    final mute = (await np.getProperty('mute')).trim();
-    final vol = (await np.getProperty('volume')).trim();
-    final af = (await np.getProperty('af')).trim();
+    var ao = (await np.getProperty('current-ao')).trim();
+    var aid = (await np.getProperty('aid')).trim();
+    var mute = (await np.getProperty('mute')).trim();
+    var vol = (await np.getProperty('volume')).trim();
+    var af = (await np.getProperty('af')).trim();
     final realTracks = _player.state.tracks.audio
         .where((a) => a.id != 'auto' && a.id != 'no')
         .toList();
+
     AppLogger.instance.log(
       'PLAYER',
       '起播音频状态: $itemName -> ao=$ao, aid=$aid, realAudioTracks=${realTracks.length}, mute=$mute, vol=$vol, af="$af"',
     );
-    if (aid == 'no' &&
-        realTracks.isNotEmpty &&
-        _playbackSettings.nightAudioMode != NightAudioMode.off &&
-        af.toLowerCase().contains('nightmode')) {
-      final cleanAf = _stripNightModeFilter(af);
+
+    if (!_currentItem.isVideo ||
+        _playbackSettings.nightAudioMode == NightAudioMode.off) {
+      return;
+    }
+
+    // 最多等待 ~600ms 确认 ao 与有效 aid 已完全启动（如 opensles + aid=1）
+    for (var attempt = 0; attempt < 6; attempt++) {
+      if (ao.isNotEmpty && aid != 'no' && aid != 'auto' && aid.isNotEmpty) {
+        break;
+      }
+      await Future.delayed(const Duration(milliseconds: 100));
+      if (!mounted || _currentItem.name != itemName) return;
+      ao = (await np.getProperty('current-ao')).trim();
+      aid = (await np.getProperty('aid')).trim();
+    }
+
+    if (ao.isEmpty || aid == 'no') {
       AppLogger.instance.log(
         'PLAYER',
-        '检测到夜间声音模式导致 aid=no（疑似精简 libmpv 不支持该 lavfi 滤镜），自动移除 @nightmode 并恢复 aid=auto',
+        '夜间声音模式延迟挂载跳过: 音频输出尚未就绪 (ao=$ao, aid=$aid)',
+      );
+      return;
+    }
+
+    await _applyNightAudioMode(_playbackSettings.nightAudioMode);
+
+    // 挂载后复检一次：若 mpv 意外把 aid 置为 no，立即清除 @nightmode 并显式恢复音轨对象
+    await Future.delayed(const Duration(milliseconds: 120));
+    if (!mounted || _currentItem.name != itemName) return;
+    final afterAid = (await np.getProperty('aid')).trim();
+    final afterAo = (await np.getProperty('current-ao')).trim();
+    final afterAf = (await np.getProperty('af')).trim();
+    if (afterAid == 'no' && realTracks.isNotEmpty) {
+      final cleanAf = _stripNightModeFilter(afterAf);
+      AppLogger.instance.log(
+        'PLAYER',
+        '延迟挂载夜间声音模式后 aid=no，移除 @nightmode 并显式重选音轨 id=${realTracks.first.id}',
       );
       try {
         await np.setProperty('af', cleanAf);
-        await np.setProperty('aid', 'auto');
+        await _player.setAudioTrack(realTracks.first);
         await Future.delayed(const Duration(milliseconds: 120));
         final rAo = (await np.getProperty('current-ao')).trim();
         final rAid = (await np.getProperty('aid')).trim();
         final rAf = (await np.getProperty('af')).trim();
         AppLogger.instance.log(
           'PLAYER',
-          '夜间声音模式自动回退完成: $itemName -> ao=$rAo, aid=$rAid, af="$rAf"',
+          '夜间声音模式回退完成: $itemName -> ao=$rAo, aid=$rAid, af="$rAf"',
         );
       } catch (e) {
-        AppLogger.instance.log('PLAYER', '夜间声音模式自动回退异常: $e');
+        AppLogger.instance.log('PLAYER', '夜间声音模式回退异常: $e');
       }
+    } else {
+      AppLogger.instance.log(
+        'PLAYER',
+        '夜间声音模式延迟挂载复检正常: $itemName -> ao=$afterAo, aid=$afterAid, af="$afterAf"',
+      );
     }
   }
 
