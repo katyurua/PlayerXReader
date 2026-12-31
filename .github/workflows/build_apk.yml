@@ -58,7 +58,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y autoconf pkgconf libtool ninja-build python3-pip gperf nasm make cmake wget git
           sudo pip3 install --break-system-packages meson || sudo pip3 install meson
-          chmod +x android/scripts/build_mpv_android.sh
+          chmod +x android/scripts/build_mpv_android.sh android/mpv-buildscripts/*.sh android/mpv-buildscripts/include/*.sh android/mpv-buildscripts/scripts/*.sh
           bash android/scripts/build_mpv_android.sh arm64-v8a armeabi-v7a
           rm -rf android/mpv-buildscripts/deps android/mpv-buildscripts/prefix android/mpv-buildscripts/sdk
       - name: Verify prebuilt native libraries
