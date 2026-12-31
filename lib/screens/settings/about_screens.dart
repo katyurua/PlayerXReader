@@ -9,7 +9,7 @@ class LicensesScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final coreLibs = [
-      ('media_kit / libmpv', l.libMediaKitDesc, 'MIT / LGPL-2.1+'),
+      ('mpv-android / libmpv', l.libMediaKitDesc, 'MIT / LGPL-2.1+ / GPL-3.0'),
       ('AndroidX Media3 (ExoPlayer 1.11.2)', l.libMedia3Desc, 'Apache-2.0'),
       ('libsmb2 (Android NDK)', l.libSmb2Desc, 'BSD-3-Clause / LGPL-2.1'),
       ('ffmpeg_kit_flutter_new (FFmpeg)', l.libFfmpegKitDesc, 'LGPL-3.0 / GPL-3.0'),

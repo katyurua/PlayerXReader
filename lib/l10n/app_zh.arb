@@ -815,7 +815,7 @@
   "viewAllLicensesBtn": "查看全部依赖完整开源许可",
   "aboutVersion": "版本：{version}",
   "aboutSummary": "轻量级安卓本地与 SMB 2.0 / 3.0 / 3.1.1 / WebDAV 音视频及漫画播放器（双引擎：视频 libmpv、音乐 AndroidX Media3）。",
-  "aboutKernel": "视频引擎：media_kit / libmpv；音乐引擎：AndroidX Media3 (ExoPlayer 1.11.2)；SMB 传输：Android NDK libsmb2；SMB 抽帧：FFmpeg 自定义 AVIO。",
+  "aboutKernel": "视频引擎：mpv-android / libmpv；音乐引擎：AndroidX Media3 (ExoPlayer 1.11.2)；SMB 传输：Android NDK libsmb2；SMB 抽帧：FFmpeg 自定义 AVIO。",
   "licensePrefix": "协议：{lic}",
   "@licensePrefix": {
     "placeholders": {

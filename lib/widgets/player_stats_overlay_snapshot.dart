@@ -60,7 +60,7 @@ class PlayerStatsSnapshot {
 ///
 /// 采用 `Future.wait` 批量并发读取以降低平台通道往返延迟，避免串行阻塞。
 Future<PlayerStatsSnapshot> collectPlayerStats({
-  required Player player,
+  required MpvPlayer player,
   required String fallbackFileName,
   required double uiSpeed,
   required Duration position,
@@ -71,8 +71,7 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
   final st = player.state;
   final Map<String, String> p = {};
 
-  if (player.platform is NativePlayer) {
-    final np = player.platform as NativePlayer;
+  {
     const keys = <String>[
       // File & container
       'filename',
@@ -154,19 +153,12 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
       'current-tracks/sub/lang',
     ];
 
-    final entries = await Future.wait(
-      keys.map((k) async {
-        try {
-          final v = await np.getProperty(k);
-          return MapEntry(k, v.trim());
-        } catch (_) {
-          return MapEntry(k, '');
-        }
-      }),
-    );
-    for (final e in entries) {
-      p[e.key] = e.value;
-    }
+    try {
+      final batch = await player.getProperties(keys);
+      batch.forEach((k, v) {
+        p[k] = v.trim();
+      });
+    } catch (_) {}
   }
 
   String val(String key) {

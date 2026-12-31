@@ -140,27 +140,27 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
       });
     }
     try {
-      await _controller.platform.future.timeout(const Duration(seconds: 3));
+      await _player.initialize(
+        hwdec: useHw ? _kHwdecZeroCopyOrder : 'no',
+        demuxerMaxBytes: ps.bufferSizeMb == 0 ? 0 : ps.bufferSizeMb * 1024 * 1024,
+      );
     } catch (e) {
       AppLogger.instance.log('PLAYER', '捕获异常(L379): $e');
     }
-    if (_player.platform is NativePlayer) {
-      final native = _player.platform as NativePlayer;
-      // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
-      await native.setProperty('hr-seek', 'no');
-      await native.setProperty('hwdec', useHw ? _kHwdecZeroCopyOrder : 'no');
-      // Larger audio output buffer (1.0s) to prevent underrun/stuttering under Android 10 background throttling.
-      await native.setProperty('audio-buffer', '1.0');
-      if (ps.bufferSizeMb == 0) {
-        await native.setProperty('cache', 'no');
-        await native.setProperty('demuxer-max-bytes', '0');
-      } else {
-        await native.setProperty('cache-secs', '${ps.cacheSeconds}');
-        await native.setProperty(
-          'demuxer-max-bytes',
-          '${ps.bufferSizeMb * 1024 * 1024}',
-        );
-      }
+    // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
+    await _player.setProperty('hr-seek', 'no');
+    await _player.setProperty('hwdec', useHw ? _kHwdecZeroCopyOrder : 'no');
+    // Larger audio output buffer (1.0s) to prevent underrun/stuttering under Android 10 background throttling.
+    await _player.setProperty('audio-buffer', '1.0');
+    if (ps.bufferSizeMb == 0) {
+      await _player.setProperty('cache', 'no');
+      await _player.setProperty('demuxer-max-bytes', '0');
+    } else {
+      await _player.setProperty('cache-secs', '${ps.cacheSeconds}');
+      await _player.setProperty(
+        'demuxer-max-bytes',
+        '${ps.bufferSizeMb * 1024 * 1024}',
+      );
     }
     await _openCurrent();
   }
@@ -255,7 +255,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
         '开始播放: ${item.name} (历史进度=${savedMs}ms / 总时长=${progress.durationMs}ms)',
       );
 
-      final media = Media(
+      final media = MpvMedia(
         uri,
         start: savedMs > 3000 ? Duration(milliseconds: savedMs) : null,
       );

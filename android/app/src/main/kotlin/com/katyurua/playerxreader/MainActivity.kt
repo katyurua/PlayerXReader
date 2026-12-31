@@ -37,6 +37,7 @@ class MainActivity : FlutterActivity() {
     private var nativeHttpProxyHandler: NativeHttpProxyHandler? = null
     private var media3AudioHandler: Media3AudioHandler? = null
     private var musicCacheNativeHandler: MusicCacheNativeHandler? = null
+    private var mpvPlayerHandler: MpvPlayerHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -53,6 +54,15 @@ class MainActivity : FlutterActivity() {
         media3AudioHandler = Media3AudioHandler(
             applicationContext,
             flutterEngine.dartExecutor.binaryMessenger,
+        )
+        val mpvHandler = MpvPlayerHandler(
+            applicationContext,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
+        mpvPlayerHandler = mpvHandler
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            MpvPlayerHandler.VIEW_TYPE,
+            MpvSurfaceViewFactory(mpvHandler),
         )
 
         val pChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PIP_CHANNEL)
@@ -305,6 +315,8 @@ class MainActivity : FlutterActivity() {
             } catch (_: Throwable) {
             }
         }
+        mpvPlayerHandler?.dispose()
+        mpvPlayerHandler = null
         media3AudioHandler?.dispose()
         media3AudioHandler = null
         musicCacheNativeHandler?.dispose()

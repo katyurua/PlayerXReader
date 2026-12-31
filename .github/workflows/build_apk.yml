@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -44,6 +44,23 @@ jobs:
           bash android/scripts/build_libsmb2_ffmpeg_android.sh arm64-v8a
           bash android/scripts/build_libsmb2_ffmpeg_android.sh armeabi-v7a
           rm -rf android/.build_smb2_ffmpeg_*
+      - name: Cache prebuilt mpv-android native libs
+        id: cache-mpv-android
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/jniLibs
+            android/app/src/main/cpp/prebuilt_mpv
+          key: mpv-android-2026-09-17-${{ hashFiles('android/mpv-buildscripts/include/depinfo.sh', 'android/mpv-buildscripts/scripts/*.sh', 'android/scripts/build_mpv_android.sh') }}
+      - name: Build mpv-android native libs (libmpv.so + FFmpeg + libplacebo + libass)
+        if: steps.cache-mpv-android.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf pkgconf libtool ninja-build python3-pip gperf nasm make cmake wget git
+          sudo pip3 install --break-system-packages meson || sudo pip3 install meson
+          chmod +x android/scripts/build_mpv_android.sh
+          bash android/scripts/build_mpv_android.sh arm64-v8a armeabi-v7a
+          rm -rf android/mpv-buildscripts/deps android/mpv-buildscripts/prefix android/mpv-buildscripts/sdk
       - name: Verify prebuilt native libraries
         run: |
           for abi in arm64-v8a armeabi-v7a; do
@@ -51,8 +68,13 @@ jobs:
             for lib in libsmb2.a libavformat.a libavcodec.a libavutil.a libswscale.a; do
               test -f "${dir}/${lib}" || (echo "MISSING: ${dir}/${lib}" && exit 1)
             done
-            echo "=== Verified ${abi} ==="
-            ls -lh "${dir}"/*.a
+            mpv_dir="android/app/src/main/jniLibs/${abi}"
+            for lib in libmpv.so libavcodec.so libavformat.so libavutil.so libswscale.so; do
+              test -f "${mpv_dir}/${lib}" || (echo "MISSING: ${mpv_dir}/${lib}" && exit 1)
+            done
+            test -f "android/app/src/main/cpp/prebuilt_mpv/${abi}/include/mpv/client.h" || (echo "MISSING: mpv/client.h for ${abi}" && exit 1)
+            echo "=== Verified ${abi} (smb2+ffmpeg & mpv-android) ==="
+            ls -lh "${dir}"/*.a "${mpv_dir}"/*.so
           done
       - run: flutter pub get
       - run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 --android-skip-build-dependency-validation

@@ -26,6 +26,10 @@ extensions.configure<ApplicationExtension>("android") {
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-O3")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                )
             }
         }
     }
@@ -47,6 +51,11 @@ extensions.configure<ApplicationExtension>("android") {
     }
 
     packaging {
+        jniLibs {
+            pickFirsts += setOf(
+                "lib/**/libc++_shared.so",
+            )
+        }
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES",

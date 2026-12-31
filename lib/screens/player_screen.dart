@@ -3,8 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
+import '../services/mpv_player.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 
@@ -62,8 +61,7 @@ class PlayerScreen extends StatefulWidget {
 const String _kHwdecZeroCopyOrder = 'mediacodec,mediacodec-copy,auto-safe';
 
 class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver {
-  late final Player _player;
-  late final VideoController _controller;
+  late final MpvPlayer _player;
   late int _currentIndex;
 
   bool _showControls = true;
@@ -148,18 +146,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       currentIndex: _currentIndex,
       loopMode: PlayLoopMode.listLoop,
     );
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 32 * 1024 * 1024,
-      ),
-    );
-    _controller = VideoController(
-      _player,
-      configuration: const VideoControllerConfiguration(
-        enableHardwareAcceleration: true,
-        hwdec: _kHwdecZeroCopyOrder,
-      ),
-    );
+    _player = MpvPlayer();
 
     WidgetsBinding.instance.addObserver(this);
     _bindBackgroundCommands();
@@ -186,8 +173,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       _isInBackground = true;
       if (_bgPlaybackEnabled) {
-        if (_currentItem.isVideo && _player.platform is NativePlayer) {
-          (_player.platform as NativePlayer).setProperty('vid', 'no');
+        if (_currentItem.isVideo) {
+          _player.setProperty('vid', 'no');
         }
         if (_isPlaying) {
           _syncBackgroundNotification();
@@ -202,8 +189,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     } else if (state == AppLifecycleState.resumed) {
       _isInBackground = false;
       if (_bgPlaybackEnabled) {
-        if (_currentItem.isVideo && _player.platform is NativePlayer) {
-          (_player.platform as NativePlayer).setProperty('vid', 'auto');
+        if (_currentItem.isVideo) {
+          _player.setProperty('vid', 'auto');
         }
       } else if (_wasPlayingBeforeBackground) {
         _wasPlayingBeforeBackground = false;
@@ -263,10 +250,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         fit: StackFit.expand,
         children: [
           Center(
-              child: Video(
-                controller: _controller,
+              child: MpvVideoView(
                 fit: _boxFit,
-                controls: NoVideoControls,
               ),
             ),
 
