@@ -17,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 class NightAudioEffectHandler(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
     private val channel = MethodChannel(messenger, CHANNEL)
     private var effect: DynamicsProcessing? = null
+    private var hasLimiter: Boolean = false
     private var currentMode: String = "off"
 
     init {
@@ -93,8 +94,11 @@ class NightAudioEffectHandler(messenger: BinaryMessenger) : MethodChannel.Method
             }
         }
 
+        var stage = "create"
         return try {
             val dp = ensureEffect()
+
+            stage = "mbc"
             val band = DynamicsProcessing.MbcBand(
                 true,
                 20000f,
@@ -110,42 +114,76 @@ class NightAudioEffectHandler(messenger: BinaryMessenger) : MethodChannel.Method
             )
             dp.setMbcBandAllChannelsTo(0, band)
 
-            val limiter = DynamicsProcessing.Limiter(
-                true,
-                true,
-                0,
-                params.limiterAttackMs,
-                params.limiterReleaseMs,
-                params.limiterRatio,
-                params.limiterThresholdDb,
-                0f,
-            )
-            dp.setLimiterAllChannelsTo(limiter)
+            if (hasLimiter) {
+                stage = "limiter"
+                try {
+                    val limiter = DynamicsProcessing.Limiter(
+                        true,
+                        true,
+                        0,
+                        params.limiterAttackMs,
+                        params.limiterReleaseMs,
+                        params.limiterRatio,
+                        params.limiterThresholdDb,
+                        0f,
+                    )
+                    dp.setLimiterAllChannelsTo(limiter)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Limiter setup failed, continuing with MBC only: ${e.message}")
+                    hasLimiter = false
+                }
+            }
+
+            stage = "enable"
             dp.enabled = true
             currentMode = mode
-            Log.i(TAG, "Applied night audio mode=$mode enabled=${dp.enabled} hasControl=${dp.hasControl()}")
+            Log.i(
+                TAG,
+                "Applied night audio mode=$mode enabled=${dp.enabled} hasControl=${dp.hasControl()} hasLimiter=$hasLimiter",
+            )
             buildStatus(null)
         } catch (e: Throwable) {
-            Log.e(TAG, "Failed to apply night audio mode=$mode", e)
+            val detail = "[$stage] ${e.message ?: e.javaClass.simpleName}"
+            Log.e(TAG, "Failed to apply night audio mode=$mode $detail", e)
             releaseEffect()
-            buildStatus(e.message ?: e.javaClass.simpleName)
+            buildStatus(detail)
         }
     }
 
     private fun ensureEffect(): DynamicsProcessing {
         val existing = effect
         if (existing != null) return existing
-        val config = DynamicsProcessing.Config.Builder(
-            DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
+
+        // 优先使用标准默认 VARIANT_FAVOR_FREQUENCY_RESOLUTION (0) + MBC + Limiter；
+        // 若部分 ROM 的 AudioFlinger 拒绝该组合，回退到仅 MBC。
+        val configFull = DynamicsProcessing.Config.Builder(
+            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
             2,
             false, 0,
             true, 1,
             false, 0,
             true,
         ).build()
-        val dp = DynamicsProcessing(0, 0, config)
-        effect = dp
-        return dp
+        return try {
+            val dp = DynamicsProcessing(0, 0, configFull)
+            effect = dp
+            hasLimiter = true
+            dp
+        } catch (firstErr: Throwable) {
+            Log.w(TAG, "DynamicsProcessing full config failed: ${firstErr.message}, retrying MBC-only")
+            val configMbcOnly = DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                2,
+                false, 0,
+                true, 1,
+                false, 0,
+                false,
+            ).build()
+            val dp = DynamicsProcessing(0, 0, configMbcOnly)
+            effect = dp
+            hasLimiter = false
+            dp
+        }
     }
 
     private fun releaseEffect() {
@@ -160,6 +198,7 @@ class NightAudioEffectHandler(messenger: BinaryMessenger) : MethodChannel.Method
             } catch (_: Throwable) {
             }
             effect = null
+            hasLimiter = false
             Log.i(TAG, "Released DynamicsProcessing")
         }
         currentMode = "off"
