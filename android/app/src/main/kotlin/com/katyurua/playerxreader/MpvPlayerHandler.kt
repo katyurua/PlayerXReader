@@ -19,6 +19,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 /**
  * Native bridge wrapping upstream `mpv-android` (`is.xyz.mpv.MPVLib`).
@@ -39,6 +40,10 @@ class MpvPlayerHandler(
         private const val METHOD_CHANNEL = "com.katyurua.playerxreader/mpv"
         private const val EVENT_CHANNEL = "com.katyurua.playerxreader/mpv_events"
         const val VIEW_TYPE = "com.katyurua.playerxreader/mpv_surface"
+        private const val LARGE_BUFFER_THRESHOLD_SAMPLES = 4800 // ~100ms @ 48kHz
+        private const val RAMP_MIN_DELTA = 0.45
+        private const val RAMP_STEP_INTERVAL_MS = 45L
+        private val DEVICE_BUFFER_REGEX = Regex("""device buffer:\s*(\d+)\s*samples""", RegexOption.IGNORE_CASE)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -47,6 +52,12 @@ class MpvPlayerHandler(
     }
     private val lock = Any()
     private val speedProbeGen = AtomicLong(0L)
+
+    @Volatile
+    private var lastDeviceBufferSamples: Int = 0
+
+    @Volatile
+    private var lastAppliedSpeed: Double = 1.0
 
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
@@ -508,33 +519,79 @@ class MpvPlayerHandler(
                     val startMs = System.currentTimeMillis()
                     var beforeSnap = "uninit"
                     var afterSnap = "uninit"
+                    var fromSpeed = lastAppliedSpeed
+                    var devBufSamples = lastDeviceBufferSamples
+                    var useRamp = false
+                    var steps = doubleArrayOf(rate)
                     synchronized(lock) {
                         if (isInitialized) {
                             beforeSnap = captureAvSnapshotLocked()
-                            MPVLib.setPropertyDouble("speed", rate)
+                            val currentRaw = runCatching { MPVLib.getPropertyString("speed")?.toDoubleOrNull() }.getOrNull()
+                            if (currentRaw != null && currentRaw > 0.05) {
+                                fromSpeed = currentRaw
+                            }
+                            devBufSamples = lastDeviceBufferSamples
+                            val delta = rate - fromSpeed
+                            useRamp = devBufSamples >= LARGE_BUFFER_THRESHOLD_SAMPLES &&
+                                abs(delta) >= RAMP_MIN_DELTA &&
+                                rate <= 2.5 && fromSpeed <= 2.5 &&
+                                rate >= 0.5 && fromSpeed >= 0.5
+                            steps = if (useRamp) {
+                                val ratios = if (delta > 0.0) {
+                                    doubleArrayOf(0.35, 0.70, 1.0)
+                                } else {
+                                    doubleArrayOf(0.25, 0.50, 0.72, 0.88, 1.0)
+                                }
+                                DoubleArray(ratios.size) { idx ->
+                                    if (idx == ratios.lastIndex) rate
+                                    else (Math.round((fromSpeed + delta * ratios[idx]) * 100.0) / 100.0)
+                                }
+                            } else {
+                                doubleArrayOf(rate)
+                            }
+                            val firstStep = steps[0]
+                            MPVLib.setPropertyDouble("speed", firstStep)
+                            lastAppliedSpeed = firstStep
                             afterSnap = captureAvSnapshotLocked()
                         }
                     }
                     val endMs = System.currentTimeMillis()
                     mainHandler.post { result.success(null) }
+                    val mode = if (useRamp) "ramp(${steps.joinToString("->")})" else "direct"
                     PlaybackForegroundService.enqueueLog(
-                        "[MPV] setRate($rate) gen=$gen queue=${startMs - enqMs}ms native=${endMs - startMs}ms before=[$beforeSnap] after=[$afterSnap]"
+                        "[MPV] setRate($rate) gen=$gen mode=$mode devBuf=$devBufSamples queue=${startMs - enqMs}ms native=${endMs - startMs}ms before=[$beforeSnap] after=[$afterSnap]"
                     )
-                    for (delayMs in longArrayOf(50L, 150L, 300L, 600L)) {
-                        mainHandler.postDelayed({
-                            if (workerExecutor.isShutdown || !isInitialized) return@postDelayed
-                            runCatching {
-                                workerExecutor.execute {
-                                    val snap = synchronized(lock) {
-                                        if (!isInitialized) return@execute
-                                        captureAvSnapshotLocked()
-                                    }
-                                    PlaybackForegroundService.enqueueLog(
-                                        "[MPV] setRateProbe gen=$gen target=$rate +${delayMs}ms [$snap]"
-                                    )
+                    if (useRamp && steps.size > 1) {
+                        for (i in 1 until steps.size) {
+                            val stepRate = steps[i]
+                            val stepDelayMs = i * RAMP_STEP_INTERVAL_MS
+                            val isFinal = (i == steps.lastIndex)
+                            mainHandler.postDelayed({
+                                if (speedProbeGen.get() != gen || workerExecutor.isShutdown || !isInitialized) {
+                                    return@postDelayed
                                 }
-                            }
-                        }, delayMs)
+                                runCatching {
+                                    workerExecutor.execute {
+                                        if (speedProbeGen.get() != gen) return@execute
+                                        var stepSnap = "uninit"
+                                        synchronized(lock) {
+                                            if (!isInitialized) return@execute
+                                            MPVLib.setPropertyDouble("speed", stepRate)
+                                            lastAppliedSpeed = stepRate
+                                            stepSnap = captureAvSnapshotLocked()
+                                        }
+                                        PlaybackForegroundService.enqueueLog(
+                                            "[MPV] setRateStep gen=$gen idx=${i + 1}/${steps.size} spd=$stepRate final=$isFinal [$stepSnap]"
+                                        )
+                                        if (isFinal) {
+                                            scheduleRateProbes(gen, rate)
+                                        }
+                                    }
+                                }
+                            }, stepDelayMs)
+                        }
+                    } else {
+                        scheduleRateProbes(gen, rate)
                     }
                 }
             }
@@ -756,6 +813,7 @@ class MpvPlayerHandler(
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                 fileLoading = false
+                lastDeviceBufferSamples = 0
                 emitBufferingState()
             }
         }
@@ -766,6 +824,14 @@ class MpvPlayerHandler(
         // so speed-switch pauses can be diagnosed with millisecond precision.
         val msg = text.trim()
         if (msg.isEmpty()) return
+        if (prefix == "ao/aaudio" || prefix == "ao/audiotrack") {
+            DEVICE_BUFFER_REGEX.find(msg)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { samples ->
+                lastDeviceBufferSamples = samples
+                PlaybackForegroundService.enqueueLog(
+                    "[MPV] detected audio device buffer=$samples samples (rampThreshold=$LARGE_BUFFER_THRESHOLD_SAMPLES)"
+                )
+            }
+        }
         val interesting = prefix == "ao/audiotrack" ||
             prefix == "ao/aaudio" ||
             prefix == "af" ||
@@ -787,6 +853,25 @@ class MpvPlayerHandler(
             level <= 30 // error / warn / fatal
         if (interesting) {
             PlaybackForegroundService.enqueueLog("[MPV:$prefix:$level] $msg")
+        }
+    }
+
+    private fun scheduleRateProbes(gen: Long, targetRate: Double) {
+        for (delayMs in longArrayOf(50L, 150L, 300L, 600L)) {
+            mainHandler.postDelayed({
+                if (workerExecutor.isShutdown || !isInitialized) return@postDelayed
+                runCatching {
+                    workerExecutor.execute {
+                        val snap = synchronized(lock) {
+                            if (!isInitialized) return@execute
+                            captureAvSnapshotLocked()
+                        }
+                        PlaybackForegroundService.enqueueLog(
+                            "[MPV] setRateProbe gen=$gen target=$targetRate +${delayMs}ms [$snap]"
+                        )
+                    }
+                }
+            }, delayMs)
         }
     }
 
