@@ -254,7 +254,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       body: Stack(
         fit: StackFit.expand,
         children: [
-          Center(
+          if (!_isExiting)
+            Center(
               child: MpvVideoView(
                 fit: _boxFit,
               ),

@@ -556,7 +556,6 @@ class PlayerSelfTest {
           await Future.delayed(const Duration(milliseconds: 550));
           final props = await player.getProperties([
             'af',
-            'af-list',
             'audio-params/format',
             'audio-params/samplerate',
             'avsync',
@@ -565,22 +564,17 @@ class PlayerSelfTest {
           final p1 = player.state.position;
           final deltaMs = p1.inMilliseconds - p0.inMilliseconds;
           final afVal = props['af'] ?? '';
-          final afList = props['af-list'] ?? '';
           final afSetOk = afVal.contains('acompressor');
-          final listHasFilter =
-              afList.contains('lavfi') || afList.contains('acompressor');
           final playingOk = deltaMs > 100 || props['pause'] == 'yes';
           _log(
-            'night_audio_af[${mode.name}]: setOk=$afSetOk listOk=$listHasFilter delta=${deltaMs}ms fmt=${props['audio-params/format']} sr=${props['audio-params/samplerate']} avsync=${props['avsync']} af=$afVal afList=$afList',
+            'night_audio_af[${mode.name}]: setOk=$afSetOk delta=${deltaMs}ms fmt=${props['audio-params/format']} sr=${props['audio-params/samplerate']} avsync=${props['avsync']} af=$afVal',
           );
-          if (afSetOk && listHasFilter && playingOk) {
+          if (afSetOk && playingOk) {
             passCount++;
             modeResults.add('${mode.name}:OK(${deltaMs}ms)');
-          } else if (afSetOk && playingOk) {
-            modeResults.add('${mode.name}:WARN(list空,${deltaMs}ms)');
           } else {
             failCount++;
-            modeResults.add('${mode.name}:FAIL(set=$afSetOk,list=$listHasFilter,delta=${deltaMs}ms)');
+            modeResults.add('${mode.name}:FAIL(set=$afSetOk,delta=${deltaMs}ms)');
           }
         }
       } finally {

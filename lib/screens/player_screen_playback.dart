@@ -585,7 +585,12 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
 
   Future<void> _exitPlayer() async {
     if (_isExiting) return;
-    _isExiting = true;
+    if (mounted) {
+      _setState(() => _isExiting = true);
+      await WidgetsBinding.instance.endOfFrame;
+    } else {
+      _isExiting = true;
+    }
     final exitItem = _currentItem;
     final exitPosMs = _position.inMilliseconds;
     AppLogger.instance.log(

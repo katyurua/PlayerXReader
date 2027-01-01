@@ -36,6 +36,7 @@ class MpvSurfaceView(
     }
 
     override fun dispose() {
+        surfaceView.visibility = View.GONE
         surfaceView.holder.removeCallback(this)
         mpvHandler.detachSurface()
     }
