@@ -159,11 +159,13 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     final initProps = <String, String>{
       'hr-seek': 'no',
       'hwdec': useHw ? _kHwdecZeroCopyOrder : 'no',
-      'audio-buffer': '0.2',
+      'audio-buffer': '0.05',
+      'audio-stream-silence': 'yes',
+      'audio-wait-open': '0',
       'demuxer-seekable-cache': 'yes',
       'cache-pause-wait': '0.1',
       ...ps.buildMpvSubtitleProps(isLandscape: _isLandscape),
-      'af': PlaybackSettings.afForNightAudioMode(ps.nightAudioMode),
+      'af': PlaybackSettings.afWithScaletempo(ps.nightAudioMode),
       if (ps.fastRenderMode) ...{
         'scale': 'bilinear',
         'dither-depth': 'no',

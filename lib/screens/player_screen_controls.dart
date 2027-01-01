@@ -101,7 +101,7 @@ extension _PlayerScreenControls on _PlayerScreenState {
   }
 
   Future<void> _applyNightAudioMode(NightAudioMode mode) async {
-    final af = PlaybackSettings.afForNightAudioMode(mode);
+    final af = PlaybackSettings.afWithScaletempo(mode);
     try {
       await _player.setProperty('af', af);
       AppLogger.instance.log(

@@ -435,6 +435,14 @@ class PlaybackSettings {
   /// 夜间音频模式对应的 mpv `af` 滤镜链（使用 FFmpeg 通用线性幅值参数，兼容全版本 libavfilter）。
   String get nightAudioAf => afForNightAudioMode(nightAudioMode);
 
+  /// Always keeps scaletempo2 in the mpv audio filter graph so live speed
+  /// toggles (e.g. long-press 1x -> 2x -> 1x) never trigger dynamic filter
+  /// insertion/removal stalls on Android AudioTrack.
+  static String afWithScaletempo(NightAudioMode mode) {
+    final base = afForNightAudioMode(mode);
+    return base.isEmpty ? 'scaletempo2' : '$base,scaletempo2';
+  }
+
   static String afForNightAudioMode(NightAudioMode mode) {
     switch (mode) {
       case NightAudioMode.off:
