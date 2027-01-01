@@ -1,6 +1,8 @@
 package com.katyurua.playerxreader
 
 import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -14,7 +16,9 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Native bridge wrapping upstream `mpv-android` (`is.xyz.mpv.MPVLib`).
@@ -42,6 +46,7 @@ class MpvPlayerHandler(
         Thread(r, "mpv-bridge-worker").apply { isDaemon = true }
     }
     private val lock = Any()
+    private val speedProbeGen = AtomicLong(0L)
 
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
@@ -497,19 +502,40 @@ class MpvPlayerHandler(
             }
             "setRate" -> {
                 val rate = (call.arguments as? Number)?.toDouble() ?: 1.0
+                val gen = speedProbeGen.incrementAndGet()
                 val enqMs = System.currentTimeMillis()
                 workerExecutor.execute {
                     val startMs = System.currentTimeMillis()
+                    var beforeSnap = "uninit"
+                    var afterSnap = "uninit"
                     synchronized(lock) {
                         if (isInitialized) {
+                            beforeSnap = captureAvSnapshotLocked()
                             MPVLib.setPropertyDouble("speed", rate)
+                            afterSnap = captureAvSnapshotLocked()
                         }
                     }
                     val endMs = System.currentTimeMillis()
-                    PlaybackForegroundService.enqueueLog(
-                        "[MPV] setRate($rate) queue=${startMs - enqMs}ms native=${endMs - startMs}ms"
-                    )
                     mainHandler.post { result.success(null) }
+                    PlaybackForegroundService.enqueueLog(
+                        "[MPV] setRate($rate) gen=$gen queue=${startMs - enqMs}ms native=${endMs - startMs}ms before=[$beforeSnap] after=[$afterSnap]"
+                    )
+                    for (delayMs in longArrayOf(50L, 150L, 300L, 600L)) {
+                        mainHandler.postDelayed({
+                            if (workerExecutor.isShutdown || !isInitialized) return@postDelayed
+                            runCatching {
+                                workerExecutor.execute {
+                                    val snap = synchronized(lock) {
+                                        if (!isInitialized) return@execute
+                                        captureAvSnapshotLocked()
+                                    }
+                                    PlaybackForegroundService.enqueueLog(
+                                        "[MPV] setRateProbe gen=$gen target=$rate +${delayMs}ms [$snap]"
+                                    )
+                                }
+                            }
+                        }, delayMs)
+                    }
                 }
             }
             "setProperty" -> {
@@ -719,6 +745,13 @@ class MpvPlayerHandler(
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                 fileLoading = false
                 PlaybackForegroundService.enqueueLog("[MPV] event: PLAYBACK_RESTART")
+                if (!workerExecutor.isShutdown) {
+                    runCatching {
+                        workerExecutor.execute {
+                            logAudioOutputRoute("PLAYBACK_RESTART")
+                        }
+                    }
+                }
                 emitBufferingState()
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
@@ -754,6 +787,71 @@ class MpvPlayerHandler(
             level <= 30 // error / warn / fatal
         if (interesting) {
             PlaybackForegroundService.enqueueLog("[MPV:$prefix:$level] $msg")
+        }
+    }
+
+    private fun fmtDoubleProp(name: String): String {
+        val raw = runCatching { MPVLib.getPropertyString(name) }.getOrNull() ?: return "na"
+        val v = raw.toDoubleOrNull() ?: return raw
+        return String.format(Locale.US, "%.4f", v)
+    }
+
+    private fun fmtIntProp(name: String): String {
+        return runCatching { MPVLib.getPropertyInt(name)?.toString() }.getOrNull() ?: "na"
+    }
+
+    private fun fmtStrProp(name: String): String {
+        return runCatching { MPVLib.getPropertyString(name) }.getOrNull() ?: "na"
+    }
+
+    private fun captureAvSnapshotLocked(): String {
+        val pos = fmtDoubleProp("time-pos")
+        val avsync = fmtDoubleProp("avsync")
+        val speed = fmtDoubleProp("speed")
+        val dropVo = fmtIntProp("frame-drop-count")
+        val dropDec = fmtIntProp("decoder-frame-drop-count")
+        val mistimed = fmtIntProp("mistimed-frame-count")
+        val fps = fmtDoubleProp("estimated-vf-fps")
+        val ao = fmtStrProp("current-ao")
+        val vsync = fmtStrProp("video-sync")
+        val abuf = fmtStrProp("audio-buffer")
+        return "pos=$pos avsync=$avsync spd=$speed dropVo=$dropVo dropDec=$dropDec mistimed=$mistimed fps=$fps ao=$ao vsync=$vsync abuf=$abuf"
+    }
+
+    private fun audioDeviceTypeName(type: Int): String = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "EARPIECE"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "SPEAKER"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "WIRED_HEADSET"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "WIRED_HEADPHONES"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "BT_SCO"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "BT_A2DP"
+        AudioDeviceInfo.TYPE_HDMI -> "HDMI"
+        AudioDeviceInfo.TYPE_USB_DEVICE -> "USB_DEVICE"
+        AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB_ACCESSORY"
+        AudioDeviceInfo.TYPE_USB_HEADSET -> "USB_HEADSET"
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> "BLE_HEADSET"
+        AudioDeviceInfo.TYPE_BLE_SPEAKER -> "BLE_SPEAKER"
+        else -> "TYPE_$type"
+    }
+
+    private fun logAudioOutputRoute(reason: String) {
+        try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val sysRate = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE) ?: "na"
+            val sysFrames = am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER) ?: "na"
+            val devs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString(" | ") { d ->
+                val ch = d.channelCounts.joinToString("/")
+                val sr = d.sampleRates.joinToString("/")
+                "${audioDeviceTypeName(d.type)}(name=${d.productName},ch=[$ch],sr=[$sr])"
+            }
+            val syncSnap = synchronized(lock) {
+                if (isInitialized) captureAvSnapshotLocked() else "uninit"
+            }
+            PlaybackForegroundService.enqueueLog(
+                "[MPV] audioRoute($reason) sysSr=$sysRate sysFramesPerBuf=$sysFrames devs=[$devs] snap=[$syncSnap]"
+            )
+        } catch (e: Throwable) {
+            Log.w(TAG, "logAudioOutputRoute failed: ${e.message}")
         }
     }
 
