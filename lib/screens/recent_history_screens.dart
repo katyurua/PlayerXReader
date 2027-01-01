@@ -315,28 +315,36 @@ class _RecentPlaybackScreenState extends State<RecentPlaybackScreen> {
       sourceType: srcType,
       smbServerId: activeServerId,
     );
+    final isAndroidAudio = item.isAudio && Platform.isAndroid;
+    Widget buildTarget(BuildContext _) => isAndroidAudio
+        ? (() {
+            final miniState = MiniAudioPlayerService.instance.state.value;
+            if (MiniAudioPlayerService.instance.hasActiveSession &&
+                miniState != null &&
+                miniState.item.cacheKey == item.cacheKey) {
+              final payload = MiniAudioPlayerService.instance.detachForResume();
+              if (payload != null) {
+                return AudioPlayerScreen(
+                  playlist: payload.playlist,
+                  initialIndex: payload.currentIndex,
+                  directoryItems: payload.directoryItems,
+                  resumeAudio: payload,
+                );
+              }
+            }
+            return AudioPlayerScreen(playlist: [item], initialIndex: 0);
+          })()
+        : PlayerScreen(playlist: [item], initialIndex: 0);
     await Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute(
-        builder: (_) => (item.isAudio && Platform.isAndroid)
-            ? (() {
-                final miniState = MiniAudioPlayerService.instance.state.value;
-                if (MiniAudioPlayerService.instance.hasActiveSession &&
-                    miniState != null &&
-                    miniState.item.cacheKey == item.cacheKey) {
-                  final payload = MiniAudioPlayerService.instance.detachForResume();
-                  if (payload != null) {
-                    return AudioPlayerScreen(
-                      playlist: payload.playlist,
-                      initialIndex: payload.currentIndex,
-                      directoryItems: payload.directoryItems,
-                      resumeAudio: payload,
-                    );
-                  }
-                }
-                return AudioPlayerScreen(playlist: [item], initialIndex: 0);
-              })()
-            : PlayerScreen(playlist: [item], initialIndex: 0),
-      ),
+      isAndroidAudio
+          ? MaterialPageRoute(builder: buildTarget)
+          : PageRouteBuilder(
+              transitionDuration: const Duration(milliseconds: 150),
+              reverseTransitionDuration: Duration.zero,
+              pageBuilder: (ctx, __, ___) => buildTarget(ctx),
+              transitionsBuilder: (_, animation, __, child) =>
+                  FadeTransition(opacity: animation, child: child),
+            ),
     );
     _load();
   }
