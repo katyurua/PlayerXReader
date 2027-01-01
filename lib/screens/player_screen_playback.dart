@@ -117,10 +117,18 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     }
     if (_isExiting || !mounted) return;
     ThumbnailService.instance.setPlaybackPaused(true);
-    final gs = await GestureSettings.load();
-    final ps = await PlaybackSettings.load(forceRefresh: true);
-    final savedHwdec = await AppDatabase.instance.getKv('player_hwdec_v1');
-    final savedLoop = await AppDatabase.instance.getKv('player_loop_mode_v1');
+    final initLoads = await Future.wait<dynamic>([
+      GestureSettings.load(),
+      PlaybackSettings.load(),
+      AppDatabase.instance.getKv('player_hwdec_v1'),
+      AppDatabase.instance.getKv('player_loop_mode_v1'),
+      MediaHistoryService.instance.getProgress(_currentItem.cacheKey),
+    ]);
+    final gs = initLoads[0] as GestureSettings;
+    final ps = initLoads[1] as PlaybackSettings;
+    final savedHwdec = initLoads[2] as String?;
+    final savedLoop = initLoads[3] as String?;
+    final initialProgress = initLoads[4] as MediaProgress;
     PlayLoopMode initLoop = PlayLoopMode.listLoop;
     if (savedLoop != null) {
       for (final m in PlayLoopMode.values) {
@@ -173,7 +181,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
       'PLAYER',
       '批量初始化 mpv 参数 (${initProps.length} 项, fastRender=${ps.fastRenderMode}, nightAudio=${ps.nightAudioMode.name})',
     );
-    await _openCurrent();
+    await _openCurrent(prefetchedProgress: initialProgress);
   }
 
   void _bindStreams() {
@@ -209,7 +217,23 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     }));
     _subs.add(_player.stream.buffering.listen((b) {
       SeekPreviewService.instance.setBufferingPaused(b || _isSliderDragging || (_isDraggingSeek && _seekDragActive));
-      if (mounted) _setState(() => _isBuffering = b);
+      if (!mounted) return;
+      _bufferingShowTimer?.cancel();
+      if (!b) {
+        if (_isBuffering || _showBufferingSpinner) {
+          _setState(() {
+            _isBuffering = false;
+            _showBufferingSpinner = false;
+          });
+        }
+      } else {
+        _isBuffering = true;
+        _bufferingShowTimer = Timer(const Duration(milliseconds: 250), () {
+          if (mounted && _isBuffering && !_isExiting) {
+            _setState(() => _showBufferingSpinner = true);
+          }
+        });
+      }
     }));
 
     _subs.add(_player.stream.completed.listen((done) {
@@ -228,7 +252,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     });
   }
 
-  Future<void> _openCurrent() async {
+  Future<void> _openCurrent({MediaProgress? prefetchedProgress}) async {
     _openingMedia = true;
     final item = _currentItem;
     final matchedExtSubs = item.isVideo
@@ -256,7 +280,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
               isWebDav: item.sourceType == MediaSourceType.webdav,
             );
 
-      final progress = await MediaHistoryService.instance.getProgress(item.cacheKey);
+      final progress = prefetchedProgress ?? await MediaHistoryService.instance.getProgress(item.cacheKey);
       final isNearEnd = progress.durationMs > 5000 &&
           progress.positionMs >= progress.durationMs - 3000;
       final savedMs = (item.isAudio && !_playbackSettings.rememberAudioPosition) ||
@@ -608,6 +632,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     _statsTimer?.cancel();
     _seekDebounceTimer?.cancel();
     _hintClearTimer?.cancel();
+    _bufferingShowTimer?.cancel();
 
     await _saveProgress(updateThumb: true);
     unawaited(SeekPreviewService.instance.stopAndClear());

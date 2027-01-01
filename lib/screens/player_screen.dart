@@ -108,6 +108,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Duration _duration = Duration.zero;
   bool _isPlaying = false;
   bool _isBuffering = true;
+  bool _showBufferingSpinner = false;
+  Timer? _bufferingShowTimer;
   double _systemVolume = 0.5;
   double _brightness = 0.5;
   bool _brightnessModified = false;
@@ -166,6 +168,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _enterSavedFullscreenOrientation();
     _initBrightness();
     _bindStreams();
+    _bufferingShowTimer = Timer(const Duration(milliseconds: 250), () {
+      if (mounted && _isBuffering && !_isExiting) {
+        setState(() => _showBufferingSpinner = true);
+      }
+    });
     _initAndOpen();
     _resetHideTimer();
   }
@@ -222,6 +229,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _statsTimer?.cancel();
     _seekDebounceTimer?.cancel();
     _hintClearTimer?.cancel();
+    _bufferingShowTimer?.cancel();
     if (!_isExiting) {
       SmbStreamProxy.instance.cancelPlaybackStreams();
       ThumbnailService.instance.setPlaybackPaused(false);
@@ -553,7 +561,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               },
             ),
 
-          if (_isBuffering)
+          if (_showBufferingSpinner)
             const IgnorePointer(
               child: Center(
                 child: CircularProgressIndicator(color: Colors.white),
