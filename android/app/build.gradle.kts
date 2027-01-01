@@ -9,7 +9,9 @@ plugins {
 extensions.configure<ApplicationExtension>("android") {
     namespace = "com.katyurua.playerxreader"
     compileSdk = 36
-    ndkVersion = flutter.ndkVersion
+    // Must match mpv-android's NDK (android/mpv-buildscripts/include/depinfo.sh)
+    // so libmpv.so, libplayer.so, and libsmb2_ffmpeg_avio.so share the same libc++_shared.so ABI.
+    ndkVersion = "30.0.16248370"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

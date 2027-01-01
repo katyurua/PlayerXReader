@@ -61,6 +61,26 @@ jobs:
           chmod +x android/scripts/build_mpv_android.sh android/mpv-buildscripts/*.sh android/mpv-buildscripts/include/*.sh android/mpv-buildscripts/scripts/*.sh
           bash android/scripts/build_mpv_android.sh arm64-v8a armeabi-v7a
           rm -rf android/mpv-buildscripts/deps android/mpv-buildscripts/prefix android/mpv-buildscripts/sdk
+      - name: Ensure NDK r30 libc++_shared.so in jniLibs (overrides older plugin libc++)
+        run: |
+          NDK_VER="30.0.16248370"
+          NDK_DIR="${ANDROID_HOME}/ndk/${NDK_VER}"
+          if [ ! -d "${NDK_DIR}" ]; then
+            SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "${SDKMANAGER}" ]; then
+              SDKMANAGER="$(command -v sdkmanager)"
+            fi
+            yes | "${SDKMANAGER}" "ndk;${NDK_VER}" >/dev/null
+          fi
+          SYSROOT_LIB="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a
+          cp -f "${SYSROOT_LIB}/aarch64-linux-android/libc++_shared.so" android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+          cp -f "${SYSROOT_LIB}/arm-linux-androideabi/libc++_shared.so" android/app/src/main/jniLibs/armeabi-v7a/libc++_shared.so
+          # Verify required NDK r30 symbol used by libmpv.so is exported
+          "${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so \
+            | grep -q "__from_chars_floating_point" || { echo "ERROR: arm64 libc++_shared.so missing __from_chars_floating_point"; exit 1; }
+          echo "=== Verified NDK ${NDK_VER} libc++_shared.so staged ==="
+          ls -lh android/app/src/main/jniLibs/*/libc++_shared.so
       - name: Verify prebuilt native libraries
         run: |
           for abi in arm64-v8a armeabi-v7a; do
@@ -69,7 +89,7 @@ jobs:
               test -f "${dir}/${lib}" || (echo "MISSING: ${dir}/${lib}" && exit 1)
             done
             mpv_dir="android/app/src/main/jniLibs/${abi}"
-            for lib in libmpv.so libavcodec-mpv.so libavformat-mpv.so libavutil-mpv.so libswscale-mpv.so; do
+            for lib in libmpv.so libavcodec-mpv.so libavformat-mpv.so libavutil-mpv.so libswscale-mpv.so libc++_shared.so; do
               test -f "${mpv_dir}/${lib}" || (echo "MISSING: ${mpv_dir}/${lib}" && exit 1)
             done
             test -f "android/app/src/main/cpp/prebuilt_mpv/${abi}/include/mpv/client.h" || (echo "MISSING: mpv/client.h for ${abi}" && exit 1)
@@ -78,6 +98,17 @@ jobs:
           done
       - run: flutter pub get
       - run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 --android-skip-build-dependency-validation
+      - name: Verify packaged APK contains NDK r30 libc++_shared.so
+        run: |
+          NDK_NM="${ANDROID_HOME}/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          APK="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          unzip -p "${APK}" lib/arm64-v8a/libc++_shared.so > /tmp/apk_libcpp.so
+          "${NDK_NM}" -D --defined-only /tmp/apk_libcpp.so | grep -q "__from_chars_floating_point" || {
+            echo "ERROR: Packaged APK libc++_shared.so is NOT NDK r30 (missing __from_chars_floating_point)!"
+            exit 1
+          }
+          echo "=== Verified packaged APK arm64-v8a libc++_shared.so exports __from_chars_floating_point ==="
+          rm -f /tmp/apk_libcpp.so
       - name: Prepare Release Metadata & Rename APKs
         id: meta
         run: |
