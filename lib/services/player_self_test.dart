@@ -9,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../models/browser_item.dart';
+import '../models/playback_settings.dart';
 import 'app_database.dart';
 import 'app_logger.dart';
 import 'mpv_player.dart';
