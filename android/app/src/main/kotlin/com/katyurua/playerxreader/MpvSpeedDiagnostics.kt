@@ -16,7 +16,7 @@ import kotlin.math.abs
  *
  * When a large audio device buffer (>= [LARGE_BUFFER_THRESHOLD_SAMPLES], e.g. Bluetooth A2DP)
  * is detected, speed transitions ramp smoothly inside the native layer without extra Dart IPC
- * round-trips: short ramp-up (~90ms) when accelerating, and ~400ms ramp-down when decelerating
+ * round-trips: direct cut when accelerating (snappy press), and ~400ms ramp-down when decelerating
  * to avoid A/V desync frame-drop cliffs against the buffered high-speed audio.
  */
 internal class MpvSpeedDiagnostics(
@@ -30,9 +30,7 @@ internal class MpvSpeedDiagnostics(
         private const val TAG = "MpvSpeedDiagnostics"
         const val LARGE_BUFFER_THRESHOLD_SAMPLES = 4800 // ~100ms @ 48kHz
         private const val RAMP_MIN_DELTA = 0.45
-        private const val ACCEL_STEP_INTERVAL_MS = 45L
         private const val DECEL_STEP_INTERVAL_MS = 50L
-        private val ACCEL_RATIOS = doubleArrayOf(0.35, 0.70, 1.0)
         // 9 steps x 50ms -> 400ms total span (matched closely to ~481ms BT_A2DP buffer)
         private val DECEL_RATIOS = doubleArrayOf(0.16, 0.32, 0.48, 0.62, 0.74, 0.84, 0.92, 0.97, 1.0)
         private val PROBE_DELAYS_MS = longArrayOf(50L, 150L, 300L, 600L)
@@ -69,7 +67,7 @@ internal class MpvSpeedDiagnostics(
             var afterSnap = "uninit"
             var devBufSamples = lastDeviceBufferSamples
             var useRamp = false
-            var stepIntervalMs = ACCEL_STEP_INTERVAL_MS
+            val stepIntervalMs = DECEL_STEP_INTERVAL_MS
             var steps = doubleArrayOf(rate)
 
             synchronized(lock) {
@@ -82,22 +80,18 @@ internal class MpvSpeedDiagnostics(
                     }
                     devBufSamples = lastDeviceBufferSamples
                     val delta = rate - fromSpeed
-                    useRamp = devBufSamples >= LARGE_BUFFER_THRESHOLD_SAMPLES &&
+                    // Only ramp when decelerating (e.g. 2x -> 1x). Accelerating uses direct cut
+                    // to avoid extra scaletempo2 ratio switches while draining the old buffer.
+                    useRamp = delta < 0.0 &&
+                        devBufSamples >= LARGE_BUFFER_THRESHOLD_SAMPLES &&
                         abs(delta) >= RAMP_MIN_DELTA &&
                         rate <= 2.5 && fromSpeed <= 2.5 &&
                         rate >= 0.5 && fromSpeed >= 0.5
 
                     steps = if (useRamp) {
-                        val ratios = if (delta > 0.0) {
-                            stepIntervalMs = ACCEL_STEP_INTERVAL_MS
-                            ACCEL_RATIOS
-                        } else {
-                            stepIntervalMs = DECEL_STEP_INTERVAL_MS
-                            DECEL_RATIOS
-                        }
-                        DoubleArray(ratios.size) { idx ->
-                            if (idx == ratios.lastIndex) rate
-                            else (Math.round((fromSpeed + delta * ratios[idx]) * 100.0) / 100.0)
+                        DoubleArray(DECEL_RATIOS.size) { idx ->
+                            if (idx == DECEL_RATIOS.lastIndex) rate
+                            else (Math.round((fromSpeed + delta * DECEL_RATIOS[idx]) * 100.0) / 100.0)
                         }
                     } else {
                         doubleArrayOf(rate)
