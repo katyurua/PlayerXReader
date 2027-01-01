@@ -48,7 +48,9 @@ class Smb2NativeConfigService {
     if (pending != null) {
       try {
         await pending;
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('SMB2_NATIVE_CONFIG_SERVICE', '捕获异常(L51): $e');
+      }
       if (_syncedFingerprints[server.id] == fingerprint) return;
     }
 

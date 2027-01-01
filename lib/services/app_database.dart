@@ -95,7 +95,14 @@ class AppDatabase {
   Future<Database> get database {
     final existing = _db;
     if (existing != null) return Future.value(existing);
-    return _opening ??= _open();
+    final pending = _opening;
+    if (pending != null) return pending;
+    final future = _open().catchError((Object e, StackTrace st) {
+      _opening = null;
+      Error.throwWithStackTrace(e, st);
+    });
+    _opening = future;
+    return future;
   }
 
   Future<Database> _open() async {
@@ -108,7 +115,9 @@ class AppDatabase {
         try {
           await db.rawQuery('PRAGMA journal_mode = WAL');
           await db.rawQuery('PRAGMA synchronous = NORMAL');
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[APP_DATABASE] 捕获异常(L118): $e');
+        }
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -212,7 +221,9 @@ class AppDatabase {
           ]) {
             try {
               await db.execute(col);
-            } catch (_) {}
+            } catch (e) {
+              debugPrint('[APP_DATABASE] 捕获异常(L222): $e');
+            }
           }
           await db.execute('''
             CREATE TABLE IF NOT EXISTS recent_visits (
@@ -234,7 +245,9 @@ class AppDatabase {
             await db.execute(
               'ALTER TABLE comic_progress ADD COLUMN total_pages INTEGER NOT NULL DEFAULT 0',
             );
-          } catch (_) {}
+          } catch (e) {
+            debugPrint('[APP_DATABASE] 捕获异常(L244): $e');
+          }
         }
         if (oldVersion < 4) {
           await db.execute('''

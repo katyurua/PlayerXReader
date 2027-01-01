@@ -47,7 +47,9 @@ class WebComicStripViewState extends State<WebComicStripView> {
               final ny = (data['ny'] as num?)?.toDouble() ?? 0.5;
               widget.onTapVerticalFraction(ny);
             }
-          } catch (_) {}
+          } catch (e) {
+            debugPrint('[WEB_COMIC_STRIP_VIEW] 捕获异常(L50): $e');
+          }
         },
       )
       ..loadRequest(Uri.parse(widget.url));

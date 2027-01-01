@@ -82,7 +82,9 @@ class AudioEqualizerSheet extends StatefulWidget {
         }
         await Media3AudioService.instance.setEqualizerEnabled(enabled);
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('AUDIO_EQUALIZER_SHEET', '捕获异常(L85): $e');
+    }
 
     try {
       final rawProfile = await AppDatabase.instance.getKv(_profileKvKey);
@@ -95,7 +97,9 @@ class AudioEqualizerSheet extends StatefulWidget {
           filters: profile.filters.map((f) => f.toJson()).toList(),
         );
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('AUDIO_EQUALIZER_SHEET', '捕获异常(L98): $e');
+    }
   }
 
   static Future<void> show(BuildContext context) {

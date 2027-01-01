@@ -648,7 +648,9 @@ class MiniAudioPlayerService {
     }
     try {
       await Media3AudioService.instance.stop(expectedMediaId: prevMediaId);
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('MINI_AUDIO_PLAYER_SERVICE', '捕获异常(L651): $e');
+    }
     if (prevName.isNotEmpty) {
       AppLogger.instance.log(
         'MINI_AUDIO',

@@ -192,7 +192,9 @@ class NeteaseLyricService {
       if (await f.exists()) {
         await f.delete();
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('NETEASE_LYRIC_SERVICE', '捕获异常(L195): $e');
+    }
     await AppDatabase.instance.removeKv(_metaKvKey(item.cacheKey));
     AppLogger.instance.log('LYRICS', '已清除本地在线歌词缓存: ${item.name}');
   }
@@ -226,7 +228,9 @@ class NeteaseLyricService {
             try {
               await entity.delete();
               deleted++;
-            } catch (_) {}
+            } catch (e) {
+              AppLogger.instance.log('NETEASE_LYRIC_SERVICE', '捕获异常(L229): $e');
+            }
           }
         }
       }

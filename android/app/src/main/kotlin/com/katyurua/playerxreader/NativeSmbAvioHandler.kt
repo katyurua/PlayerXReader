@@ -471,7 +471,9 @@ class NativeSmbAvioHandler(
                     val next = genCounter.incrementAndGet()
                     try {
                         nativeCancelSession(sessionKey)
-                    } catch (_: Throwable) {}
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "nativeCancelSession failed ($sessionKey): ${e.message}")
+                    }
                     next
                 } else {
                     val cur = genCounter.get()
@@ -580,7 +582,9 @@ class NativeSmbAvioHandler(
                         .incrementAndGet()
                     try {
                         nativeCancelSession(sessionKey)
-                    } catch (_: Throwable) {}
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "nativeCancelSession failed ($sessionKey): ${e.message}")
+                    }
                 }
                 result.success(null)
             }
@@ -591,7 +595,9 @@ class NativeSmbAvioHandler(
                     decodePool.execute {
                         try {
                             nativeReleaseSession(sessionKey)
-                        } catch (_: Throwable) {}
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "nativeReleaseSession failed ($sessionKey): ${e.message}")
+                        }
                     }
                 }
                 result.success(null)
@@ -989,14 +995,18 @@ class NativeSmbAvioHandler(
             nativeZipSources.values.forEach { source ->
                 try {
                     nativeReleaseRangeFile(source.serverId, source.smbPath)
-                } catch (_: Throwable) {}
+                } catch (e: Throwable) {
+                    Log.w(TAG, "nativeReleaseRangeFile failed (${source.smbPath}): ${e.message}")
+                }
             }
         }
         nativeZipSources.clear()
         if (nativeLibLoaded) {
             try {
                 nativeReleaseAllSessions()
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {
+                Log.w(TAG, "nativeReleaseAllSessions failed: ${e.message}")
+            }
         }
         decodePool.shutdown()
         diskPool.shutdown()

@@ -102,7 +102,9 @@ class _StreamingComicPageState extends State<StreamingComicPage> {
         }
         desc.dispose();
         buf.dispose();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[STREAMING_COMIC_PAGE] 捕获异常(L105): $e');
+      }
     }();
   }
 

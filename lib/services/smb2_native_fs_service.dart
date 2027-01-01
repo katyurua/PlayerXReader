@@ -203,7 +203,9 @@ class Smb2NativeFsService {
     if (!Platform.isAndroid || token.isEmpty) return;
     try {
       await _channel.invokeMethod('unregisterNativeZipSource', {'token': token});
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('SMB2_NATIVE_FS_SERVICE', '捕获异常(L206): $e');
+    }
   }
 
   Future<List<String>?> listShares(SmbServerConfig config) async {

@@ -42,7 +42,10 @@ extension _ComicReaderNavigation on _ComicReaderScreenState {
         }
         return;
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[COMIC_READER_NAVIGATION] 捕获异常(L45): $e');
+    }
     if (mounted) _setState(() => _bookmarks = []);
   }
 

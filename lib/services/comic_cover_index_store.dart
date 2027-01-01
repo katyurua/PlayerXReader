@@ -132,7 +132,10 @@ class ComicCoverIndexStore {
     try {
       final file = await _indexFileFor(key);
       await file.writeAsString(jsonEncode(record.toJson()), flush: false);
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[COMIC_COVER_INDEX_STORE] 捕获异常(L135): $e');
+    }
   }
 
   /// 便捷方法：从已解析的中央目录列表中只持久化首页元数据。
@@ -156,7 +159,10 @@ class ComicCoverIndexStore {
       if (await file.exists()) {
         await file.delete();
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[COMIC_COVER_INDEX_STORE] 捕获异常(L159): $e');
+    }
   }
 
   /// 统计漫画封面索引磁盘缓存总字节数。
@@ -183,9 +189,15 @@ class ComicCoverIndexStore {
         if (entity is File) {
           try {
             await entity.delete();
-          } catch (_) {}
+          } catch (e) {
+            // ignore: avoid_print
+            print('[COMIC_COVER_INDEX_STORE] 捕获异常(L186): $e');
+          }
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[COMIC_COVER_INDEX_STORE] 捕获异常(L189): $e');
+    }
   }
 }

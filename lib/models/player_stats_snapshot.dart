@@ -161,7 +161,9 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
       batch.forEach((k, v) {
         p[k] = v.trim();
       });
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[PLAYER_STATS_SNAPSHOT] 捕获异常(L164): $e');
+    }
   }
 
   String val(String key) {

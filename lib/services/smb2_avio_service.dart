@@ -220,7 +220,9 @@ class Smb2AvioService {
       await _channel.invokeMethod('cancelSession', {
         'sessionKey': _sessionKeyFor(item, sessionSuffix),
       });
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('SMB2_AVIO_SERVICE', '捕获异常(L223): $e');
+    }
   }
 
   Future<void> releaseSession(
@@ -233,7 +235,9 @@ class Smb2AvioService {
       await _channel.invokeMethod('releaseSession', {
         'sessionKey': _sessionKeyFor(item, sessionSuffix),
       });
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('SMB2_AVIO_SERVICE', '捕获异常(L236): $e');
+    }
   }
 
   Future<void> clearDiskCache() async {
@@ -241,6 +245,8 @@ class Smb2AvioService {
     try {
       await _channel.invokeMethod('clearDiskCache');
       AppLogger.instance.log('SMB2_AVIO', '已清理磁盘二级关键帧缓存');
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('SMB2_AVIO_SERVICE', '捕获异常(L244): $e');
+    }
   }
 }

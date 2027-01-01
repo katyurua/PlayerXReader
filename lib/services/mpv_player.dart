@@ -86,7 +86,9 @@ class MpvPlayer {
     if (_disposed) return;
     try {
       await _channel.invokeMethod('hideSurface');
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[MPV_PLAYER] 捕获异常(L89): $e');
+    }
   }
 
   Future<void> seek(Duration position, {bool exact = false}) async {
@@ -332,7 +334,9 @@ class MpvPlayer {
     stream.close();
     try {
       await _channel.invokeMethod('dispose');
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[MPV_PLAYER] 捕获异常(L335): $e');
+    }
   }
 }
 

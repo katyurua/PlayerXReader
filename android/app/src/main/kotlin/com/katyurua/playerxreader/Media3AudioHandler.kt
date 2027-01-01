@@ -1143,16 +1143,18 @@ class Media3AudioHandler(
             if (activeExo.mediaItemCount > 0) {
                 logMsg("resumeOrRecoverPlay: 处于 STATE_IDLE，补调 prepare() mediaId=$activeMediaId")
                 activeExo.prepare()
-            } else if (!activeUri.isNullOrEmpty()) {
-                val savedUri = activeUri!!
-                val savedId = activeMediaId ?: savedUri
-                logMsg("resumeOrRecoverPlay: 队列为空但存在 activeUri，重建 MediaItem 并 prepare() mediaId=$savedId")
-                val item = MediaItem.Builder()
-                    .setUri(parseMediaUri(savedUri))
-                    .setMediaId(savedId)
-                    .build()
-                activeExo.setMediaItem(item, activeStartPosMs.coerceAtLeast(0L))
-                activeExo.prepare()
+            } else {
+                val savedUri = activeUri
+                if (!savedUri.isNullOrEmpty()) {
+                    val savedId = activeMediaId ?: savedUri
+                    logMsg("resumeOrRecoverPlay: 队列为空但存在 activeUri，重建 MediaItem 并 prepare() mediaId=$savedId")
+                    val item = MediaItem.Builder()
+                        .setUri(parseMediaUri(savedUri))
+                        .setMediaId(savedId)
+                        .build()
+                    activeExo.setMediaItem(item, activeStartPosMs.coerceAtLeast(0L))
+                    activeExo.prepare()
+                }
             }
         } else if (activeExo.playbackState == Player.STATE_ENDED) {
             completedSent = false

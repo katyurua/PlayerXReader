@@ -22,6 +22,8 @@ class AppVersionService {
       if (v != null && v.trim().isNotEmpty) {
         _version = v.trim();
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[APP_VERSION_SERVICE] 捕获异常(L25): $e');
+    }
   }
 }
