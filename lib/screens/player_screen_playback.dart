@@ -200,7 +200,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     }));
 
     _subs.add(_player.stream.completed.listen((done) {
-      if (done && !_openingMedia) {
+      if (done && !_openingMedia && !_selfTestRunning) {
         // 播放自然结束时重置当前条目进度为 0，避免下次点击直接秒播结束跳下一首
         _position = Duration.zero;
         _playNext(fromCompletion: true);
@@ -311,6 +311,82 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
       }
     } finally {
       _openingMedia = false;
+    }
+    if (mounted &&
+        !_selfTestTriggered &&
+        item.isVideo &&
+        item.sourceType == MediaSourceType.smb &&
+        await PlayerSelfTest.isEnabled()) {
+      _selfTestTriggered = true;
+      unawaited(_runSelfTestForCurrentItem(item));
+    }
+  }
+
+  Future<void> _runSelfTestForCurrentItem(BrowserItem item) async {
+    if (!mounted || _isExiting || _selfTestRunning) return;
+    _setState(() {
+      _selfTestRunning = true;
+      _selfTestStatusText = '准备中';
+    });
+    try {
+      final report = await PlayerSelfTest.run(
+        player: _player,
+        item: item,
+        initialLandscape: _isLandscape,
+        initialBoxFit: _boxFit,
+        initialSpeed: _speed,
+        isActive: () => mounted && !_isExiting,
+        onProgress: (step) {
+          if (mounted) _setState(() => _selfTestStatusText = step);
+        },
+        applyOrientation: (land) async {
+          if (!mounted || _isExiting) return;
+          _isLandscape = land;
+          if (land) {
+            await SystemChrome.setPreferredOrientations([
+              DeviceOrientation.landscapeLeft,
+              DeviceOrientation.landscapeRight,
+            ]);
+          } else {
+            await SystemChrome.setPreferredOrientations([
+              DeviceOrientation.portraitUp,
+            ]);
+          }
+        },
+        applyBoxFit: (fit) {
+          if (!mounted || _isExiting) return;
+          _setState(() => _boxFit = fit);
+          if (fit == BoxFit.contain) {
+            unawaited(_player.setProperty('keepaspect', 'yes'));
+            unawaited(_player.setProperty('panscan', '0.0'));
+          } else if (fit == BoxFit.cover) {
+            unawaited(_player.setProperty('keepaspect', 'yes'));
+            unawaited(_player.setProperty('panscan', '1.0'));
+          } else {
+            unawaited(_player.setProperty('keepaspect', 'no'));
+            unawaited(_player.setProperty('panscan', '0.0'));
+          }
+        },
+        applySpeed: (rate) async {
+          if (!mounted || _isExiting) return;
+          _speed = rate;
+          await _applyPlaybackRate(rate);
+        },
+      );
+      if (mounted && !_isExiting) {
+        _setState(() {
+          _selfTestRunning = false;
+          _selfTestStatusText = null;
+        });
+        await PlayerSelfTest.showReportDialog(context, report);
+      }
+    } finally {
+      if (mounted) {
+        _setState(() {
+          _selfTestRunning = false;
+          _selfTestStatusText = null;
+        });
+      }
     }
   }
 

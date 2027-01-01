@@ -18,6 +18,7 @@ import '../services/app_logger.dart';
 import '../services/mini_audio_player_service.dart';
 import '../services/background_playback_service.dart';
 import '../services/media_history_service.dart';
+import '../services/player_self_test.dart';
 import '../services/playlist_controller.dart';
 import '../services/remote_server_repository.dart';
 import '../services/seek_preview_service.dart';
@@ -126,6 +127,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   double _dragSmoothedSpeed = 0.45;
   DateTime _lastDragTime = DateTime.now();
   Timer? _seekDebounceTimer;
+
+  bool _selfTestTriggered = false;
+  bool _selfTestRunning = false;
+  String? _selfTestStatusText;
 
   Timer? _hideTimer;
   Timer? _saveTimer;
@@ -252,6 +257,33 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           Center(
               child: MpvVideoView(
                 fit: _boxFit,
+              ),
+            ),
+
+          if (_selfTestRunning && _selfTestStatusText != null)
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 12,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.7)),
+                    ),
+                    child: Text(
+                      '自检中: $_selfTestStatusText',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
 
