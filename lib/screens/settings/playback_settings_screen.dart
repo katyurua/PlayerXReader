@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../models/playback_settings.dart';
 import '../../services/smb_stream_proxy.dart';
+import 'subtitle_settings_screen.dart';
 
 class PlaybackSettingsScreen extends StatefulWidget {
   const PlaybackSettingsScreen({super.key});
@@ -396,6 +397,26 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                             _settings.copyWith(preferredSubtitleLangs: v),
                           ),
                         ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.closed_caption_outlined),
+                        title: const Text('字幕设置'),
+                        subtitle: Text(
+                          '${_settings.subtitleScaleMode == SubtitleScaleMode.video ? "按视频" : _settings.subtitleScaleMode == SubtitleScaleMode.fixed ? "固定" : "按窗口"}'
+                          ' · 字号 ${_settings.subtitleFontSize.round()}'
+                          ' · 横 ${_settings.subtitleScaleLandscape.toStringAsFixed(2)}x'
+                          ' / 竖 ${_settings.subtitleScalePortrait.toStringAsFixed(2)}x',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const SubtitleSettingsScreen(),
+                            ),
+                          );
+                          if (mounted) await _load();
+                        },
                       ),
                     ],
                   ),

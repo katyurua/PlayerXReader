@@ -288,9 +288,9 @@ class PlayerSelfTest {
     await runStep('subtitle_scale_opts', '字幕与OSD缩放参数', (sw) async {
       final props = await player.getProperties([
         'sub-scale-by-window',
+        'sub-scale-with-window',
         'sub-use-margins',
         'sub-ass-scale-with-window',
-        'sub-ass-use-margins',
         'osd-scale-by-window',
         'sub-font-size',
         'sub-scale',
@@ -298,16 +298,20 @@ class PlayerSelfTest {
       ]);
       sw.stop();
       _log('subtitle_opts=$props');
+      final pbSettings = await PlaybackSettings.load();
+      final configured = pbSettings.buildMpvSubtitleProps(isLandscape: true);
+      final expected = <String, String>{
+        'sub-scale-by-window': configured['sub-scale-by-window']!,
+        'sub-scale-with-window': configured['sub-scale-with-window']!,
+        'sub-use-margins': configured['sub-use-margins']!,
+        'sub-ass-scale-with-window': configured['sub-ass-scale-with-window']!,
+        'osd-scale-by-window': configured['osd-scale-by-window']!,
+      };
       final bad = <String>[];
-      for (final k in const [
-        'sub-scale-by-window',
-        'sub-use-margins',
-        'sub-ass-scale-with-window',
-        'sub-ass-use-margins',
-        'osd-scale-by-window',
-      ]) {
-        if ((props[k] ?? '') != 'no') {
-          bad.add('$k=${props[k]}');
+      for (final entry in expected.entries) {
+        final actual = props[entry.key] ?? '';
+        if (actual != entry.value) {
+          bad.add('${entry.key}=$actual(期望${entry.value})');
         }
       }
       return SelfTestItem(
@@ -316,8 +320,8 @@ class PlayerSelfTest {
         status: bad.isEmpty ? SelfTestStatus.pass : SelfTestStatus.warn,
         elapsedMs: sw.elapsedMilliseconds,
         detail: bad.isEmpty
-            ? '均已锁定按视频画面缩放 (surface=${props['android-surface-size']}, subFont=${props['sub-font-size']})'
-            : '存在非 no 参数: ${bad.join(", ")}',
+            ? '与当前设置一致 (mode=${pbSettings.subtitleScaleMode.name}, surface=${props['android-surface-size']}, subFont=${props['sub-font-size']}, subScale=${props['sub-scale']})'
+            : '参数不符: ${bad.join(", ")}',
       );
     });
 

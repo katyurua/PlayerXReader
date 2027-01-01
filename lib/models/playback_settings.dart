@@ -7,6 +7,8 @@ enum SeekPreviewQuality { accurate, balanced, performance }
 
 enum AudioLoudnessMode { off, track, album }
 
+enum SubtitleScaleMode { video, fixed, window }
+
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';
   static const List<int> bufferSizeOptionsMb = [
@@ -54,6 +56,16 @@ class PlaybackSettings {
   final bool lyricsCenterAlign;
   final bool audioShowLyrics;
 
+  // 字幕样式与缩放设置
+  final SubtitleScaleMode subtitleScaleMode;
+  final double subtitleFontSize;
+  final double subtitleScaleLandscape;
+  final double subtitleScalePortrait;
+  final int subtitlePos;
+  final bool subtitleBold;
+  final double subtitleBorderSize;
+  final bool subtitleUseMargins;
+
   const PlaybackSettings({
     this.cacheSeconds = 15,
     this.bufferSizeMb = 1024,
@@ -84,6 +96,14 @@ class PlaybackSettings {
     this.lyricsLineSpacing = 10.0,
     this.lyricsCenterAlign = false,
     this.audioShowLyrics = true,
+    this.subtitleScaleMode = SubtitleScaleMode.video,
+    this.subtitleFontSize = 38.0,
+    this.subtitleScaleLandscape = 1.0,
+    this.subtitleScalePortrait = 1.0,
+    this.subtitlePos = 100,
+    this.subtitleBold = false,
+    this.subtitleBorderSize = 1.6,
+    this.subtitleUseMargins = false,
   });
 
   PlaybackSettings copyWith({
@@ -116,6 +136,14 @@ class PlaybackSettings {
     double? lyricsLineSpacing,
     bool? lyricsCenterAlign,
     bool? audioShowLyrics,
+    SubtitleScaleMode? subtitleScaleMode,
+    double? subtitleFontSize,
+    double? subtitleScaleLandscape,
+    double? subtitleScalePortrait,
+    int? subtitlePos,
+    bool? subtitleBold,
+    double? subtitleBorderSize,
+    bool? subtitleUseMargins,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
@@ -158,6 +186,18 @@ class PlaybackSettings {
           (lyricsLineSpacing ?? this.lyricsLineSpacing).clamp(2.0, 28.0),
       lyricsCenterAlign: lyricsCenterAlign ?? this.lyricsCenterAlign,
       audioShowLyrics: audioShowLyrics ?? this.audioShowLyrics,
+      subtitleScaleMode: subtitleScaleMode ?? this.subtitleScaleMode,
+      subtitleFontSize:
+          (subtitleFontSize ?? this.subtitleFontSize).clamp(20.0, 72.0),
+      subtitleScaleLandscape:
+          (subtitleScaleLandscape ?? this.subtitleScaleLandscape).clamp(0.5, 2.0),
+      subtitleScalePortrait:
+          (subtitleScalePortrait ?? this.subtitleScalePortrait).clamp(0.5, 2.0),
+      subtitlePos: (subtitlePos ?? this.subtitlePos).clamp(50, 100),
+      subtitleBold: subtitleBold ?? this.subtitleBold,
+      subtitleBorderSize:
+          (subtitleBorderSize ?? this.subtitleBorderSize).clamp(0.0, 5.0),
+      subtitleUseMargins: subtitleUseMargins ?? this.subtitleUseMargins,
     );
   }
 
@@ -191,6 +231,14 @@ class PlaybackSettings {
         'lyricsLineSpacing': lyricsLineSpacing,
         'lyricsCenterAlign': lyricsCenterAlign,
         'audioShowLyrics': audioShowLyrics,
+        'subtitleScaleMode': subtitleScaleMode.name,
+        'subtitleFontSize': subtitleFontSize,
+        'subtitleScaleLandscape': subtitleScaleLandscape,
+        'subtitleScalePortrait': subtitleScalePortrait,
+        'subtitlePos': subtitlePos,
+        'subtitleBold': subtitleBold,
+        'subtitleBorderSize': subtitleBorderSize,
+        'subtitleUseMargins': subtitleUseMargins,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -240,6 +288,23 @@ class PlaybackSettings {
       lyricsLineSpacing: ((json['lyricsLineSpacing'] as num?)?.toDouble() ?? 10.0).clamp(2.0, 28.0),
       lyricsCenterAlign: json['lyricsCenterAlign'] as bool? ?? false,
       audioShowLyrics: json['audioShowLyrics'] as bool? ?? true,
+      subtitleScaleMode: SubtitleScaleMode.values.firstWhere(
+        (m) => m.name == (json['subtitleScaleMode'] as String?),
+        orElse: () => SubtitleScaleMode.video,
+      ),
+      subtitleFontSize:
+          ((json['subtitleFontSize'] as num?)?.toDouble() ?? 38.0).clamp(20.0, 72.0),
+      subtitleScaleLandscape:
+          ((json['subtitleScaleLandscape'] as num?)?.toDouble() ?? 1.0)
+              .clamp(0.5, 2.0),
+      subtitleScalePortrait:
+          ((json['subtitleScalePortrait'] as num?)?.toDouble() ?? 1.0)
+              .clamp(0.5, 2.0),
+      subtitlePos: ((json['subtitlePos'] as num?)?.toInt() ?? 100).clamp(50, 100),
+      subtitleBold: json['subtitleBold'] as bool? ?? false,
+      subtitleBorderSize:
+          ((json['subtitleBorderSize'] as num?)?.toDouble() ?? 1.6).clamp(0.0, 5.0),
+      subtitleUseMargins: json['subtitleUseMargins'] as bool? ?? false,
     );
   }
 
@@ -308,6 +373,43 @@ class PlaybackSettings {
       }
     }
     return false;
+  }
+
+  /// 根据当前方向生成 mpv 字幕相关属性键值对（单一真源，供播放器和自检共用）。
+  Map<String, String> buildMpvSubtitleProps({required bool isLandscape}) {
+    final String scaleByWindow;
+    final String scaleWithWindow;
+    final String assScaleWithWindow;
+    switch (subtitleScaleMode) {
+      case SubtitleScaleMode.video:
+        scaleByWindow = 'yes';
+        scaleWithWindow = 'no';
+        assScaleWithWindow = 'no';
+        break;
+      case SubtitleScaleMode.fixed:
+        scaleByWindow = 'no';
+        scaleWithWindow = 'no';
+        assScaleWithWindow = 'no';
+        break;
+      case SubtitleScaleMode.window:
+        scaleByWindow = 'yes';
+        scaleWithWindow = 'yes';
+        assScaleWithWindow = 'yes';
+        break;
+    }
+    final scale = isLandscape ? subtitleScaleLandscape : subtitleScalePortrait;
+    return <String, String>{
+      'sub-scale-by-window': scaleByWindow,
+      'sub-scale-with-window': scaleWithWindow,
+      'sub-ass-scale-with-window': assScaleWithWindow,
+      'sub-use-margins': subtitleUseMargins ? 'yes' : 'no',
+      'osd-scale-by-window': 'no',
+      'sub-font-size': subtitleFontSize.round().toString(),
+      'sub-scale': scale.toStringAsFixed(2),
+      'sub-pos': subtitlePos.toString(),
+      'sub-bold': subtitleBold ? 'yes' : 'no',
+      'sub-border-size': subtitleBorderSize.toStringAsFixed(1),
+    };
   }
 
   static PlaybackSettings? _cached;

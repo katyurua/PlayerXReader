@@ -160,12 +160,13 @@ class MpvPlayerHandler(
             MPVLib.setOptionString("ytdl", "no")
             MPVLib.setOptionString("keep-open", "no")
 
-            // Keep subtitles & OSD proportional to the actual video frame instead of
-            // the window height (prevents huge subtitles when switching to portrait).
-            MPVLib.setOptionString("sub-scale-by-window", "no")
+            // Scale subtitles with the actual video frame instead of locking them
+            // to a fixed 720p virtual height (sub-scale-by-window=no shrinks landscape
+            // subs) or the full window height (which makes portrait subs huge).
+            MPVLib.setOptionString("sub-scale-by-window", "yes")
+            MPVLib.setOptionString("sub-scale-with-window", "no")
             MPVLib.setOptionString("sub-use-margins", "no")
             MPVLib.setOptionString("sub-ass-scale-with-window", "no")
-            MPVLib.setOptionString("sub-ass-use-margins", "no")
             MPVLib.setOptionString("osd-scale-by-window", "no")
 
             val demuxerMaxBytes = (options?.get("demuxerMaxBytes") as? Number)?.toLong()

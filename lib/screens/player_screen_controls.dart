@@ -86,6 +86,22 @@ extension _PlayerScreenControls on _PlayerScreenState {
     }
   }
 
+  Future<void> _applySubtitleAppearance({bool? isLandscape}) async {
+    final landscape = isLandscape ?? _isLandscape;
+    final props = _playbackSettings.buildMpvSubtitleProps(isLandscape: landscape);
+    try {
+      for (final entry in props.entries) {
+        await _player.setProperty(entry.key, entry.value);
+      }
+      AppLogger.instance.log(
+        'PLAYER',
+        '应用字幕设置 (${landscape ? "横屏" : "竖屏"}): $props',
+      );
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '应用字幕设置失败: $e');
+    }
+  }
+
   Future<void> _applySubtitleDelay(double delaySec, {bool persist = true}) async {
     final rounded = (delaySec * 10).round() / 10.0;
     if (mounted) {
@@ -207,7 +223,14 @@ extension _PlayerScreenControls on _PlayerScreenState {
         DeviceOrientation.portraitUp,
       ]);
     }
-    AppLogger.instance.log('PLAYER', '切换屏幕方向: ${_isLandscape ? "横屏" : "竖屏"}');
+    final subScale = _isLandscape
+        ? _playbackSettings.subtitleScaleLandscape
+        : _playbackSettings.subtitleScalePortrait;
+    unawaited(_player.setProperty('sub-scale', subScale.toStringAsFixed(2)));
+    AppLogger.instance.log(
+      'PLAYER',
+      '切换屏幕方向: ${_isLandscape ? "横屏" : "竖屏"} (sub-scale=${subScale.toStringAsFixed(2)})',
+    );
     _resetHideTimer();
   }
 

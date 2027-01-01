@@ -152,6 +152,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     await _player.setProperty('hwdec', useHw ? _kHwdecZeroCopyOrder : 'no');
     // Larger audio output buffer (1.0s) to prevent underrun/stuttering under Android 10 background throttling.
     await _player.setProperty('audio-buffer', '1.0');
+    await _applySubtitleAppearance(isLandscape: _isLandscape);
     if (ps.bufferSizeMb == 0) {
       await _player.setProperty('cache', 'no');
       await _player.setProperty('demuxer-max-bytes', '0');
