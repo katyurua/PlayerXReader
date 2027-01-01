@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'mpv_player_models.dart';
@@ -330,10 +333,30 @@ class MpvVideoView extends StatelessWidget {
   Widget build(BuildContext context) {
     // mpv handles aspect ratio scaling natively inside its SurfaceView when vo=gpu;
     // BoxFit is applied to the view container cleanly.
-    return const SizedBox.expand(
-      child: AndroidView(
+    // Use Hybrid Composition so SurfaceView stays directly attached to Android's
+    // hardware compositor (zero-copy HWC, avoids Virtual Display recreation jank
+    // during portrait/landscape orientation switches).
+    return SizedBox.expand(
+      child: PlatformViewLink(
         viewType: MpvPlayer.viewType,
-        layoutDirection: TextDirection.ltr,
+        surfaceFactory: (context, controller) {
+          return AndroidViewSurface(
+            controller: controller as AndroidViewController,
+            gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+            hitTestBehavior: PlatformViewHitTestBehavior.opaque,
+          );
+        },
+        onCreatePlatformView: (params) {
+          return PlatformViewsService.initExpensiveAndroidView(
+            id: params.id,
+            viewType: MpvPlayer.viewType,
+            layoutDirection: TextDirection.ltr,
+            creationParamsCodec: const StandardMessageCodec(),
+            onFocus: () => params.onFocusChanged(true),
+          )
+            ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
+            ..create();
+        },
       ),
     );
   }

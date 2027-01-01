@@ -196,7 +196,7 @@ extension _PlayerScreenControls on _PlayerScreenState {
 
   Future<void> _toggleOrientation() async {
     _isLandscape = !_isLandscape;
-    await AppDatabase.instance.setKv('player_landscape_v1', _isLandscape.toString());
+    unawaited(AppDatabase.instance.setKv('player_landscape_v1', _isLandscape.toString()));
     if (_isLandscape) {
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,

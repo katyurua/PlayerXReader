@@ -60,6 +60,12 @@ class MpvPlayerHandler(
     private var lastHeight: Int = 0
 
     @Volatile
+    private var lastSurfaceWidth: Int = 0
+
+    @Volatile
+    private var lastSurfaceHeight: Int = 0
+
+    @Volatile
     private var lastPause: Boolean = true
 
     @Volatile
@@ -154,6 +160,14 @@ class MpvPlayerHandler(
             MPVLib.setOptionString("ytdl", "no")
             MPVLib.setOptionString("keep-open", "no")
 
+            // Keep subtitles & OSD proportional to the actual video frame instead of
+            // the window height (prevents huge subtitles when switching to portrait).
+            MPVLib.setOptionString("sub-scale-by-window", "no")
+            MPVLib.setOptionString("sub-use-margins", "no")
+            MPVLib.setOptionString("sub-ass-scale-with-window", "no")
+            MPVLib.setOptionString("sub-ass-use-margins", "no")
+            MPVLib.setOptionString("osd-scale-by-window", "no")
+
             val demuxerMaxBytes = (options?.get("demuxerMaxBytes") as? Number)?.toLong()
             if (demuxerMaxBytes != null && demuxerMaxBytes > 0L) {
                 MPVLib.setOptionString("demuxer-max-bytes", demuxerMaxBytes.toString())
@@ -209,7 +223,10 @@ class MpvPlayerHandler(
 
     fun onSurfaceSizeChanged(width: Int, height: Int) {
         synchronized(lock) {
-            if (!isInitialized) return
+            if (!isInitialized || width <= 0 || height <= 0) return
+            if (lastSurfaceWidth == width && lastSurfaceHeight == height) return
+            lastSurfaceWidth = width
+            lastSurfaceHeight = height
             MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
         }
     }
@@ -225,6 +242,8 @@ class MpvPlayerHandler(
                 Log.w(TAG, "detachSurface error: ${e.message}")
             } finally {
                 surfaceAttached = false
+                lastSurfaceWidth = 0
+                lastSurfaceHeight = 0
             }
         }
     }
