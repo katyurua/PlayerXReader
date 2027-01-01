@@ -77,7 +77,7 @@ for abi in "${ABIS[@]}"; do
   rm -rf "${JNILIBS_DIR:?}/${abi}" "${PREBUILT_MPV_DIR:?}/${abi}"
   mkdir -p "${JNILIBS_DIR}/${abi}" "${PREBUILT_MPV_DIR}/${abi}/lib" "${PREBUILT_MPV_DIR}/${abi}/include"
 
-  for so_name in libmpv.so libavcodec.so libavformat.so libavutil.so libavfilter.so libavdevice.so libswscale.so libswresample.so libpostproc.so; do
+  for so_name in libmpv.so libavcodec-mpv.so libavformat-mpv.so libavutil-mpv.so libavfilter-mpv.so libavdevice-mpv.so libswscale-mpv.so libswresample-mpv.so libpostproc-mpv.so; do
     if [[ -f "${prefix}/lib/${so_name}" ]]; then
       cp -fL "${prefix}/lib/${so_name}" "${JNILIBS_DIR}/${abi}/${so_name}"
       cp -fL "${prefix}/lib/${so_name}" "${PREBUILT_MPV_DIR}/${abi}/lib/${so_name}"

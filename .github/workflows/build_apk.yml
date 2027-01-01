@@ -69,7 +69,7 @@ jobs:
               test -f "${dir}/${lib}" || (echo "MISSING: ${dir}/${lib}" && exit 1)
             done
             mpv_dir="android/app/src/main/jniLibs/${abi}"
-            for lib in libmpv.so libavcodec.so libavformat.so libavutil.so libswscale.so; do
+            for lib in libmpv.so libavcodec-mpv.so libavformat-mpv.so libavutil-mpv.so libswscale-mpv.so; do
               test -f "${mpv_dir}/${lib}" || (echo "MISSING: ${mpv_dir}/${lib}" && exit 1)
             done
             test -f "android/app/src/main/cpp/prebuilt_mpv/${abi}/include/mpv/client.h" || (echo "MISSING: mpv/client.h for ${abi}" && exit 1)

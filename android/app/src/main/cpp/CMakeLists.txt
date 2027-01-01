@@ -96,18 +96,18 @@ set(MPV_LIB_DIR "${MPV_PREBUILT_ROOT}/lib")
 
 if(EXISTS "${MPV_INCLUDE_DIR}/mpv/client.h"
    AND EXISTS "${MPV_LIB_DIR}/libmpv.so"
-   AND EXISTS "${MPV_LIB_DIR}/libavcodec.so"
-   AND EXISTS "${MPV_LIB_DIR}/libswscale.so")
+   AND EXISTS "${MPV_LIB_DIR}/libavcodec-mpv.so"
+   AND EXISTS "${MPV_LIB_DIR}/libswscale-mpv.so")
     message(STATUS "[mpv_player] Found prebuilt mpv-android libs for ${ANDROID_ABI} at ${MPV_PREBUILT_ROOT}")
 
     add_library(mpv_prebuilt SHARED IMPORTED)
     set_target_properties(mpv_prebuilt PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libmpv.so")
 
     add_library(mpv_avcodec_prebuilt SHARED IMPORTED)
-    set_target_properties(mpv_avcodec_prebuilt PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libavcodec.so")
+    set_target_properties(mpv_avcodec_prebuilt PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libavcodec-mpv.so")
 
     add_library(mpv_swscale_prebuilt SHARED IMPORTED)
-    set_target_properties(mpv_swscale_prebuilt PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libswscale.so")
+    set_target_properties(mpv_swscale_prebuilt PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libswscale-mpv.so")
 
     add_library(player SHARED
         mpv_jni/main.cpp
