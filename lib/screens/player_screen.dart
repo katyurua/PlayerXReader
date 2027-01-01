@@ -119,7 +119,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   static const double _longPressLockSlidePx = 56.0;
   bool _isDraggingSeek = false;
   bool _seekDragActive = false;
-  bool _wasPlayingBeforeSeekDrag = false;
   double _dragAccumulatedDx = 0.0;
   Duration _dragStartPosition = Duration.zero;
   Duration _dragTargetPosition = Duration.zero;
@@ -397,7 +396,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     _dragAccumulatedDx = 0.0;
                     _dragSignedDeltaMs = 0.0;
                     _dragSmoothedSpeed = 0.45;
-                    _wasPlayingBeforeSeekDrag = false;
                     _dragStartPosition = _position;
                     _dragTargetPosition = _position;
                     _lastDragTime = DateTime.now();
@@ -415,10 +413,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         return;
                       }
                       _seekDragActive = true;
-                      _wasPlayingBeforeSeekDrag = _isPlaying;
-                      if (_wasPlayingBeforeSeekDrag) {
-                        _player.pause();
-                      }
                       SeekPreviewService.instance.setBufferingPaused(true);
                       _dragStartPosition = _position;
                       _dragTargetPosition = _position;
@@ -479,26 +473,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   onHorizontalDragEnd: (_) {
                     if (_isDraggingSeek) {
                       final wasActive = _seekDragActive;
-                      final shouldResume = _wasPlayingBeforeSeekDrag;
                       final target = _dragTargetPosition;
                       _isDraggingSeek = false;
                       _seekDragActive = false;
                       _dragAccumulatedDx = 0.0;
                       _dragSignedDeltaMs = 0.0;
-                      _wasPlayingBeforeSeekDrag = false;
                       SeekPreviewService.instance.setBufferingPaused(false);
                       if (wasActive) {
                         _seekDebounceTimer?.cancel();
-                        _seekDebounceTimer = Timer(
-                          const Duration(milliseconds: 50),
-                          () async {
-                            if (!mounted) return;
-                            await _player.seek(target);
-                            if (mounted && shouldResume) {
-                              await _player.play();
-                            }
-                          },
-                        );
+                        _position = target;
+                        unawaited(_player.seek(target));
                       }
                     }
                     setState(() {
@@ -507,16 +491,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     });
                   },
                   onHorizontalDragCancel: () {
-                    final shouldResume = _seekDragActive && _wasPlayingBeforeSeekDrag;
                     _isDraggingSeek = false;
                     _seekDragActive = false;
                     _dragAccumulatedDx = 0.0;
                     _dragSignedDeltaMs = 0.0;
-                    _wasPlayingBeforeSeekDrag = false;
                     SeekPreviewService.instance.setBufferingPaused(false);
-                    if (shouldResume) {
-                      _player.play();
-                    }
                     setState(() {
                       _gestureHint = null;
                       _seekPreviewBytes = null;
