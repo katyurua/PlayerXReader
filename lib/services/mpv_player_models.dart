@@ -170,6 +170,7 @@ class MpvMedia {
 class MpvPlayerState {
   Duration position = Duration.zero;
   Duration duration = Duration.zero;
+  Duration buffer = Duration.zero;
   bool playing = false;
   bool buffering = true;
   bool completed = false;

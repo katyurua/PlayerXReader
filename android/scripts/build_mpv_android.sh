@@ -33,6 +33,7 @@ abi_to_mpv_arch() {
 }
 
 cd "${BUILD_DIR}"
+chmod +x buildall.sh download.sh include/*.sh scripts/*.sh
 
 if [[ -n "${ANDROID_HOME:-}" && -d "${ANDROID_HOME}" && ! -e sdk/android-sdk-linux ]]; then
   mkdir -p sdk
@@ -41,7 +42,7 @@ fi
 
 if [[ ! -d sdk/android-ndk-r30 ]]; then
   echo "==> Downloading Android SDK/NDK for mpv-android..."
-  IN_CI=1 ./include/download-sdk.sh
+  IN_CI=1 bash ./include/download-sdk.sh
 fi
 
 if [[ ! -d deps/mpv ]]; then
@@ -54,7 +55,7 @@ fi
 
 if [[ ! -d deps/ffmpeg ]]; then
   echo "==> Downloading mpv-android dependencies..."
-  IN_CI=1 ./include/download-deps.sh
+  IN_CI=1 bash ./include/download-deps.sh
 fi
 
 for abi in "${ABIS[@]}"; do
@@ -63,9 +64,9 @@ for abi in "${ABIS[@]}"; do
 
   if [[ ! -f "${prefix}/lib/libmpv.so" ]]; then
     echo "==> Building mpv deps (${mpv_arch} / ${abi})..."
-    ./buildall.sh --only-deps mpv --arch "${mpv_arch}"
+    bash ./buildall.sh --only-deps mpv --arch "${mpv_arch}"
     echo "==> Building mpv (${mpv_arch} / ${abi})..."
-    ./buildall.sh -n mpv --arch "${mpv_arch}" || {
+    bash ./buildall.sh -n mpv --arch "${mpv_arch}" || {
       build_log="deps/mpv/_build_${mpv_arch}/meson-logs/meson-log.txt"
       [[ -f "${build_log}" ]] && cat "${build_log}"
       exit 1

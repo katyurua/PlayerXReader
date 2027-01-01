@@ -355,7 +355,11 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
       : (cacheDurRaw != null && cacheDurRaw < 4.0
           ? const Color(0xFFFFC857)
           : Colors.white);
+  final cacheTimeRaw = double.tryParse(val('demuxer-cache-time'));
   final cacheTime = fmtPositiveNum(val('demuxer-cache-time'), digits: 1, suffix: ' s');
+  final cacheBufferDur = (cacheTimeRaw != null && cacheTimeRaw >= 0)
+      ? Duration(milliseconds: (cacheTimeRaw * 1000).round())
+      : st.buffer;
   final cacheSpeed = fmtSpeedBytes(val('cache-speed'));
   final maxBytes = fmtBytes(val('demuxer-max-bytes'));
   final viaNetwork = val('demuxer-via-network');
@@ -516,7 +520,7 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
           StatRow('读取吞吐', '$cacheSpeed  ·  $cacheStateStr'),
           StatRow(
             '缓存进度',
-            '${formatDuration(st.buffer)}  (上限 $maxBytes)',
+            '${formatDuration(cacheBufferDur)}  (上限 $maxBytes)',
           ),
           StatRow(
             '网络流',
