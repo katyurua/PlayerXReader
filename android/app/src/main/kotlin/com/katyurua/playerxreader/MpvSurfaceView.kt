@@ -19,6 +19,7 @@ class MpvSurfaceView(
 
     private val surfaceView = SurfaceView(context).apply {
         holder.addCallback(this@MpvSurfaceView)
+        mpvHandler.registerSurfaceView(this)
     }
 
     override fun getView(): View = surfaceView
@@ -37,6 +38,7 @@ class MpvSurfaceView(
 
     override fun dispose() {
         surfaceView.visibility = View.GONE
+        mpvHandler.unregisterSurfaceView(surfaceView)
         surfaceView.holder.removeCallback(this)
         mpvHandler.detachSurface()
     }

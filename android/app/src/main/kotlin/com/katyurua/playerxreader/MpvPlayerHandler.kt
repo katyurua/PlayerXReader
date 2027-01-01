@@ -5,6 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Surface
+import android.view.SurfaceView
+import android.view.View
+import java.lang.ref.WeakReference
 import `is`.xyz.mpv.MPVLib
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
@@ -82,6 +85,9 @@ class MpvPlayerHandler(
 
     private var pendingLoadCommand: Array<String>? = null
 
+    @Volatile
+    private var activeSurfaceViewRef: WeakReference<SurfaceView>? = null
+
     init {
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
@@ -156,7 +162,9 @@ class MpvPlayerHandler(
             MPVLib.setOptionString("hwdec", hwdec)
             MPVLib.setOptionString("hwdec-codecs", "all")
             MPVLib.setOptionString("hr-seek", "no")
-            MPVLib.setOptionString("audio-buffer", "1.0")
+            MPVLib.setOptionString("audio-buffer", "0.2")
+            MPVLib.setOptionString("demuxer-seekable-cache", "yes")
+            MPVLib.setOptionString("cache-pause-wait", "0.1")
             MPVLib.setOptionString("ytdl", "no")
             MPVLib.setOptionString("keep-open", "no")
 
@@ -200,6 +208,16 @@ class MpvPlayerHandler(
         MPVLib.observeProperty("aid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         MPVLib.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         MPVLib.observeProperty("vid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+    }
+
+    fun registerSurfaceView(view: SurfaceView) {
+        activeSurfaceViewRef = WeakReference(view)
+    }
+
+    fun unregisterSurfaceView(view: SurfaceView) {
+        if (activeSurfaceViewRef?.get() === view) {
+            activeSurfaceViewRef = null
+        }
     }
 
     fun attachSurface(surface: Surface) {
@@ -412,6 +430,12 @@ class MpvPlayerHandler(
                         }
                     }
                     mainHandler.post { result.success(null) }
+                }
+            }
+            "hideSurface" -> {
+                mainHandler.post {
+                    activeSurfaceViewRef?.get()?.visibility = View.INVISIBLE
+                    result.success(null)
                 }
             }
             "stop" -> {

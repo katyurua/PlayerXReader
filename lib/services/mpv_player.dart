@@ -80,6 +80,15 @@ class MpvPlayer {
     await _channel.invokeMethod('stop');
   }
 
+  /// Hides the native SurfaceView layer (View.INVISIBLE) without unmounting
+  /// the PlatformView, preventing last-frame flashes during route pop.
+  Future<void> hideSurface() async {
+    if (_disposed) return;
+    try {
+      await _channel.invokeMethod('hideSurface');
+    } catch (_) {}
+  }
+
   Future<void> seek(Duration position, {bool exact = false}) async {
     if (_disposed) return;
     await _channel.invokeMethod('seek', {

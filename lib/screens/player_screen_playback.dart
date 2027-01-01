@@ -585,12 +585,11 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
 
   Future<void> _exitPlayer() async {
     if (_isExiting) return;
-    if (mounted) {
-      _setState(() => _isExiting = true);
-      await WidgetsBinding.instance.endOfFrame;
-    } else {
-      _isExiting = true;
-    }
+    _isExiting = true;
+    // Hide the native SurfaceView layer immediately (INVISIBLE, no relayout or
+    // PlatformView unmount) so SurfaceFlinger cannot flash the last video frame
+    // during the route pop animation or trigger a Hybrid Composition swap flash.
+    await _player.hideSurface();
     final exitItem = _currentItem;
     final exitPosMs = _position.inMilliseconds;
     AppLogger.instance.log(
