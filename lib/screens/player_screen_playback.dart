@@ -160,7 +160,6 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
       'hr-seek': 'no',
       'hwdec': useHw ? _kHwdecZeroCopyOrder : 'no',
       'audio-buffer': '0.05',
-      'audio-stream-silence': 'yes',
       'audio-wait-open': '0',
       'demuxer-seekable-cache': 'yes',
       'cache-pause-wait': '0.1',

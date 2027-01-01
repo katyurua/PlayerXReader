@@ -172,7 +172,7 @@ class MpvPlayerHandler(
             MPVLib.setOptionString("vo", voInUse)
             MPVLib.setOptionString("gpu-context", "android")
             MPVLib.setOptionString("opengl-es", "yes")
-            MPVLib.setOptionString("ao", "audiotrack")
+            MPVLib.setOptionString("ao", "aaudio,audiotrack")
             MPVLib.setOptionString("hwdec", hwdec)
             MPVLib.setOptionString("hwdec-codecs", "all")
             MPVLib.setOptionString("hr-seek", "no")
@@ -180,7 +180,6 @@ class MpvPlayerHandler(
             // so switching speed (e.g. long-press 1x -> 2x -> 1x) doesn't stall video on
             // the old-speed AudioTrack buffer or rebuild the audio filter graph dynamically.
             MPVLib.setOptionString("audio-buffer", "0.05")
-            MPVLib.setOptionString("audio-stream-silence", "yes")
             MPVLib.setOptionString("audio-wait-open", "0")
             MPVLib.setOptionString("af", "scaletempo2")
             MPVLib.setOptionString("demuxer-seekable-cache", "yes")
