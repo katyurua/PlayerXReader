@@ -73,6 +73,13 @@ for abi in "${ABIS[@]}"; do
     }
   fi
 
+  if [[ ! -f "${prefix}/lib/libmpv.so" ]]; then
+    echo "ERROR: ${prefix}/lib/libmpv.so was not produced for ${abi} (${mpv_arch})." >&2
+    build_log="deps/mpv/_build_${mpv_arch}/meson-logs/meson-log.txt"
+    [[ -f "${build_log}" ]] && cat "${build_log}"
+    exit 1
+  fi
+
   echo "==> Staging ${abi} into jniLibs/ and prebuilt_mpv/..."
   rm -rf "${JNILIBS_DIR:?}/${abi}" "${PREBUILT_MPV_DIR:?}/${abi}"
   mkdir -p "${JNILIBS_DIR}/${abi}" "${PREBUILT_MPV_DIR}/${abi}/lib" "${PREBUILT_MPV_DIR}/${abi}/include"

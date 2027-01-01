@@ -46,3 +46,14 @@ args=(
 
 make -j$cores
 make DESTDIR="$prefix_dir" install
+
+# FFmpeg --build-suffix=-mpv also appends -mpv to pkg-config filenames (*.pc).
+# Symlink unsuffixed .pc names so mpv's meson lookup finds them while still
+# linking against the -mpv shared libraries (libav*-mpv.so).
+if [ -d "$prefix_dir/lib/pkgconfig" ]; then
+	for pc in "$prefix_dir/lib/pkgconfig"/*-mpv.pc; do
+		[ -e "$pc" ] || continue
+		base="$(basename "$pc")"
+		ln -sf "$base" "$prefix_dir/lib/pkgconfig/${base%-mpv.pc}.pc"
+	done
+fi
