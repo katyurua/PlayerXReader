@@ -111,6 +111,13 @@ class MpvPlayer {
     });
   }
 
+  /// Batch-set multiple mpv properties in a single platform-channel round-trip
+  /// and single native lock acquisition.
+  Future<void> setProperties(Map<String, String> props) async {
+    if (_disposed || props.isEmpty) return;
+    await _channel.invokeMethod('setProperties', props);
+  }
+
   Future<String> getProperty(String name) async {
     if (_disposed) return '';
     final res = await _channel.invokeMethod<String>('getProperty', name);

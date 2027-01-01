@@ -465,6 +465,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _pickNightAudioMode,
                       ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.speed_outlined),
+                        title: const Text('极速渲染模式'),
+                        subtitle: const Text(
+                          '使用 bilinear 缩放并关闭抖动，降低 4K60 或中低端 GPU 负载；重开视频生效',
+                        ),
+                        value: _settings.fastRenderMode,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(fastRenderMode: v)),
+                      ),
                     ],
                   ),
                 ),

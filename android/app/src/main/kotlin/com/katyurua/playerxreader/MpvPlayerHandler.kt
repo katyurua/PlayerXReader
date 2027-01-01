@@ -88,6 +88,20 @@ class MpvPlayerHandler(
     @Volatile
     private var activeSurfaceViewRef: WeakReference<SurfaceView>? = null
 
+    @Volatile
+    private var lastEmittedPosMs: Long = -1L
+
+    @Volatile
+    private var tracksRefreshScheduled: Boolean = false
+
+    private val tracksRefreshRunnable = Runnable {
+        tracksRefreshScheduled = false
+        workerExecutor.execute {
+            val snapshot = synchronized(lock) { readTracksSnapshot() }
+            emitEvent("tracks", snapshot)
+        }
+    }
+
     init {
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
@@ -173,7 +187,6 @@ class MpvPlayerHandler(
             // subs) or the full window height (which makes portrait subs huge).
             MPVLib.setOptionString("sub-scale-by-window", "yes")
             MPVLib.setOptionString("sub-scale-with-window", "no")
-            MPVLib.setOptionString("sub-use-margins", "no")
             MPVLib.setOptionString("sub-ass-scale-with-window", "no")
             MPVLib.setOptionString("osd-scale-by-window", "no")
 
@@ -267,6 +280,12 @@ class MpvPlayerHandler(
         }
     }
 
+    private fun scheduleTracksSnapshot() {
+        if (tracksRefreshScheduled) return
+        tracksRefreshScheduled = true
+        mainHandler.postDelayed(tracksRefreshRunnable, 50L)
+    }
+
     private fun readTracksSnapshot(): Map<String, Any?> {
         if (!isInitialized) {
             return mapOf(
@@ -347,6 +366,9 @@ class MpvPlayerHandler(
                 lastCoreIdle = true
                 lastEofReached = false
                 fileLoading = false
+                lastEmittedPosMs = -1L
+                mainHandler.removeCallbacks(tracksRefreshRunnable)
+                tracksRefreshScheduled = false
             }
         }
     }
@@ -380,6 +402,7 @@ class MpvPlayerHandler(
                             if (!isInitialized) initializeInternal(null)
                             fileLoading = true
                             lastEofReached = false
+                            lastEmittedPosMs = -1L
                             MPVLib.setPropertyBoolean("pause", !play)
                             val optionsStr = if (startSec > 0.0) {
                                 "start=+${startSec}"
@@ -458,6 +481,7 @@ class MpvPlayerHandler(
                 workerExecutor.execute {
                     synchronized(lock) {
                         if (isInitialized) {
+                            lastEmittedPosMs = -1L
                             MPVLib.command(arrayOf("seek", sec.toString(), mode))
                         }
                     }
@@ -486,6 +510,26 @@ class MpvPlayerHandler(
                         }
                     }
                     mainHandler.post { result.success(null) }
+                }
+            }
+            "setProperties" -> {
+                val props = call.arguments as? Map<*, *>
+                if (props != null && props.isNotEmpty()) {
+                    workerExecutor.execute {
+                        synchronized(lock) {
+                            if (isInitialized) {
+                                for ((k, v) in props) {
+                                    val key = k as? String ?: continue
+                                    if (key.isNotEmpty()) {
+                                        MPVLib.setPropertyString(key, v?.toString() ?: "")
+                                    }
+                                }
+                            }
+                        }
+                        mainHandler.post { result.success(null) }
+                    }
+                } else {
+                    result.success(null)
                 }
             }
             "getProperty" -> {
@@ -588,10 +632,7 @@ class MpvPlayerHandler(
                 emitEvent("size", mapOf("width" to lastWidth, "height" to lastHeight))
             }
             "track-list/count" -> {
-                workerExecutor.execute {
-                    val snapshot = synchronized(lock) { readTracksSnapshot() }
-                    emitEvent("tracks", snapshot)
-                }
+                scheduleTracksSnapshot()
             }
         }
     }
@@ -631,7 +672,12 @@ class MpvPlayerHandler(
     override fun eventProperty(property: String, value: Double) {
         when (property) {
             "time-pos" -> {
-                emitEvent("positionMs", (value * 1000.0).toLong().coerceAtLeast(0L))
+                val posMs = (value * 1000.0).toLong().coerceAtLeast(0L)
+                val prev = lastEmittedPosMs
+                if (prev < 0L || kotlin.math.abs(posMs - prev) >= 200L || (posMs / 1000L) != (prev / 1000L)) {
+                    lastEmittedPosMs = posMs
+                    emitEvent("positionMs", posMs)
+                }
             }
             "duration" -> {
                 emitEvent("durationMs", (value * 1000.0).toLong().coerceAtLeast(0L))
@@ -653,10 +699,7 @@ class MpvPlayerHandler(
                 fileLoading = false
                 emitBufferingState()
                 emitEvent("playing", !lastPause)
-                workerExecutor.execute {
-                    val snapshot = synchronized(lock) { readTracksSnapshot() }
-                    emitEvent("tracks", snapshot)
-                }
+                scheduleTracksSnapshot()
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                 fileLoading = false

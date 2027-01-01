@@ -71,6 +71,7 @@ class PlaybackSettings {
 
   // 夜间音频模式（DRC 动态范围压缩）
   final NightAudioMode nightAudioMode;
+  final bool fastRenderMode;
 
   const PlaybackSettings({
     this.cacheSeconds = 15,
@@ -111,6 +112,7 @@ class PlaybackSettings {
     this.subtitleBorderSize = 1.6,
     this.subtitleUseMargins = false,
     this.nightAudioMode = NightAudioMode.off,
+    this.fastRenderMode = false,
   });
 
   PlaybackSettings copyWith({
@@ -152,6 +154,7 @@ class PlaybackSettings {
     double? subtitleBorderSize,
     bool? subtitleUseMargins,
     NightAudioMode? nightAudioMode,
+    bool? fastRenderMode,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
@@ -207,6 +210,7 @@ class PlaybackSettings {
           (subtitleBorderSize ?? this.subtitleBorderSize).clamp(0.0, 5.0),
       subtitleUseMargins: subtitleUseMargins ?? this.subtitleUseMargins,
       nightAudioMode: nightAudioMode ?? this.nightAudioMode,
+      fastRenderMode: fastRenderMode ?? this.fastRenderMode,
     );
   }
 
@@ -249,6 +253,7 @@ class PlaybackSettings {
         'subtitleBorderSize': subtitleBorderSize,
         'subtitleUseMargins': subtitleUseMargins,
         'nightAudioMode': nightAudioMode.name,
+        'fastRenderMode': fastRenderMode,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -319,6 +324,7 @@ class PlaybackSettings {
         (e) => e.name == (json['nightAudioMode'] as String?),
         orElse: () => NightAudioMode.off,
       ),
+      fastRenderMode: json['fastRenderMode'] as bool? ?? false,
     );
   }
 

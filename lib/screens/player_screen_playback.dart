@@ -147,23 +147,32 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     } catch (e) {
       AppLogger.instance.log('PLAYER', '捕获异常(L379): $e');
     }
-    // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
-    await _player.setProperty('hr-seek', 'no');
-    await _player.setProperty('hwdec', useHw ? _kHwdecZeroCopyOrder : 'no');
-    // Larger audio output buffer (1.0s) to prevent underrun/stuttering under Android 10 background throttling.
-    await _player.setProperty('audio-buffer', '1.0');
-    await _applySubtitleAppearance(isLandscape: _isLandscape);
-    await _applyNightAudioMode(ps.nightAudioMode);
-    if (ps.bufferSizeMb == 0) {
-      await _player.setProperty('cache', 'no');
-      await _player.setProperty('demuxer-max-bytes', '0');
-    } else {
-      await _player.setProperty('cache-secs', '${ps.cacheSeconds}');
-      await _player.setProperty(
-        'demuxer-max-bytes',
-        '${ps.bufferSizeMb * 1024 * 1024}',
-      );
-    }
+    // Batch all initial mpv properties into a single round-trip and lock acquisition.
+    final initProps = <String, String>{
+      'hr-seek': 'no',
+      'hwdec': useHw ? _kHwdecZeroCopyOrder : 'no',
+      'audio-buffer': '0.2',
+      'demuxer-seekable-cache': 'yes',
+      'cache-pause-wait': '0.1',
+      ...ps.buildMpvSubtitleProps(isLandscape: _isLandscape),
+      'af': PlaybackSettings.afForNightAudioMode(ps.nightAudioMode),
+      if (ps.fastRenderMode) ...{
+        'scale': 'bilinear',
+        'dither-depth': 'no',
+      },
+      if (ps.bufferSizeMb == 0) ...{
+        'cache': 'no',
+        'demuxer-max-bytes': '0',
+      } else ...{
+        'cache-secs': '${ps.cacheSeconds}',
+        'demuxer-max-bytes': '${ps.bufferSizeMb * 1024 * 1024}',
+      },
+    };
+    await _player.setProperties(initProps);
+    AppLogger.instance.log(
+      'PLAYER',
+      '批量初始化 mpv 参数 (${initProps.length} 项, fastRender=${ps.fastRenderMode}, nightAudio=${ps.nightAudioMode.name})',
+    );
     await _openCurrent();
   }
 
@@ -177,8 +186,10 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
               DateTime.now().difference(_lastBgProgressSync).inSeconds >= 2) {
             _syncBackgroundNotification(progressOnly: true);
           }
-        } else {
+        } else if (_showControls || _selfTestRunning) {
           _setState(() => _position = p);
+        } else {
+          _position = p;
         }
       }
     }));

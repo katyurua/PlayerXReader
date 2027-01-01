@@ -90,9 +90,7 @@ extension _PlayerScreenControls on _PlayerScreenState {
     final landscape = isLandscape ?? _isLandscape;
     final props = _playbackSettings.buildMpvSubtitleProps(isLandscape: landscape);
     try {
-      for (final entry in props.entries) {
-        await _player.setProperty(entry.key, entry.value);
-      }
+      await _player.setProperties(props);
       AppLogger.instance.log(
         'PLAYER',
         '应用字幕设置 (${landscape ? "横屏" : "竖屏"}): $props',
@@ -304,13 +302,11 @@ extension _PlayerScreenControls on _PlayerScreenState {
         _currentItem.isVideo &&
         (flushOnReset || prevRate >= 2.5 || prevRate < 1.0);
 
-    final speedStr = rate.toStringAsFixed(2);
     try {
       if (rate < 2.5) {
         await _player.setProperty('vd-lavc-skipframe', skipFrame);
         await _player.setProperty('framedrop', frameDrop);
       }
-      await _player.setProperty('speed', speedStr);
       await _player.setRate(rate);
       if (rate >= 2.5) {
         await _player.setProperty('vd-lavc-skipframe', skipFrame);
@@ -327,7 +323,6 @@ extension _PlayerScreenControls on _PlayerScreenState {
         }
         await _player.setProperty('vd-lavc-skipframe', 'default');
         await _player.setProperty('framedrop', 'vo');
-        await _player.setProperty('speed', '1.00');
         await _player.setRate(1.0);
         if (curPos > Duration.zero) {
           await _player.seek(curPos);
@@ -340,7 +335,6 @@ extension _PlayerScreenControls on _PlayerScreenState {
       final actualStr = await _player.getProperty('speed');
       final actual = double.tryParse(actualStr.trim());
       if (actual == null || (actual - rate).abs() > 0.02) {
-        await _player.setProperty('speed', speedStr);
         await _player.setRate(rate);
       }
       AppLogger.instance.log(
