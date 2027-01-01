@@ -268,18 +268,9 @@ extension _PlayerScreenControls on _PlayerScreenState {
     _resetHideTimer();
   }
 
-  /// 根据目标倍速分级设置播放速率与 mpv 解码跳帧策略：
-  /// - `< 2.5x`：全帧解码（`vd-lavc-skipframe = default`, `framedrop = vo`）
-  /// - `2.5x ~ 3.x`：跳过非参考帧（`nonref`），降低约 30%~50% 解码负载
-  /// - `4.x`：跳过全部 B 帧（`bidir`），进一步减轻解码压力
-  /// - `>= 6.0x`：仅解码关键帧（`nonkey`），保障超高倍速流畅度
-  Future<void> _applyPlaybackRate(
-    double rate, {
-    bool flushOnReset = false,
-  }) async {
-    final prevRate = _lastAppliedRate;
-    _lastAppliedRate = rate;
-
+  /// 根据目标倍速分级设置播放速率与 mpv 解码跳帧策略。
+  /// 速度和解码策略通过一次原生调用提交，避免多次 MethodChannel 往返。
+  Future<void> _applyPlaybackRate(double rate) async {
     final String skipFrame;
     final String frameDrop;
     if (rate >= 6.0) {
@@ -296,54 +287,32 @@ extension _PlayerScreenControls on _PlayerScreenState {
       frameDrop = 'vo';
     }
 
-    final returningTo1x =
-        (prevRate - 1.0).abs() >= 0.01 && (rate - 1.0).abs() < 0.01;
-    final needPipelineFlush = returningTo1x &&
-        _currentItem.isVideo &&
-        (flushOnReset || prevRate >= 2.5 || prevRate < 1.0);
-
+    final stopwatch = Stopwatch()..start();
     try {
-      if (rate < 2.5) {
-        await _player.setProperty('vd-lavc-skipframe', skipFrame);
-        await _player.setProperty('framedrop', frameDrop);
-      }
-      await _player.setRate(rate);
-      if (rate >= 2.5) {
-        await _player.setProperty('vd-lavc-skipframe', skipFrame);
-        await _player.setProperty('framedrop', frameDrop);
-      }
-
-      // 从高倍速（如 8x 开启非关键帧跳过）或低倍速切回 1x 时，
-      // 冲刷解码器/音频输出缓冲并重置 A/V 时钟同步，防止残留高倍速队列导致无法恢复 1x。
-      if (needPipelineFlush && mounted) {
-        final wasPlaying = _isPlaying;
-        final curPos = _player.state.position;
-        if (wasPlaying) {
-          await _player.pause();
-        }
-        await _player.setProperty('vd-lavc-skipframe', 'default');
-        await _player.setProperty('framedrop', 'vo');
-        await _player.setRate(1.0);
-        if (curPos > Duration.zero) {
-          await _player.seek(curPos);
-        }
-        if (wasPlaying && mounted) {
-          await _player.play();
-        }
-      }
-
-      final actualStr = await _player.getProperty('speed');
-      final actual = double.tryParse(actualStr.trim());
-      if (actual == null || (actual - rate).abs() > 0.02) {
+      await _player.setPlaybackRate(
+        rate: rate,
+        skipFrame: skipFrame,
+        frameDrop: frameDrop,
+      );
+      AppLogger.instance.log(
+        'PLAYER',
+        '设置倍速 ${formatPlaybackSpeed(rate)} -> 跳帧策略: $skipFrame ($frameDrop), bridge=${stopwatch.elapsedMilliseconds}ms',
+      );
+    } catch (e) {
+      // 保留旧桥接回退，避免新接口异常时倍速完全不可用。
+      try {
+        await _player.setProperties({
+          'vd-lavc-skipframe': skipFrame,
+          'framedrop': frameDrop,
+        });
+        await _player.setRate(rate);
+      } catch (_) {
         await _player.setRate(rate);
       }
       AppLogger.instance.log(
         'PLAYER',
-        '设置倍速 ${formatPlaybackSpeed(rate)} (prev=${formatPlaybackSpeed(prevRate)}, actual=$actualStr, flush=$needPipelineFlush) -> 跳帧策略: $skipFrame ($frameDrop)',
+        '批量设置倍速失败，已回退 setRate($rate): $e',
       );
-    } catch (e) {
-      await _player.setRate(rate);
-      AppLogger.instance.log('PLAYER', '设置倍速异常回退 setRate($rate): $e');
     }
   }
 
@@ -408,7 +377,7 @@ extension _PlayerScreenControls on _PlayerScreenState {
           _speed = s;
           _isSpeedLocked = (s - 1.0).abs() >= 0.01;
         });
-        _applyPlaybackRate(s, flushOnReset: true);
+        _applyPlaybackRate(s);
       },
     );
   }

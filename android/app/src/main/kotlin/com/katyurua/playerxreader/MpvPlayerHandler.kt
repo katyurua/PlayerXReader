@@ -499,6 +499,31 @@ class MpvPlayerHandler(
                     mainHandler.post { result.success(null) }
                 }
             }
+            "setPlaybackRate" -> {
+                val args = call.arguments as? Map<*, *>
+                val rate = (args?.get("rate") as? Number)?.toDouble() ?: 1.0
+                val skipFrame = args?.get("skipFrame") as? String ?: "default"
+                val frameDrop = args?.get("frameDrop") as? String ?: "vo"
+                workerExecutor.execute {
+                    synchronized(lock) {
+                        if (isInitialized) {
+                            // Preserve the existing ordering: configure normal-speed
+                            // decoding before dropping the rate; enable high-speed
+                            // decoding policy immediately after raising the rate.
+                            if (rate < 2.5) {
+                                MPVLib.setPropertyString("vd-lavc-skipframe", skipFrame)
+                                MPVLib.setPropertyString("framedrop", frameDrop)
+                                MPVLib.setPropertyDouble("speed", rate)
+                            } else {
+                                MPVLib.setPropertyDouble("speed", rate)
+                                MPVLib.setPropertyString("vd-lavc-skipframe", skipFrame)
+                                MPVLib.setPropertyString("framedrop", frameDrop)
+                            }
+                        }
+                    }
+                    mainHandler.post { result.success(null) }
+                }
+            }
             "setProperty" -> {
                 val args = call.arguments as? Map<*, *>
                 val name = args?.get("name") as? String ?: ""

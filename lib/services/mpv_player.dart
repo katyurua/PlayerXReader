@@ -105,6 +105,22 @@ class MpvPlayer {
     await _channel.invokeMethod('setRate', rate);
   }
 
+  /// Applies playback speed and its decoder frame policy in one native task.
+  /// This avoids several sequential MethodChannel round-trips during gestures.
+  Future<void> setPlaybackRate({
+    required double rate,
+    required String skipFrame,
+    required String frameDrop,
+  }) async {
+    if (_disposed) return;
+    state.rate = rate;
+    await _channel.invokeMethod('setPlaybackRate', {
+      'rate': rate,
+      'skipFrame': skipFrame,
+      'frameDrop': frameDrop,
+    });
+  }
+
   Future<void> setProperty(String name, String value) async {
     if (_disposed) return;
     await _channel.invokeMethod('setProperty', {

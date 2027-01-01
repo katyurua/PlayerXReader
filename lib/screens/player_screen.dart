@@ -70,7 +70,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _isLandscape = true;
   BoxFit _boxFit = BoxFit.contain;
   double _speed = 1.0;
-  double _lastAppliedRate = 1.0;
   bool _isLongPress2x = false;
   bool _isExiting = false;
   bool _handedOffToMini = false;
@@ -361,7 +360,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   onLongPressEnd: (_) {
                     if (_isLongPress2x) {
                       _isLongPress2x = false;
-                      _applyPlaybackRate(_speed);
+                      // A completed lock/unlock already applied its final rate.
+                      // A hold started from an existing locked rate also did not
+                      // change playback. Restore only a temporary hold boost.
+                      if (!_longPressHandledToggle && !_longPressWillUnlock) {
+                        _applyPlaybackRate(_speed);
+                      }
                       if (_longPressHandledToggle) {
                         _hintClearTimer?.cancel();
                         _hintClearTimer = Timer(const Duration(milliseconds: 950), () {
@@ -384,9 +388,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   },
                   onLongPressCancel: () {
                     if (_isLongPress2x) {
+                      final shouldRestoreTemporaryRate =
+                          !_longPressHandledToggle && !_longPressWillUnlock;
                       _isLongPress2x = false;
                       _longPressHandledToggle = false;
-                      _applyPlaybackRate(_speed);
+                      if (shouldRestoreTemporaryRate) {
+                        _applyPlaybackRate(_speed);
+                      }
                       setState(() {
                         _longPressShowFeedback = false;
                         _longPressSlideProgress = 0.0;
