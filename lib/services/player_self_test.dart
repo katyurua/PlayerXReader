@@ -537,7 +537,69 @@ class PlayerSelfTest {
       );
     });
 
-    // 11. ffmpeg-kit coexistence check
+    // 11. Night audio mode (DRC af filter) compatibility & live check
+    await runStep('night_audio_af', '夜间音频滤镜(DRC)兼容测试', (sw) async {
+      final origAf = (await player.getProperty('af')) ?? '';
+      final modeResults = <String>[];
+      var passCount = 0;
+      var failCount = 0;
+      try {
+        for (final mode in const [
+          NightAudioMode.normal,
+          NightAudioMode.strong,
+          NightAudioMode.test,
+        ]) {
+          final targetAf = PlaybackSettings.afForNightAudioMode(mode);
+          final p0 = player.state.position;
+          await player.setProperty('af', targetAf);
+          await Future.delayed(const Duration(milliseconds: 550));
+          final props = await player.getProperties([
+            'af',
+            'af-list',
+            'audio-params/format',
+            'audio-params/samplerate',
+            'avsync',
+            'pause',
+          ]);
+          final p1 = player.state.position;
+          final deltaMs = p1.inMilliseconds - p0.inMilliseconds;
+          final afVal = props['af'] ?? '';
+          final afList = props['af-list'] ?? '';
+          final afSetOk = afVal.contains('acompressor');
+          final listHasFilter =
+              afList.contains('lavfi') || afList.contains('acompressor');
+          final playingOk = deltaMs > 100 || props['pause'] == 'yes';
+          _log(
+            'night_audio_af[${mode.name}]: setOk=$afSetOk listOk=$listHasFilter delta=${deltaMs}ms fmt=${props['audio-params/format']} sr=${props['audio-params/samplerate']} avsync=${props['avsync']} af=$afVal afList=$afList',
+          );
+          if (afSetOk && listHasFilter && playingOk) {
+            passCount++;
+            modeResults.add('${mode.name}:OK(${deltaMs}ms)');
+          } else if (afSetOk && playingOk) {
+            modeResults.add('${mode.name}:WARN(list空,${deltaMs}ms)');
+          } else {
+            failCount++;
+            modeResults.add('${mode.name}:FAIL(set=$afSetOk,list=$listHasFilter,delta=${deltaMs}ms)');
+          }
+        }
+      } finally {
+        await player.setProperty('af', origAf);
+        await Future.delayed(const Duration(milliseconds: 120));
+      }
+      sw.stop();
+      final status = failCount > 0
+          ? SelfTestStatus.fail
+          : (passCount == 3 ? SelfTestStatus.pass : SelfTestStatus.warn);
+      return SelfTestItem(
+        id: 'night_audio_af',
+        title: '夜间音频滤镜(DRC)兼容测试',
+        status: status,
+        elapsedMs: sw.elapsedMilliseconds,
+        detail: modeResults.join(' | '),
+      );
+    });
+
+    // 12. ffmpeg-kit coexistence check
     await runStep('ffmpeg_kit_coexist', 'ffmpeg-kit 共存校验', (sw) async {
       final session = await FFmpegKit.executeWithArguments(['-version']);
       final rc = await session.getReturnCode();

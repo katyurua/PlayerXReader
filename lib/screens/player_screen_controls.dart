@@ -102,6 +102,19 @@ extension _PlayerScreenControls on _PlayerScreenState {
     }
   }
 
+  Future<void> _applyNightAudioMode(NightAudioMode mode) async {
+    final af = PlaybackSettings.afForNightAudioMode(mode);
+    try {
+      await _player.setProperty('af', af);
+      AppLogger.instance.log(
+        'PLAYER',
+        '应用夜间音频模式: ${mode.name} (af=${af.isEmpty ? "empty" : af})',
+      );
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '应用夜间音频模式失败: $e');
+    }
+  }
+
   Future<void> _applySubtitleDelay(double delaySec, {bool persist = true}) async {
     final rounded = (delaySec * 10).round() / 10.0;
     if (mounted) {

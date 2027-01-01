@@ -32,6 +32,41 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     }
   }
 
+  Future<void> _pickNightAudioMode() async {
+    final chosen = await showModalBottomSheet<NightAudioMode>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                '夜间音频模式（动态压缩）',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const Divider(height: 1),
+            ...NightAudioMode.values.map(
+              (mode) => ListTile(
+                title: Text(PlaybackSettings.labelForNightAudioMode(mode)),
+                subtitle: Text(PlaybackSettings.descForNightAudioMode(mode)),
+                trailing: mode == _settings.nightAudioMode
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () => Navigator.pop(ctx, mode),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null) {
+      await _update(_settings.copyWith(nightAudioMode: chosen));
+    }
+  }
+
   Future<void> _update(PlaybackSettings next) async {
     setState(() => _settings = next);
     await next.save();
@@ -417,6 +452,18 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                           );
                           if (mounted) await _load();
                         },
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.nightlight_outlined),
+                        title: const Text('夜间音频模式'),
+                        subtitle: Text(
+                          PlaybackSettings.labelForNightAudioMode(
+                            _settings.nightAudioMode,
+                          ),
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _pickNightAudioMode,
                       ),
                     ],
                   ),
