@@ -394,16 +394,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
         applyBoxFit: (fit) {
           if (!mounted || _isExiting) return;
           _setState(() => _boxFit = fit);
-          if (fit == BoxFit.contain) {
-            unawaited(_player.setProperty('keepaspect', 'yes'));
-            unawaited(_player.setProperty('panscan', '0.0'));
-          } else if (fit == BoxFit.cover) {
-            unawaited(_player.setProperty('keepaspect', 'yes'));
-            unawaited(_player.setProperty('panscan', '1.0'));
-          } else {
-            unawaited(_player.setProperty('keepaspect', 'no'));
-            unawaited(_player.setProperty('panscan', '0.0'));
-          }
+          _applyBoxFitProps(fit);
         },
         applySpeed: (rate) async {
           if (!mounted || _isExiting) return;

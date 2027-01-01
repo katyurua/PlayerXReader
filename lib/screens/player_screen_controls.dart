@@ -245,26 +245,55 @@ extension _PlayerScreenControls on _PlayerScreenState {
     _resetHideTimer();
   }
 
+  String _boxFitLabel(BoxFit fit) {
+    switch (fit) {
+      case BoxFit.contain:
+        return '适应';
+      case BoxFit.cover:
+        return '裁剪铺满';
+      case BoxFit.fill:
+        return '拉伸填满';
+      case BoxFit.none:
+        return '100% 原始像素';
+      default:
+        return '适应';
+    }
+  }
+
+  void _applyBoxFitProps(BoxFit fit) {
+    if (fit == BoxFit.contain) {
+      unawaited(_player.setProperty('video-unscaled', 'no'));
+      unawaited(_player.setProperty('keepaspect', 'yes'));
+      unawaited(_player.setProperty('panscan', '0.0'));
+    } else if (fit == BoxFit.cover) {
+      unawaited(_player.setProperty('video-unscaled', 'no'));
+      unawaited(_player.setProperty('keepaspect', 'yes'));
+      unawaited(_player.setProperty('panscan', '1.0'));
+    } else if (fit == BoxFit.fill) {
+      unawaited(_player.setProperty('video-unscaled', 'no'));
+      unawaited(_player.setProperty('keepaspect', 'no'));
+      unawaited(_player.setProperty('panscan', '0.0'));
+    } else {
+      unawaited(_player.setProperty('keepaspect', 'yes'));
+      unawaited(_player.setProperty('panscan', '0.0'));
+      unawaited(_player.setProperty('video-unscaled', 'yes'));
+    }
+  }
+
   void _cycleBoxFit() {
     _setState(() {
       if (_boxFit == BoxFit.contain) {
         _boxFit = BoxFit.cover;
       } else if (_boxFit == BoxFit.cover) {
         _boxFit = BoxFit.fill;
+      } else if (_boxFit == BoxFit.fill) {
+        _boxFit = BoxFit.none;
       } else {
         _boxFit = BoxFit.contain;
       }
     });
-    if (_boxFit == BoxFit.contain) {
-      unawaited(_player.setProperty('keepaspect', 'yes'));
-      unawaited(_player.setProperty('panscan', '0.0'));
-    } else if (_boxFit == BoxFit.cover) {
-      unawaited(_player.setProperty('keepaspect', 'yes'));
-      unawaited(_player.setProperty('panscan', '1.0'));
-    } else {
-      unawaited(_player.setProperty('keepaspect', 'no'));
-      unawaited(_player.setProperty('panscan', '0.0'));
-    }
+    _applyBoxFitProps(_boxFit);
+    _showHintTemporarily(_boxFitLabel(_boxFit));
     _resetHideTimer();
   }
 
