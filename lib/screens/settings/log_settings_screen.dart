@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../l10n/l10n_ext.dart';
 import '../../services/app_logger.dart';
+import '../../services/player_self_test.dart';
 
 class LogSettingsScreen extends StatefulWidget {
   const LogSettingsScreen({super.key});
@@ -13,6 +14,15 @@ class LogSettingsScreen extends StatefulWidget {
 
 class _LogSettingsScreenState extends State<LogSettingsScreen> {
   bool _enabled = AppLogger.instance.enabled;
+  bool _selfTestEnabled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    PlayerSelfTest.isEnabled().then((v) {
+      if (mounted) setState(() => _selfTestEnabled = v);
+    });
+  }
 
   Future<void> _export() async {
     try {
@@ -86,6 +96,18 @@ class _LogSettingsScreenState extends State<LogSettingsScreen> {
             onChanged: (v) async {
               await AppLogger.instance.setEnabled(v);
               if (mounted) setState(() => _enabled = v);
+            },
+          ),
+          const Divider(height: 1),
+          SwitchListTile(
+            title: const Text('播放器自动测试模式'),
+            subtitle: const Text(
+              '开启后，点击播放 SMB 视频会自动执行全量内核自检（首帧/硬解零拷贝/横竖屏/字幕参数/Seek/倍速/音字幕轨/ffmpeg-kit），完成后弹窗提示抓日志。',
+            ),
+            value: _selfTestEnabled,
+            onChanged: (v) async {
+              await PlayerSelfTest.setEnabled(v);
+              if (mounted) setState(() => _selfTestEnabled = v);
             },
           ),
           const Divider(height: 1),

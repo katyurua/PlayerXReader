@@ -121,6 +121,15 @@ class NativeSmbAvioHandler(
         uncompressedSize: Long,
         compressionMethod: Int,
     ): Array<Any?>
+    private external fun nativeReadZipEntryDirect(
+        serverId: String,
+        smbPath: String,
+        localHeaderOffset: Long,
+        compressedSize: Long,
+        uncompressedSize: Long,
+        compressionMethod: Int,
+        directBuffer: ByteBuffer,
+    ): Array<Any?>
     private external fun nativeReleaseRangeFile(serverId: String, smbPath: String)
     private external fun nativeProbeDurationMs(
         sessionKey: String,
@@ -168,6 +177,7 @@ class NativeSmbAvioHandler(
     private val nativeZipSources = ConcurrentHashMap<String, NativeZipPageSource>()
     // Per-worker-thread reusable DirectByteBuffer and Bitmap for zero-JNI-byte[] keyframe decode.
     private val threadRgbaBuffer = ThreadLocal<ByteBuffer>()
+    private val threadZipBuffer = ThreadLocal<ByteBuffer>()
     private val threadKeyframeBitmap = ThreadLocal<Bitmap>()
 
     @Volatile
@@ -284,6 +294,76 @@ class NativeSmbAvioHandler(
         }
         buf.clear()
         return buf
+    }
+
+    internal data class NativeZipDirectPageResult(
+        val ok: Boolean,
+        val buffer: ByteBuffer?,
+        val length: Int = 0,
+        val error: String = "",
+    )
+
+    private fun acquireThreadZipBuffer(neededBytes: Int): ByteBuffer {
+        val target = neededBytes.coerceIn(256 * 1024, 32 * 1024 * 1024)
+        var buf = threadZipBuffer.get()
+        if (buf == null || buf.capacity() < target) {
+            // Round up to next 512 KB chunk to minimize reallocations across pages.
+            val rounded = ((target + 512 * 1024 - 1) / (512 * 1024)) * (512 * 1024)
+            buf = ByteBuffer.allocateDirect(rounded.coerceAtMost(32 * 1024 * 1024))
+            threadZipBuffer.set(buf)
+        }
+        buf.clear()
+        return buf
+    }
+
+    internal fun readNativeZipPageDirect(token: String, index: Int): NativeZipDirectPageResult? {
+        val source = nativeZipSources[token] ?: return null
+        val entry = source.entries.getOrNull(index) ?: return null
+        if (!checkBackendAvailable()) return NativeZipDirectPageResult(false, null, error = "native_backend_unavailable")
+        val estSize = maxOf(entry.uncompressedSize, entry.compressedSize)
+            .coerceIn(256L * 1024L, 32L * 1024L * 1024L)
+            .toInt()
+        if (entry.uncompressedSize > 32L * 1024L * 1024L) {
+            return NativeZipDirectPageResult(false, null, error = "page_exceeds_direct_cap")
+        }
+        return try {
+            var directBuf = acquireThreadZipBuffer(estSize)
+            var arr = nativeReadZipEntryDirect(
+                source.serverId,
+                source.smbPath,
+                entry.localHeaderOffset,
+                entry.compressedSize,
+                entry.uncompressedSize,
+                entry.compressionMethod,
+                directBuf,
+            )
+            var ok = arr.getOrNull(0) as? Boolean ?: false
+            var reportedLen = (arr.getOrNull(1) as? Number)?.toInt() ?: 0
+            if (!ok && reportedLen < 0 && -reportedLen <= 32 * 1024 * 1024) {
+                directBuf = acquireThreadZipBuffer(-reportedLen)
+                arr = nativeReadZipEntryDirect(
+                    source.serverId,
+                    source.smbPath,
+                    entry.localHeaderOffset,
+                    entry.compressedSize,
+                    entry.uncompressedSize,
+                    entry.compressionMethod,
+                    directBuf,
+                )
+                ok = arr.getOrNull(0) as? Boolean ?: false
+                reportedLen = (arr.getOrNull(1) as? Number)?.toInt() ?: 0
+            }
+            val err = arr.getOrNull(2) as? String ?: ""
+            if (ok && reportedLen > 0) {
+                directBuf.position(0)
+                directBuf.limit(reportedLen)
+                NativeZipDirectPageResult(true, directBuf, reportedLen, "")
+            } else {
+                NativeZipDirectPageResult(false, null, 0, err)
+            }
+        } catch (t: Throwable) {
+            NativeZipDirectPageResult(false, null, 0, t.message ?: t.javaClass.simpleName)
+        }
     }
 
     internal fun readNativeZipPage(token: String, index: Int): NativeSmbRangeReadResult? {
@@ -471,7 +551,9 @@ class NativeSmbAvioHandler(
                     val next = genCounter.incrementAndGet()
                     try {
                         nativeCancelSession(sessionKey)
-                    } catch (_: Throwable) {}
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "nativeCancelSession failed ($sessionKey): ${e.message}")
+                    }
                     next
                 } else {
                     val cur = genCounter.get()
@@ -580,7 +662,9 @@ class NativeSmbAvioHandler(
                         .incrementAndGet()
                     try {
                         nativeCancelSession(sessionKey)
-                    } catch (_: Throwable) {}
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "nativeCancelSession failed ($sessionKey): ${e.message}")
+                    }
                 }
                 result.success(null)
             }
@@ -591,7 +675,9 @@ class NativeSmbAvioHandler(
                     decodePool.execute {
                         try {
                             nativeReleaseSession(sessionKey)
-                        } catch (_: Throwable) {}
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "nativeReleaseSession failed ($sessionKey): ${e.message}")
+                        }
                     }
                 }
                 result.success(null)
@@ -989,14 +1075,18 @@ class NativeSmbAvioHandler(
             nativeZipSources.values.forEach { source ->
                 try {
                     nativeReleaseRangeFile(source.serverId, source.smbPath)
-                } catch (_: Throwable) {}
+                } catch (e: Throwable) {
+                    Log.w(TAG, "nativeReleaseRangeFile failed (${source.smbPath}): ${e.message}")
+                }
             }
         }
         nativeZipSources.clear()
         if (nativeLibLoaded) {
             try {
                 nativeReleaseAllSessions()
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {
+                Log.w(TAG, "nativeReleaseAllSessions failed: ${e.message}")
+            }
         }
         decodePool.shutdown()
         diskPool.shutdown()

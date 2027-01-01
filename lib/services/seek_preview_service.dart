@@ -110,7 +110,7 @@ Map<String, dynamic>? _encodeSpriteSheetInIsolate(Map<String, dynamic> req) {
     slots.add(idx);
   }
 
-  final jpeg = Uint8List.fromList(img.encodeJpg(sheet, quality: quality));
+  final jpeg = img.encodeJpg(sheet, quality: quality);
   return {
     'jpeg': jpeg,
     'cols': cols,
@@ -156,7 +156,7 @@ Map<int, Uint8List> _decodeSpriteSheetInIsolate(Map<String, dynamic> req) {
     final y = row * tileH;
     if (x + tileW > sheet.width || y + tileH > sheet.height) continue;
     final tile = img.copyCrop(sheet, x: x, y: y, width: tileW, height: tileH);
-    final jpg = Uint8List.fromList(img.encodeJpg(tile, quality: 85));
+    final jpg = img.encodeJpg(tile, quality: 85);
     if (jpg.length > 300) {
       result[idx] = jpg;
     }

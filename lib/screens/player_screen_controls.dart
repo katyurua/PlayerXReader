@@ -86,6 +86,33 @@ extension _PlayerScreenControls on _PlayerScreenState {
     }
   }
 
+  Future<void> _applySubtitleAppearance({bool? isLandscape}) async {
+    final landscape = isLandscape ?? _isLandscape;
+    final props = _playbackSettings.buildMpvSubtitleProps(isLandscape: landscape);
+    try {
+      await _player.setProperties(props);
+      AppLogger.instance.log(
+        'PLAYER',
+        '应用字幕设置 (${landscape ? "横屏" : "竖屏"}): $props',
+      );
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '应用字幕设置失败: $e');
+    }
+  }
+
+  Future<void> _applyNightAudioMode(NightAudioMode mode) async {
+    final af = PlaybackSettings.afForNightAudioMode(mode);
+    try {
+      await _player.setProperty('af', af);
+      AppLogger.instance.log(
+        'PLAYER',
+        '应用夜间音频模式: ${mode.name} (af=${af.isEmpty ? "empty" : af})',
+      );
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '应用夜间音频模式失败: $e');
+    }
+  }
+
   Future<void> _applySubtitleDelay(double delaySec, {bool persist = true}) async {
     final rounded = (delaySec * 10).round() / 10.0;
     if (mounted) {
@@ -94,8 +121,7 @@ extension _PlayerScreenControls on _PlayerScreenState {
       _subtitleDelaySec = rounded;
     }
     try {
-      await (_player.platform as NativePlayer)
-          .setProperty('sub-delay', rounded.toStringAsFixed(3));
+      await _player.setProperty('sub-delay', rounded.toStringAsFixed(3));
       AppLogger.instance.log(
         'PLAYER',
         '设置字幕时间轴偏移: ${_currentItem.name} -> ${rounded.toStringAsFixed(1)}s',
@@ -197,7 +223,7 @@ extension _PlayerScreenControls on _PlayerScreenState {
 
   Future<void> _toggleOrientation() async {
     _isLandscape = !_isLandscape;
-    await AppDatabase.instance.setKv('player_landscape_v1', _isLandscape.toString());
+    unawaited(AppDatabase.instance.setKv('player_landscape_v1', _isLandscape.toString()));
     if (_isLandscape) {
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
@@ -208,7 +234,14 @@ extension _PlayerScreenControls on _PlayerScreenState {
         DeviceOrientation.portraitUp,
       ]);
     }
-    AppLogger.instance.log('PLAYER', '切换屏幕方向: ${_isLandscape ? "横屏" : "竖屏"}');
+    final subScale = _isLandscape
+        ? _playbackSettings.subtitleScaleLandscape
+        : _playbackSettings.subtitleScalePortrait;
+    unawaited(_player.setProperty('sub-scale', subScale.toStringAsFixed(2)));
+    AppLogger.instance.log(
+      'PLAYER',
+      '切换屏幕方向: ${_isLandscape ? "横屏" : "竖屏"} (sub-scale=${subScale.toStringAsFixed(2)})',
+    );
     _resetHideTimer();
   }
 
@@ -222,6 +255,16 @@ extension _PlayerScreenControls on _PlayerScreenState {
         _boxFit = BoxFit.contain;
       }
     });
+    if (_boxFit == BoxFit.contain) {
+      unawaited(_player.setProperty('keepaspect', 'yes'));
+      unawaited(_player.setProperty('panscan', '0.0'));
+    } else if (_boxFit == BoxFit.cover) {
+      unawaited(_player.setProperty('keepaspect', 'yes'));
+      unawaited(_player.setProperty('panscan', '1.0'));
+    } else {
+      unawaited(_player.setProperty('keepaspect', 'no'));
+      unawaited(_player.setProperty('panscan', '0.0'));
+    }
     _resetHideTimer();
   }
 
@@ -259,57 +302,54 @@ extension _PlayerScreenControls on _PlayerScreenState {
         _currentItem.isVideo &&
         (flushOnReset || prevRate >= 2.5 || prevRate < 1.0);
 
-    if (_player.platform is NativePlayer) {
-      final native = _player.platform as NativePlayer;
-      final speedStr = rate.toStringAsFixed(2);
-      try {
-        if (rate < 2.5) {
-          await native.setProperty('vd-lavc-skipframe', skipFrame);
-          await native.setProperty('framedrop', frameDrop);
-        }
-        await native.setProperty('speed', speedStr);
-        await _player.setRate(rate);
-        if (rate >= 2.5) {
-          await native.setProperty('vd-lavc-skipframe', skipFrame);
-          await native.setProperty('framedrop', frameDrop);
-        }
+    try {
+      // Immediately send setRate first to eliminate latency/hitch when long-pressing
+      // into 1.5x/2.0x. Only send decoder skipframe/framedrop properties when they
+      // actually change, avoiding redundant synchronous JNI/workerExecutor stalls.
+      await _player.setRate(rate);
+      if (skipFrame != _lastSkipFrame) {
+        _lastSkipFrame = skipFrame;
+        await _player.setProperty('vd-lavc-skipframe', skipFrame);
+      }
+      if (frameDrop != _lastFrameDrop) {
+        _lastFrameDrop = frameDrop;
+        await _player.setProperty('framedrop', frameDrop);
+      }
 
-        // 从高倍速（如 8x 开启非关键帧跳过）或低倍速切回 1x 时，
-        // 冲刷解码器/音频输出缓冲并重置 A/V 时钟同步，防止残留高倍速队列导致无法恢复 1x。
-        if (needPipelineFlush && mounted) {
-          final wasPlaying = _isPlaying;
-          final curPos = _player.state.position;
-          if (wasPlaying) {
-            await _player.pause();
-          }
-          await native.setProperty('vd-lavc-skipframe', 'default');
-          await native.setProperty('framedrop', 'vo');
-          await native.setProperty('speed', '1.00');
-          await _player.setRate(1.0);
-          if (curPos > Duration.zero) {
-            await _player.seek(curPos);
-          }
-          if (wasPlaying && mounted) {
-            await _player.play();
-          }
+      // 从高倍速（如 8x 开启非关键帧跳过）或低倍速切回 1x 时，
+      // 冲刷解码器/音频输出缓冲并重置 A/V 时钟同步，防止残留高倍速队列导致无法恢复 1x。
+      String actualStr = rate.toString();
+      if (needPipelineFlush && mounted) {
+        final wasPlaying = _isPlaying;
+        final curPos = _player.state.position;
+        if (wasPlaying) {
+          await _player.pause();
         }
-
-        final actualStr = await native.getProperty('speed');
+        _lastSkipFrame = 'default';
+        _lastFrameDrop = 'vo';
+        await _player.setProperty('vd-lavc-skipframe', 'default');
+        await _player.setProperty('framedrop', 'vo');
+        await _player.setRate(1.0);
+        if (curPos > Duration.zero) {
+          await _player.seek(curPos);
+        }
+        if (wasPlaying && mounted) {
+          await _player.play();
+        }
+        actualStr = await _player.getProperty('speed');
         final actual = double.tryParse(actualStr.trim());
         if (actual == null || (actual - rate).abs() > 0.02) {
-          await native.setProperty('speed', speedStr);
           await _player.setRate(rate);
         }
-        AppLogger.instance.log(
-          'PLAYER',
-          '设置倍速 ${formatPlaybackSpeed(rate)} (prev=${formatPlaybackSpeed(prevRate)}, actual=$actualStr, flush=$needPipelineFlush) -> 跳帧策略: $skipFrame ($frameDrop)',
-        );
-      } catch (e) {
-        await _player.setRate(rate);
-        AppLogger.instance.log('PLAYER', '设置倍速异常回退 setRate($rate): $e');
       }
-    } else {
+
+      AppLogger.instance.log(
+        'PLAYER',
+        '设置倍速 ${formatPlaybackSpeed(rate)} (prev=${formatPlaybackSpeed(prevRate)}, actual=$actualStr, flush=$needPipelineFlush) -> 跳帧策略: $skipFrame ($frameDrop)',
+      );
+    } catch (e) {
       await _player.setRate(rate);
+      AppLogger.instance.log('PLAYER', '设置倍速异常回退 setRate($rate): $e');
     }
   }
 
@@ -321,39 +361,36 @@ extension _PlayerScreenControls on _PlayerScreenState {
     await AppDatabase.instance.setKv('player_hwdec_v1', next.toString());
 
     String actualHwdec = '-';
-    if (_player.platform is NativePlayer) {
-      final native = _player.platform as NativePlayer;
-      try {
-        await native.setProperty('hwdec', targetHwdec);
-        await Future.delayed(const Duration(milliseconds: 200));
-        actualHwdec = await native.getProperty('hwdec-current');
-        // 若运行中直接改 hwdec 未能触发解码器重建，则从当前进度无缝重载以生效
-        final needReopen = next
-            ? (actualHwdec == 'no' || actualHwdec.isEmpty)
-            : (actualHwdec != 'no' && actualHwdec.isNotEmpty);
-        if (needReopen && mounted) {
-          final resumePos = _position;
-          final item = _currentItem;
-          final uri = item.sourceType == MediaSourceType.local
-              ? item.path
-              : SmbStreamProxy.instance.buildUrl(
-                  serverId: item.requireServerId(),
-                  smbPath: item.path,
-                  size: item.size,
-                  isWebDav: item.sourceType == MediaSourceType.webdav,
-                );
-          AppLogger.instance.log(
-            'PLAYER',
-            '解码器未热切换(hwdec-current=$actualHwdec)，从 ${resumePos.inMilliseconds}ms 重载以应用 $targetHwdec',
-          );
-          await _player.open(Media(uri, start: resumePos));
-          await _applyPlaybackRate(_speed);
-          await Future.delayed(const Duration(milliseconds: 350));
-          actualHwdec = await native.getProperty('hwdec-current');
-        }
-      } catch (e) {
-        AppLogger.instance.log('PLAYER', '捕获异常(L1056): $e');
+    try {
+      await _player.setProperty('hwdec', targetHwdec);
+      await Future.delayed(const Duration(milliseconds: 200));
+      actualHwdec = await _player.getProperty('hwdec-current');
+      // 若运行中直接改 hwdec 未能触发解码器重建，则从当前进度无缝重载以生效
+      final needReopen = next
+          ? (actualHwdec == 'no' || actualHwdec.isEmpty)
+          : (actualHwdec != 'no' && actualHwdec.isNotEmpty);
+      if (needReopen && mounted) {
+        final resumePos = _position;
+        final item = _currentItem;
+        final uri = item.sourceType == MediaSourceType.local
+            ? item.path
+            : SmbStreamProxy.instance.buildUrl(
+                serverId: item.requireServerId(),
+                smbPath: item.path,
+                size: item.size,
+                isWebDav: item.sourceType == MediaSourceType.webdav,
+              );
+        AppLogger.instance.log(
+          'PLAYER',
+          '解码器未热切换(hwdec-current=$actualHwdec)，从 ${resumePos.inMilliseconds}ms 重载以应用 $targetHwdec',
+        );
+        await _player.open(MpvMedia(uri, start: resumePos));
+        await _applyPlaybackRate(_speed);
+        await Future.delayed(const Duration(milliseconds: 350));
+        actualHwdec = await _player.getProperty('hwdec-current');
       }
+    } catch (e) {
+      AppLogger.instance.log('PLAYER', '捕获异常(L1056): $e');
     }
     AppLogger.instance.log(
       'PLAYER',

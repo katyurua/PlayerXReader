@@ -108,8 +108,10 @@ extension _BrowserScreenActions on _BrowserScreenState {
       final playlist = _items.where((e) => e.isPlayableMedia).toList();
       final idx = playlist.indexWhere((e) => e.path == item.path);
       await Navigator.of(context, rootNavigator: true).push(
-        MaterialPageRoute(
-          builder: (_) => PlayerScreen(
+        PageRouteBuilder(
+          transitionDuration: const Duration(milliseconds: 150),
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, __, ___) => PlayerScreen(
             playlist: playlist,
             initialIndex: idx >= 0 ? idx : 0,
             directoryItems: _items,
@@ -117,6 +119,8 @@ extension _BrowserScreenActions on _BrowserScreenState {
             dirPath: _currentPath,
             smbServer: _activeSmbServer,
           ),
+          transitionsBuilder: (_, animation, __, child) =>
+              FadeTransition(opacity: animation, child: child),
         ),
       );
     }

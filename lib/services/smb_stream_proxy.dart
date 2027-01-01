@@ -240,7 +240,9 @@ class SmbStreamProxy {
           webDavConfig: webDavConfig,
         );
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('SMB_STREAM_PROXY', '捕获异常(L243): $e');
+    }
   }
 
   Future<void> _prewarmMp4(

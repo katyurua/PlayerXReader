@@ -37,22 +37,33 @@ class MainActivity : FlutterActivity() {
     private var nativeHttpProxyHandler: NativeHttpProxyHandler? = null
     private var media3AudioHandler: Media3AudioHandler? = null
     private var musicCacheNativeHandler: MusicCacheNativeHandler? = null
+    private var mpvPlayerHandler: MpvPlayerHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        nativeSmbAvioHandler = NativeSmbAvioHandler(
+        val smbHandler = NativeSmbAvioHandler(
             applicationContext,
             flutterEngine.dartExecutor.binaryMessenger,
         )
+        nativeSmbAvioHandler = smbHandler
         comicDownscaleHandler = ComicDownscaleHandler(flutterEngine.dartExecutor.binaryMessenger)
         musicCacheNativeHandler = MusicCacheNativeHandler(flutterEngine.dartExecutor.binaryMessenger)
         nativeHttpProxyHandler = NativeHttpProxyHandler(
             flutterEngine.dartExecutor.binaryMessenger,
-            nativeSmbAvioHandler!!,
+            smbHandler,
         )
         media3AudioHandler = Media3AudioHandler(
             applicationContext,
             flutterEngine.dartExecutor.binaryMessenger,
+        )
+        val mpvHandler = MpvPlayerHandler(
+            applicationContext,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
+        mpvPlayerHandler = mpvHandler
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            MpvPlayerHandler.VIEW_TYPE,
+            MpvSurfaceViewFactory(mpvHandler),
         )
 
         val pChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PIP_CHANNEL)
@@ -270,14 +281,28 @@ class MainActivity : FlutterActivity() {
             val pending = pendingEqPickResult
             pendingEqPickResult = null
             if (pending == null) return
-            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
                 pending.success(null)
                 return
             }
-            val uri = data.data!!
             try {
-                val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                    it.readText()
+                val maxEqBytes = 2 * 1024 * 1024
+                val content = contentResolver.openInputStream(uri)?.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxEqBytes) {
+                            pending.error("FILE_TOO_LARGE", "EQ file exceeds 2 MB limit", null)
+                            return
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    out.toString(Charsets.UTF_8.name())
                 }
                 if (content == null) {
                     pending.error("READ_ERROR", "Unable to read selected file", null)
@@ -305,10 +330,16 @@ class MainActivity : FlutterActivity() {
             } catch (_: Throwable) {
             }
         }
+        mpvPlayerHandler?.dispose()
+        mpvPlayerHandler = null
         media3AudioHandler?.dispose()
         media3AudioHandler = null
         musicCacheNativeHandler?.dispose()
         musicCacheNativeHandler = null
+        comicDownscaleHandler?.dispose()
+        comicDownscaleHandler = null
+        nativeHttpProxyHandler?.dispose()
+        nativeHttpProxyHandler = null
         nativeSmbAvioHandler?.dispose()
         nativeSmbAvioHandler = null
         pipChannel?.setMethodCallHandler(null)

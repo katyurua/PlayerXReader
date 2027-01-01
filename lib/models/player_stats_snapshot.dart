@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:media_kit/media_kit.dart';
+import '../services/mpv_player.dart';
 
 /// 单行统计条目（标签 + 数值 + 可选高亮颜色）。
 class StatRow {
@@ -63,7 +63,7 @@ class PlayerStatsSnapshot {
 ///
 /// 采用 `Future.wait` 批量并发读取以降低平台通道往返延迟，避免串行阻塞。
 Future<PlayerStatsSnapshot> collectPlayerStats({
-  required Player player,
+  required MpvPlayer player,
   required String fallbackFileName,
   required double uiSpeed,
   required Duration position,
@@ -74,8 +74,7 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
   final st = player.state;
   final Map<String, String> p = {};
 
-  if (player.platform is NativePlayer) {
-    final np = player.platform as NativePlayer;
+  {
     const keys = <String>[
       // File & container
       'filename',
@@ -157,18 +156,13 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
       'current-tracks/sub/lang',
     ];
 
-    final entries = await Future.wait(
-      keys.map((k) async {
-        try {
-          final v = await np.getProperty(k);
-          return MapEntry(k, v.trim());
-        } catch (_) {
-          return MapEntry(k, '');
-        }
-      }),
-    );
-    for (final e in entries) {
-      p[e.key] = e.value;
+    try {
+      final batch = await player.getProperties(keys);
+      batch.forEach((k, v) {
+        p[k] = v.trim();
+      });
+    } catch (e) {
+      debugPrint('[PLAYER_STATS_SNAPSHOT] 捕获异常(L164): $e');
     }
   }
 
@@ -363,7 +357,11 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
       : (cacheDurRaw != null && cacheDurRaw < 4.0
           ? const Color(0xFFFFC857)
           : Colors.white);
+  final cacheTimeRaw = double.tryParse(val('demuxer-cache-time'));
   final cacheTime = fmtPositiveNum(val('demuxer-cache-time'), digits: 1, suffix: ' s');
+  final cacheBufferDur = (cacheTimeRaw != null && cacheTimeRaw >= 0)
+      ? Duration(milliseconds: (cacheTimeRaw * 1000).round())
+      : st.buffer;
   final cacheSpeed = fmtSpeedBytes(val('cache-speed'));
   final maxBytes = fmtBytes(val('demuxer-max-bytes'));
   final viaNetwork = val('demuxer-via-network');
@@ -524,7 +522,7 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
           StatRow('读取吞吐', '$cacheSpeed  ·  $cacheStateStr'),
           StatRow(
             '缓存进度',
-            '${formatDuration(st.buffer)}  (上限 $maxBytes)',
+            '${formatDuration(cacheBufferDur)}  (上限 $maxBytes)',
           ),
           StatRow(
             '网络流',

@@ -814,7 +814,7 @@
   "viewAllLicensesBtn": "View All Third-Party Licenses",
   "aboutVersion": "Version: {version}",
   "aboutSummary": "Lightweight Android local, SMB 2.0/3.0/3.1.1 & WebDAV media and comic player (dual-engine: libmpv for video, AndroidX Media3 for music).",
-  "aboutKernel": "Video: media_kit / libmpv; Music: AndroidX Media3 (ExoPlayer 1.11.2); SMB transport: Android NDK libsmb2; SMB frame extraction: FFmpeg custom AVIO.",
+  "aboutKernel": "Video: mpv-android / libmpv; Music: AndroidX Media3 (ExoPlayer 1.11.2); SMB transport: Android NDK libsmb2; SMB frame extraction: FFmpeg custom AVIO.",
   "@serverConnOk": {},
   "licensePrefix": "License: {lic}",
   "@licensePrefix": {

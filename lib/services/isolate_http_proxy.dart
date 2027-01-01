@@ -246,7 +246,10 @@ Future<void> _proxyIsolateMain(List<dynamic> args) async {
     } catch (_) {
       try {
         await req.response.close();
-      } catch (_) {}
+      } catch (e) {
+        // ignore: avoid_print
+        print('[ISOLATE_HTTP_PROXY] 捕获异常(L249): $e');
+      }
     }
   }, onError: (_) {});
 }

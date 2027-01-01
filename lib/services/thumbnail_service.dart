@@ -278,7 +278,9 @@ class ThumbnailService {
       if (await dir.exists()) {
         await dir.delete(recursive: true);
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('THUMBNAIL_SERVICE', '捕获异常(L281): $e');
+    }
   }
 
   Future<void> clearBrokenForItems(List<BrowserItem> items) async {

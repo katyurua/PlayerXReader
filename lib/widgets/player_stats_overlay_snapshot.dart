@@ -60,7 +60,7 @@ class PlayerStatsSnapshot {
 ///
 /// 采用 `Future.wait` 批量并发读取以降低平台通道往返延迟，避免串行阻塞。
 Future<PlayerStatsSnapshot> collectPlayerStats({
-  required Player player,
+  required MpvPlayer player,
   required String fallbackFileName,
   required double uiSpeed,
   required Duration position,
@@ -71,8 +71,7 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
   final st = player.state;
   final Map<String, String> p = {};
 
-  if (player.platform is NativePlayer) {
-    final np = player.platform as NativePlayer;
+  {
     const keys = <String>[
       // File & container
       'filename',
@@ -154,18 +153,14 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
       'current-tracks/sub/lang',
     ];
 
-    final entries = await Future.wait(
-      keys.map((k) async {
-        try {
-          final v = await np.getProperty(k);
-          return MapEntry(k, v.trim());
-        } catch (_) {
-          return MapEntry(k, '');
-        }
-      }),
-    );
-    for (final e in entries) {
-      p[e.key] = e.value;
+    try {
+      final batch = await player.getProperties(keys);
+      batch.forEach((k, v) {
+        p[k] = v.trim();
+      });
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PLAYER_STATS_OVERLAY_SNAPSHOT] 捕获异常(L161): $e');
     }
   }
 
@@ -360,7 +355,11 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
       : (cacheDurRaw != null && cacheDurRaw < 4.0
           ? const Color(0xFFFFC857)
           : Colors.white);
+  final cacheTimeRaw = double.tryParse(val('demuxer-cache-time'));
   final cacheTime = fmtPositiveNum(val('demuxer-cache-time'), digits: 1, suffix: ' s');
+  final cacheBufferDur = (cacheTimeRaw != null && cacheTimeRaw >= 0)
+      ? Duration(milliseconds: (cacheTimeRaw * 1000).round())
+      : st.buffer;
   final cacheSpeed = fmtSpeedBytes(val('cache-speed'));
   final maxBytes = fmtBytes(val('demuxer-max-bytes'));
   final viaNetwork = val('demuxer-via-network');
@@ -521,7 +520,7 @@ Future<PlayerStatsSnapshot> collectPlayerStats({
           _StatRow('读取吞吐', '$cacheSpeed  ·  $cacheStateStr'),
           _StatRow(
             '缓存进度',
-            '${formatDuration(st.buffer)}  (上限 $maxBytes)',
+            '${formatDuration(cacheBufferDur)}  (上限 $maxBytes)',
           ),
           _StatRow(
             '网络流',

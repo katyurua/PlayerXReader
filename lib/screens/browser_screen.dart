@@ -50,7 +50,9 @@ List<({String name, String path, bool isDir, int size, int modMs})> _scanLocalDi
         size: isDir ? 0 : stat.size,
         modMs: stat.modified.millisecondsSinceEpoch,
       ));
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[BROWSER_SCREEN] 捕获异常(L53): $e');
+    }
   }
   return out;
 }

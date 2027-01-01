@@ -128,7 +128,10 @@ extension _BrowserScreenData on _BrowserScreenState {
           }
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[BROWSER_SCREEN_DATA] 捕获异常(L131): $e');
+    }
 
     // 未有手动记忆时，按自动识别规则判断（优先模式 1，命中即止；否则判断模式 2）
     if (_browserSettings.autoAlbumKeywordEnabled) {
@@ -176,7 +179,10 @@ extension _BrowserScreenData on _BrowserScreenState {
         _sortConfig = cfg;
         return;
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[BROWSER_SCREEN_DATA] 捕获异常(L179): $e');
+    }
     _sortConfig = const _DirSortConfig();
   }
 
@@ -269,7 +275,10 @@ extension _BrowserScreenData on _BrowserScreenState {
           ),
         );
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[BROWSER_SCREEN_DATA] 捕获异常(L272): $e');
+    }
   }
 
   /// 判断列表项是否应高亮：

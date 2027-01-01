@@ -21,6 +21,8 @@ extension _MusicCacheTranscode on MusicCacheService {
     _activeHttpClients.add(client);
     final tmpFile = File('$outputPath.part');
     final sw = Stopwatch()..start();
+    IOSink? sink;
+    var sinkClosed = false;
     try {
       AppLogger.instance.log('MUSIC_CACHE', '开始下载远程文件: ${item.name} (${MusicCacheService.formatBytes(item.size)})');
       final req = await client.getUrl(Uri.parse(url));
@@ -29,19 +31,22 @@ extension _MusicCacheTranscode on MusicCacheService {
         AppLogger.instance.log('MUSIC_CACHE', '下载失败 HTTP ${resp.statusCode}: ${item.name}');
         return false;
       }
-      final sink = tmpFile.openWrite();
+      final outSink = tmpFile.openWrite();
+      sink = outSink;
       int received = 0;
       await for (final chunk in resp) {
         if (_cancelRequested) {
-          await sink.close();
+          sinkClosed = true;
+          await outSink.close();
           if (await tmpFile.exists()) await tmpFile.delete();
           return false;
         }
-        sink.add(chunk);
+        outSink.add(chunk);
         received += chunk.length;
       }
-      await sink.flush();
-      await sink.close();
+      await outSink.flush();
+      sinkClosed = true;
+      await outSink.close();
       final outFile = File(outputPath);
       if (await outFile.exists()) await outFile.delete();
       await tmpFile.rename(outFile.path);
@@ -62,6 +67,13 @@ extension _MusicCacheTranscode on MusicCacheService {
       }
       return false;
     } finally {
+      if (sink != null && !sinkClosed) {
+        try {
+          await sink.close();
+        } catch (e) {
+          AppLogger.instance.log('MUSIC_CACHE', '关闭下载文件流失败 ${item.name}: $e');
+        }
+      }
       _activeHttpClients.remove(client);
       try {
         client.close();

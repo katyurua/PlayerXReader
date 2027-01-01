@@ -554,8 +554,8 @@ class ComicDownscaleService {
         }
       }
       final outBytes = usePng
-          ? Uint8List.fromList(img.encodePng(resized))
-          : Uint8List.fromList(img.encodeJpg(resized, quality: quality));
+          ? img.encodePng(resized)
+          : img.encodeJpg(resized, quality: quality);
       return (
         bytes: outBytes,
         srcW: srcW,

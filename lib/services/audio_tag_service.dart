@@ -203,37 +203,37 @@ class AudioTagService {
 
     while (pos + 10 <= limit) {
       if (buf[pos] == 0) break;
-      final frameId = ascii.decode(buf.sublist(pos, pos + 4), allowInvalid: true);
+      final frameId = ascii.decode(Uint8List.sublistView(buf, pos, pos + 4), allowInvalid: true);
       final frameSize = version == 4
           ? _readSyncSafeInt(buf, pos + 4)
           : _readUint32BE(buf, pos + 4);
       pos += 10;
       if (frameSize <= 0 || pos + frameSize > limit) break;
-      final payload = buf.sublist(pos, pos + frameSize);
+      final payload = Uint8List.sublistView(buf, pos, pos + frameSize);
       pos += frameSize;
       if (payload.length <= 1) continue;
 
       switch (frameId) {
         case 'TIT2':
-          title ??= _cleanText(_decodeId3String(payload.sublist(1), payload[0]));
+          title ??= _cleanText(_decodeId3String(Uint8List.sublistView(payload, 1), payload[0]));
           break;
         case 'TPE1':
-          artist ??= _cleanText(_decodeId3String(payload.sublist(1), payload[0]));
+          artist ??= _cleanText(_decodeId3String(Uint8List.sublistView(payload, 1), payload[0]));
           break;
         case 'TALB':
-          album ??= _cleanText(_decodeId3String(payload.sublist(1), payload[0]));
+          album ??= _cleanText(_decodeId3String(Uint8List.sublistView(payload, 1), payload[0]));
           break;
         case 'TPE2':
           albumArtist ??=
-              _cleanText(_decodeId3String(payload.sublist(1), payload[0]));
+              _cleanText(_decodeId3String(Uint8List.sublistView(payload, 1), payload[0]));
           break;
         case 'TRCK':
           trackNumber ??=
-              _parseTrackNumber(_decodeId3String(payload.sublist(1), payload[0]));
+              _parseTrackNumber(_decodeId3String(Uint8List.sublistView(payload, 1), payload[0]));
           break;
         case 'TDRC':
         case 'TYER':
-          year ??= _cleanText(_decodeId3String(payload.sublist(1), payload[0]));
+          year ??= _cleanText(_decodeId3String(Uint8List.sublistView(payload, 1), payload[0]));
           break;
       }
       if (title != null &&
@@ -276,7 +276,7 @@ class AudioTagService {
       pos += 4;
       if (blockType == 4 && blockLen > 0 && blockLen <= _maxTagReadBytes) {
         final data = pos + blockLen <= head.length
-            ? head.sublist(pos, pos + blockLen)
+            ? Uint8List.sublistView(head, pos, pos + blockLen)
             : await readRange(pos, blockLen);
         if (data.length >= 8) {
           int c = 0;
@@ -290,7 +290,7 @@ class AudioTagService {
               c += 4;
               if (len < 0 || c + len > data.length) break;
               final entry =
-                  utf8.decode(data.sublist(c, c + len), allowMalformed: true);
+                  utf8.decode(Uint8List.sublistView(data, c, c + len), allowMalformed: true);
               c += len;
               final eq = entry.indexOf('=');
               if (eq <= 0) continue;
@@ -383,7 +383,7 @@ class AudioTagService {
     while (pos + 8 <= buf.length) {
       final size = _readUint32BE(buf, pos);
       if (size < 8 || pos + size > buf.length) break;
-      final type = latin1.decode(buf.sublist(pos + 4, pos + 8));
+      final type = latin1.decode(Uint8List.sublistView(buf, pos + 4, pos + 8));
       final itemEnd = pos + size;
 
       // 在 item box 内查找 data 子 box
@@ -391,9 +391,9 @@ class AudioTagService {
       while (sub + 16 <= itemEnd) {
         final subSize = _readUint32BE(buf, sub);
         if (subSize < 16 || sub + subSize > itemEnd) break;
-        final subType = latin1.decode(buf.sublist(sub + 4, sub + 8));
+        final subType = latin1.decode(Uint8List.sublistView(buf, sub + 4, sub + 8));
         if (subType == 'data') {
-          final valueBytes = buf.sublist(sub + 16, sub + subSize);
+          final valueBytes = Uint8List.sublistView(buf, sub + 16, sub + subSize);
           switch (type) {
             case '\u00A9nam':
               title ??= _cleanText(utf8.decode(valueBytes, allowMalformed: true));
@@ -448,7 +448,7 @@ class AudioTagService {
       final hdr = await readRange(pos, math.min(16, end - pos));
       if (hdr.length < 8) return null;
       int boxSize = _readUint32BE(hdr, 0);
-      final type = latin1.decode(hdr.sublist(4, 8));
+      final type = latin1.decode(Uint8List.sublistView(hdr, 4, 8));
       int headerLen = 8;
       if (boxSize == 1) {
         if (hdr.length < 16) return null;
@@ -486,10 +486,10 @@ class AudioTagService {
     if (enc == 3) return utf8.decode(bytes, allowMalformed: true);
     if (enc == 1) {
       if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
-        return _decodeUtf16(bytes.sublist(2), littleEndian: false);
+        return _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: false);
       }
       if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
-        return _decodeUtf16(bytes.sublist(2), littleEndian: true);
+        return _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: true);
       }
       return _decodeUtf16(bytes, littleEndian: true);
     }

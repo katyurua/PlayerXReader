@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:media_kit/media_kit.dart';
+import '../services/mpv_player.dart';
 import '../l10n/l10n_ext.dart';
 import '../models/browser_item.dart';
 import '../models/smb_server.dart';
@@ -185,7 +185,7 @@ Widget _buildCompactTrackRow({
 /// - 选中后实时生效并通过 [MediaHistoryService] 持久化记忆，下次打开自动恢复。
 Future<void> showPlayerTracksSheet({
   required BuildContext context,
-  required Player player,
+  required MpvPlayer player,
   required BrowserItem currentItem,
   List<BrowserItem> externalSubtitles = const [],
   String? activeExternalSubKey,

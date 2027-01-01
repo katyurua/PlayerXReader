@@ -170,7 +170,9 @@ extension _SmbStreamProxyHttp on SmbStreamProxy {
     } catch (_) {
       try {
         await req.response.close();
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('SMB_STREAM_PROXY_HTTP', '捕获异常(L173): $e');
+      }
     }
   }
 

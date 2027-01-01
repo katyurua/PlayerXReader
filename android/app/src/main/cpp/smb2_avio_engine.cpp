@@ -1211,9 +1211,12 @@ KeyframeResult Smb2AvioEngine::extract_keyframe_into(
     std::lock_guard<std::mutex> io_lock(s->io_mu);
     {
         std::lock_guard<std::mutex> lock(session_mu_);
-        if (effective_gen < session_generations_[session_key].load()) {
+        auto git = session_generations_.find(session_key);
+        if (git == session_generations_.end()
+            || effective_gen < git->second.load()
+            || s->cancel_flag.load(std::memory_order_relaxed)) {
             res.cancelled = true;
-            res.error = "Superseded by newer seek request";
+            res.error = "Superseded or released seek session";
             res.elapsed_ms = now_ms() - t0;
             return res;
         }

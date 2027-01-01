@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:media_kit/media_kit.dart';
+import '../services/mpv_player.dart';
 
 
 part 'player_stats_overlay_snapshot.dart';

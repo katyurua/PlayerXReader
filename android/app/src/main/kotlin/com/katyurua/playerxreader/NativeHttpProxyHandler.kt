@@ -17,13 +17,18 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
@@ -55,7 +60,23 @@ class NativeHttpProxyHandler(
 
     private val channel = MethodChannel(messenger, CHANNEL)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val workerPool = Executors.newCachedThreadPool()
+    // High-throughput bounded pool: keeps warm core workers alive for zero-latency
+    // Range/thumbnail bursts, scales immediately via SynchronousQueue up to maxThreads
+    // without queuing stalls, and bounds OS thread count to prevent OOM under load.
+    private val workerThreadId = AtomicInteger(1)
+    private val workerPool = ThreadPoolExecutor(
+        maxOf(12, Runtime.getRuntime().availableProcessors() * 2),
+        minOf(64, maxOf(48, Runtime.getRuntime().availableProcessors() * 8)),
+        30L,
+        TimeUnit.SECONDS,
+        SynchronousQueue(),
+        ThreadFactory { r ->
+            Thread(r, "pxr-proxy-worker-${workerThreadId.getAndIncrement()}").apply {
+                isDaemon = true
+            }
+        },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
     private val webDavConfigs = ConcurrentHashMap<String, WebDavInfo>()
     private val threadDirectSliceBuf = ThreadLocal.withInitial {
         ByteBuffer.allocateDirect(512 * 1024)
@@ -114,7 +135,25 @@ class NativeHttpProxyHandler(
             while (!ss.isClosed) {
                 try {
                     val client = ss.accept()
-                    workerPool.execute { handleClient(client) }
+                    try {
+                        workerPool.execute { handleClient(client) }
+                    } catch (e: RejectedExecutionException) {
+                        Log.w("NativeHttpProxy", "Proxy workerPool saturated (max=${workerPool.maximumPoolSize}), rejecting client with 503: ${e.message}")
+                        try {
+                            client.getOutputStream().write(
+                                "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".toByteArray()
+                            )
+                            client.getOutputStream().flush()
+                        } catch (ioErr: Throwable) {
+                            Log.d("NativeHttpProxy", "Failed to write 503 response: ${ioErr.message}")
+                        } finally {
+                            try {
+                                client.close()
+                            } catch (closeErr: Throwable) {
+                                Log.d("NativeHttpProxy", "Failed to close rejected client socket: ${closeErr.message}")
+                            }
+                        }
+                    }
                 } catch (_: Throwable) {
                     break
                 }
@@ -129,9 +168,17 @@ class NativeHttpProxyHandler(
     private fun stop() {
         try {
             serverSocket?.close()
-        } catch (_: Throwable) {}
+        } catch (e: Throwable) {
+            Log.w("NativeHttpProxy", "Failed to close serverSocket: ${e.message}")
+        }
         serverSocket = null
         listenPort = 0
+    }
+
+    fun dispose() {
+        channel.setMethodCallHandler(null)
+        stop()
+        workerPool.shutdownNow()
     }
 
     private fun handleClient(socket: Socket) {
@@ -186,6 +233,32 @@ class NativeHttpProxyHandler(
                         val token = query["token"] ?: ""
                         val pageIndex = query["idx"]?.toIntOrNull() ?: -1
                         if (token.isNotEmpty() && pageIndex >= 0) {
+                            val directPage = nativeSmbAvioHandler.readNativeZipPageDirect(token, pageIndex)
+                            val directBuf = directPage?.buffer
+                            if (directPage?.ok == true && directBuf != null && directPage.length > 0) {
+                                val headLen = minOf(16, directPage.length)
+                                val head = ByteArray(headLen)
+                                directBuf.mark()
+                                directBuf.get(head, 0, headLen)
+                                directBuf.reset()
+                                val connVal = if (keepAlive) "keep-alive" else "close"
+                                val hdr = "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: ${detectImageMime(head)}\r\n" +
+                                    "Content-Length: ${directPage.length}\r\n" +
+                                    "Connection: $connVal\r\n\r\n"
+                                out.write(hdr.toByteArray())
+                                val chunk = ByteArray(64 * 1024)
+                                var remaining = directPage.length
+                                while (remaining > 0) {
+                                    val toRead = minOf(remaining, chunk.size)
+                                    directBuf.get(chunk, 0, toRead)
+                                    out.write(chunk, 0, toRead)
+                                    remaining -= toRead
+                                }
+                                out.flush()
+                                if (!keepAlive) break
+                                continue
+                            }
                             val nativePage = nativeSmbAvioHandler.readNativeZipPage(token, pageIndex)
                             if (nativePage?.ok == true && nativePage.bytes.isNotEmpty()) {
                                 writeSimpleResponse(out, 200, detectImageMime(nativePage.bytes), nativePage.bytes, keepAlive)
@@ -399,11 +472,14 @@ class NativeHttpProxyHandler(
                 out.flush()
                 if (!keepAlive) break
             }
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            Log.d("NativeHttpProxy", "Client connection closed/error: ${e.message}")
         } finally {
             try {
                 socket.close()
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {
+                Log.d("NativeHttpProxy", "Failed to close client socket: ${e.message}")
+            }
         }
     }
 
@@ -507,7 +583,19 @@ class NativeHttpProxyHandler(
     }
 
     private fun buildWebDavUrl(base: String, path: String): String {
-        if (path.startsWith("http://") || path.startsWith("https://")) return path
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+            val baseUri = URI(base)
+            val targetUri = URI(path)
+            val basePort = if (baseUri.port != -1) baseUri.port else if (baseUri.scheme.equals("https", true)) 443 else 80
+            val targetPort = if (targetUri.port != -1) targetUri.port else if (targetUri.scheme.equals("https", true)) 443 else 80
+            if (!baseUri.scheme.equals(targetUri.scheme, ignoreCase = true) ||
+                !baseUri.host.equals(targetUri.host, ignoreCase = true) ||
+                basePort != targetPort
+            ) {
+                throw SecurityException("Rejected cross-origin WebDAV proxy URL: host=${targetUri.host}")
+            }
+            return path
+        }
         val b = base.trimEnd('/')
         val p = if (path.startsWith("/")) path else "/$path"
         return b + p

@@ -7,6 +7,11 @@ enum SeekPreviewQuality { accurate, balanced, performance }
 
 enum AudioLoudnessMode { off, track, album }
 
+enum SubtitleScaleMode { video, fixed, window }
+
+/// 夜间音频模式（动态范围压缩 DRC，抑制爆炸声等大动态峰值）。
+enum NightAudioMode { off, normal, strong, test }
+
 class PlaybackSettings {
   static const _prefsKey = 'playback_settings_v2';
   static const List<int> bufferSizeOptionsMb = [
@@ -54,6 +59,20 @@ class PlaybackSettings {
   final bool lyricsCenterAlign;
   final bool audioShowLyrics;
 
+  // 字幕样式与缩放设置
+  final SubtitleScaleMode subtitleScaleMode;
+  final double subtitleFontSize;
+  final double subtitleScaleLandscape;
+  final double subtitleScalePortrait;
+  final int subtitlePos;
+  final bool subtitleBold;
+  final double subtitleBorderSize;
+  final bool subtitleUseMargins;
+
+  // 夜间音频模式（DRC 动态范围压缩）
+  final NightAudioMode nightAudioMode;
+  final bool fastRenderMode;
+
   const PlaybackSettings({
     this.cacheSeconds = 15,
     this.bufferSizeMb = 1024,
@@ -84,6 +103,16 @@ class PlaybackSettings {
     this.lyricsLineSpacing = 10.0,
     this.lyricsCenterAlign = false,
     this.audioShowLyrics = true,
+    this.subtitleScaleMode = SubtitleScaleMode.video,
+    this.subtitleFontSize = 38.0,
+    this.subtitleScaleLandscape = 1.0,
+    this.subtitleScalePortrait = 1.0,
+    this.subtitlePos = 100,
+    this.subtitleBold = false,
+    this.subtitleBorderSize = 1.6,
+    this.subtitleUseMargins = false,
+    this.nightAudioMode = NightAudioMode.off,
+    this.fastRenderMode = false,
   });
 
   PlaybackSettings copyWith({
@@ -116,6 +145,16 @@ class PlaybackSettings {
     double? lyricsLineSpacing,
     bool? lyricsCenterAlign,
     bool? audioShowLyrics,
+    SubtitleScaleMode? subtitleScaleMode,
+    double? subtitleFontSize,
+    double? subtitleScaleLandscape,
+    double? subtitleScalePortrait,
+    int? subtitlePos,
+    bool? subtitleBold,
+    double? subtitleBorderSize,
+    bool? subtitleUseMargins,
+    NightAudioMode? nightAudioMode,
+    bool? fastRenderMode,
   }) {
     return PlaybackSettings(
       cacheSeconds: cacheSeconds ?? this.cacheSeconds,
@@ -158,6 +197,20 @@ class PlaybackSettings {
           (lyricsLineSpacing ?? this.lyricsLineSpacing).clamp(2.0, 28.0),
       lyricsCenterAlign: lyricsCenterAlign ?? this.lyricsCenterAlign,
       audioShowLyrics: audioShowLyrics ?? this.audioShowLyrics,
+      subtitleScaleMode: subtitleScaleMode ?? this.subtitleScaleMode,
+      subtitleFontSize:
+          (subtitleFontSize ?? this.subtitleFontSize).clamp(20.0, 72.0),
+      subtitleScaleLandscape:
+          (subtitleScaleLandscape ?? this.subtitleScaleLandscape).clamp(0.5, 2.0),
+      subtitleScalePortrait:
+          (subtitleScalePortrait ?? this.subtitleScalePortrait).clamp(0.5, 2.0),
+      subtitlePos: (subtitlePos ?? this.subtitlePos).clamp(50, 100),
+      subtitleBold: subtitleBold ?? this.subtitleBold,
+      subtitleBorderSize:
+          (subtitleBorderSize ?? this.subtitleBorderSize).clamp(0.0, 5.0),
+      subtitleUseMargins: subtitleUseMargins ?? this.subtitleUseMargins,
+      nightAudioMode: nightAudioMode ?? this.nightAudioMode,
+      fastRenderMode: fastRenderMode ?? this.fastRenderMode,
     );
   }
 
@@ -191,6 +244,16 @@ class PlaybackSettings {
         'lyricsLineSpacing': lyricsLineSpacing,
         'lyricsCenterAlign': lyricsCenterAlign,
         'audioShowLyrics': audioShowLyrics,
+        'subtitleScaleMode': subtitleScaleMode.name,
+        'subtitleFontSize': subtitleFontSize,
+        'subtitleScaleLandscape': subtitleScaleLandscape,
+        'subtitleScalePortrait': subtitleScalePortrait,
+        'subtitlePos': subtitlePos,
+        'subtitleBold': subtitleBold,
+        'subtitleBorderSize': subtitleBorderSize,
+        'subtitleUseMargins': subtitleUseMargins,
+        'nightAudioMode': nightAudioMode.name,
+        'fastRenderMode': fastRenderMode,
       };
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
@@ -240,6 +303,28 @@ class PlaybackSettings {
       lyricsLineSpacing: ((json['lyricsLineSpacing'] as num?)?.toDouble() ?? 10.0).clamp(2.0, 28.0),
       lyricsCenterAlign: json['lyricsCenterAlign'] as bool? ?? false,
       audioShowLyrics: json['audioShowLyrics'] as bool? ?? true,
+      subtitleScaleMode: SubtitleScaleMode.values.firstWhere(
+        (m) => m.name == (json['subtitleScaleMode'] as String?),
+        orElse: () => SubtitleScaleMode.video,
+      ),
+      subtitleFontSize:
+          ((json['subtitleFontSize'] as num?)?.toDouble() ?? 38.0).clamp(20.0, 72.0),
+      subtitleScaleLandscape:
+          ((json['subtitleScaleLandscape'] as num?)?.toDouble() ?? 1.0)
+              .clamp(0.5, 2.0),
+      subtitleScalePortrait:
+          ((json['subtitleScalePortrait'] as num?)?.toDouble() ?? 1.0)
+              .clamp(0.5, 2.0),
+      subtitlePos: ((json['subtitlePos'] as num?)?.toInt() ?? 100).clamp(50, 100),
+      subtitleBold: json['subtitleBold'] as bool? ?? false,
+      subtitleBorderSize:
+          ((json['subtitleBorderSize'] as num?)?.toDouble() ?? 1.6).clamp(0.0, 5.0),
+      subtitleUseMargins: json['subtitleUseMargins'] as bool? ?? false,
+      nightAudioMode: NightAudioMode.values.firstWhere(
+        (e) => e.name == (json['nightAudioMode'] as String?),
+        orElse: () => NightAudioMode.off,
+      ),
+      fastRenderMode: json['fastRenderMode'] as bool? ?? false,
     );
   }
 
@@ -308,6 +393,88 @@ class PlaybackSettings {
       }
     }
     return false;
+  }
+
+  /// 根据当前方向生成 mpv 字幕相关属性键值对（单一真源，供播放器和自检共用）。
+  Map<String, String> buildMpvSubtitleProps({required bool isLandscape}) {
+    final String scaleByWindow;
+    final String scaleWithWindow;
+    final String assScaleWithWindow;
+    switch (subtitleScaleMode) {
+      case SubtitleScaleMode.video:
+        scaleByWindow = 'yes';
+        scaleWithWindow = 'no';
+        assScaleWithWindow = 'no';
+        break;
+      case SubtitleScaleMode.fixed:
+        scaleByWindow = 'no';
+        scaleWithWindow = 'no';
+        assScaleWithWindow = 'no';
+        break;
+      case SubtitleScaleMode.window:
+        scaleByWindow = 'yes';
+        scaleWithWindow = 'yes';
+        assScaleWithWindow = 'yes';
+        break;
+    }
+    final scale = isLandscape ? subtitleScaleLandscape : subtitleScalePortrait;
+    return <String, String>{
+      'sub-scale-by-window': scaleByWindow,
+      'sub-scale-with-window': scaleWithWindow,
+      'sub-ass-scale-with-window': assScaleWithWindow,
+      'sub-use-margins': subtitleUseMargins ? 'yes' : 'no',
+      'osd-scale-by-window': 'no',
+      'sub-font-size': subtitleFontSize.round().toString(),
+      'sub-scale': scale.toStringAsFixed(2),
+      'sub-pos': subtitlePos.toString(),
+      'sub-bold': subtitleBold ? 'yes' : 'no',
+      'sub-border-size': subtitleBorderSize.toStringAsFixed(1),
+    };
+  }
+
+  /// 夜间音频模式对应的 mpv `af` 滤镜链（使用 FFmpeg 通用线性幅值参数，兼容全版本 libavfilter）。
+  String get nightAudioAf => afForNightAudioMode(nightAudioMode);
+
+  static String afForNightAudioMode(NightAudioMode mode) {
+    switch (mode) {
+      case NightAudioMode.off:
+        return '';
+      case NightAudioMode.normal:
+        // -21dB(0.089) 阈值, 4:1 压缩, +2dB(1.26) 补偿，轻度压平大动态
+        return 'lavfi=[acompressor=threshold=0.089:ratio=4:attack=10:release=150:makeup=1.26:knee=4]';
+      case NightAudioMode.strong:
+        // -28dB(0.040) 阈值, 10:1 压缩, +4dB(1.58) 补偿 + -6dB(0.50) 峰值限幅
+        return 'lavfi=[acompressor=threshold=0.040:ratio=10:attack=5:release=120:makeup=1.58:knee=3,alimiter=limit=0.50:attack=2:release=50:level=disabled]';
+      case NightAudioMode.test:
+        // 测试档位：动态归一化 + 20:1 超强压缩 + -12dB(0.25) 硬限幅，一听便知是否生效
+        return 'lavfi=[dynaudnorm=f=75:g=5:p=0.9:m=15:r=0.9,acompressor=threshold=0.016:ratio=20:attack=2:release=60:makeup=2.0:knee=2,alimiter=limit=0.25:attack=1:release=30:level=disabled]';
+    }
+  }
+
+  static String labelForNightAudioMode(NightAudioMode mode) {
+    switch (mode) {
+      case NightAudioMode.off:
+        return '关闭';
+      case NightAudioMode.normal:
+        return '普通';
+      case NightAudioMode.strong:
+        return '强力';
+      case NightAudioMode.test:
+        return '测试（超强压缩）';
+    }
+  }
+
+  static String descForNightAudioMode(NightAudioMode mode) {
+    switch (mode) {
+      case NightAudioMode.off:
+        return '保留原始音频动态范围，不启用音频滤镜';
+      case NightAudioMode.normal:
+        return '轻度压制爆炸声/尖叫等峰值（4:1），保留自然听感';
+      case NightAudioMode.strong:
+        return '强力压缩大动态（10:1 + -6dB 限幅），适合深夜观影';
+      case NightAudioMode.test:
+        return '极端压缩（动态归一化 + 20:1 + -12dB 硬限幅），用于快速验证是否生效';
+    }
   }
 
   static PlaybackSettings? _cached;

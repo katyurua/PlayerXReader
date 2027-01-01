@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../models/playback_settings.dart';
 import '../../services/smb_stream_proxy.dart';
+import 'subtitle_settings_screen.dart';
 
 class PlaybackSettingsScreen extends StatefulWidget {
   const PlaybackSettingsScreen({super.key});
@@ -28,6 +29,41 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
         _settings = loaded;
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _pickNightAudioMode() async {
+    final chosen = await showModalBottomSheet<NightAudioMode>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                '夜间音频模式（动态压缩）',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const Divider(height: 1),
+            ...NightAudioMode.values.map(
+              (mode) => ListTile(
+                title: Text(PlaybackSettings.labelForNightAudioMode(mode)),
+                subtitle: Text(PlaybackSettings.descForNightAudioMode(mode)),
+                trailing: mode == _settings.nightAudioMode
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () => Navigator.pop(ctx, mode),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null) {
+      await _update(_settings.copyWith(nightAudioMode: chosen));
     }
   }
 
@@ -396,6 +432,49 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                             _settings.copyWith(preferredSubtitleLangs: v),
                           ),
                         ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.closed_caption_outlined),
+                        title: const Text('字幕设置'),
+                        subtitle: Text(
+                          '${_settings.subtitleScaleMode == SubtitleScaleMode.video ? "按视频" : _settings.subtitleScaleMode == SubtitleScaleMode.fixed ? "固定" : "按窗口"}'
+                          ' · 字号 ${_settings.subtitleFontSize.round()}'
+                          ' · 横 ${_settings.subtitleScaleLandscape.toStringAsFixed(2)}x'
+                          ' / 竖 ${_settings.subtitleScalePortrait.toStringAsFixed(2)}x',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const SubtitleSettingsScreen(),
+                            ),
+                          );
+                          if (mounted) await _load();
+                        },
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.nightlight_outlined),
+                        title: const Text('夜间音频模式'),
+                        subtitle: Text(
+                          PlaybackSettings.labelForNightAudioMode(
+                            _settings.nightAudioMode,
+                          ),
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _pickNightAudioMode,
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.speed_outlined),
+                        title: const Text('极速渲染模式'),
+                        subtitle: const Text(
+                          '使用 bilinear 缩放并关闭抖动，降低 4K60 或中低端 GPU 负载；重开视频生效',
+                        ),
+                        value: _settings.fastRenderMode,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(fastRenderMode: v)),
                       ),
                     ],
                   ),

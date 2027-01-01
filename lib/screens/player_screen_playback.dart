@@ -117,10 +117,18 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     }
     if (_isExiting || !mounted) return;
     ThumbnailService.instance.setPlaybackPaused(true);
-    final gs = await GestureSettings.load();
-    final ps = await PlaybackSettings.load(forceRefresh: true);
-    final savedHwdec = await AppDatabase.instance.getKv('player_hwdec_v1');
-    final savedLoop = await AppDatabase.instance.getKv('player_loop_mode_v1');
+    final initLoads = await Future.wait<dynamic>([
+      GestureSettings.load(),
+      PlaybackSettings.load(),
+      AppDatabase.instance.getKv('player_hwdec_v1'),
+      AppDatabase.instance.getKv('player_loop_mode_v1'),
+      MediaHistoryService.instance.getProgress(_currentItem.cacheKey),
+    ]);
+    final gs = initLoads[0] as GestureSettings;
+    final ps = initLoads[1] as PlaybackSettings;
+    final savedHwdec = initLoads[2] as String?;
+    final savedLoop = initLoads[3] as String?;
+    final initialProgress = initLoads[4] as MediaProgress;
     PlayLoopMode initLoop = PlayLoopMode.listLoop;
     if (savedLoop != null) {
       for (final m in PlayLoopMode.values) {
@@ -140,29 +148,40 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
       });
     }
     try {
-      await _controller.platform.future.timeout(const Duration(seconds: 3));
+      await _player.initialize(
+        hwdec: useHw ? _kHwdecZeroCopyOrder : 'no',
+        demuxerMaxBytes: ps.bufferSizeMb == 0 ? 0 : ps.bufferSizeMb * 1024 * 1024,
+      );
     } catch (e) {
       AppLogger.instance.log('PLAYER', '捕获异常(L379): $e');
     }
-    if (_player.platform is NativePlayer) {
-      final native = _player.platform as NativePlayer;
-      // Fast keyframe seek (<0.5s) instead of decoding intermediate frames.
-      await native.setProperty('hr-seek', 'no');
-      await native.setProperty('hwdec', useHw ? _kHwdecZeroCopyOrder : 'no');
-      // Larger audio output buffer (1.0s) to prevent underrun/stuttering under Android 10 background throttling.
-      await native.setProperty('audio-buffer', '1.0');
-      if (ps.bufferSizeMb == 0) {
-        await native.setProperty('cache', 'no');
-        await native.setProperty('demuxer-max-bytes', '0');
-      } else {
-        await native.setProperty('cache-secs', '${ps.cacheSeconds}');
-        await native.setProperty(
-          'demuxer-max-bytes',
-          '${ps.bufferSizeMb * 1024 * 1024}',
-        );
-      }
-    }
-    await _openCurrent();
+    // Batch all initial mpv properties into a single round-trip and lock acquisition.
+    final initProps = <String, String>{
+      'hr-seek': 'no',
+      'hwdec': useHw ? _kHwdecZeroCopyOrder : 'no',
+      'audio-buffer': '0.2',
+      'demuxer-seekable-cache': 'yes',
+      'cache-pause-wait': '0.1',
+      ...ps.buildMpvSubtitleProps(isLandscape: _isLandscape),
+      'af': PlaybackSettings.afForNightAudioMode(ps.nightAudioMode),
+      if (ps.fastRenderMode) ...{
+        'scale': 'bilinear',
+        'dither-depth': 'no',
+      },
+      if (ps.bufferSizeMb == 0) ...{
+        'cache': 'no',
+        'demuxer-max-bytes': '0',
+      } else ...{
+        'cache-secs': '${ps.cacheSeconds}',
+        'demuxer-max-bytes': '${ps.bufferSizeMb * 1024 * 1024}',
+      },
+    };
+    await _player.setProperties(initProps);
+    AppLogger.instance.log(
+      'PLAYER',
+      '批量初始化 mpv 参数 (${initProps.length} 项, fastRender=${ps.fastRenderMode}, nightAudio=${ps.nightAudioMode.name})',
+    );
+    await _openCurrent(prefetchedProgress: initialProgress);
   }
 
   void _bindStreams() {
@@ -175,8 +194,10 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
               DateTime.now().difference(_lastBgProgressSync).inSeconds >= 2) {
             _syncBackgroundNotification(progressOnly: true);
           }
-        } else {
+        } else if (_showControls || _selfTestRunning) {
           _setState(() => _position = p);
+        } else {
+          _position = p;
         }
       }
     }));
@@ -196,11 +217,27 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     }));
     _subs.add(_player.stream.buffering.listen((b) {
       SeekPreviewService.instance.setBufferingPaused(b || _isSliderDragging || (_isDraggingSeek && _seekDragActive));
-      if (mounted) _setState(() => _isBuffering = b);
+      if (!mounted) return;
+      _bufferingShowTimer?.cancel();
+      if (!b) {
+        if (_isBuffering || _showBufferingSpinner) {
+          _setState(() {
+            _isBuffering = false;
+            _showBufferingSpinner = false;
+          });
+        }
+      } else {
+        _isBuffering = true;
+        _bufferingShowTimer = Timer(const Duration(milliseconds: 250), () {
+          if (mounted && _isBuffering && !_isExiting) {
+            _setState(() => _showBufferingSpinner = true);
+          }
+        });
+      }
     }));
 
     _subs.add(_player.stream.completed.listen((done) {
-      if (done && !_openingMedia) {
+      if (done && !_openingMedia && !_selfTestRunning) {
         // 播放自然结束时重置当前条目进度为 0，避免下次点击直接秒播结束跳下一首
         _position = Duration.zero;
         _playNext(fromCompletion: true);
@@ -215,7 +252,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     });
   }
 
-  Future<void> _openCurrent() async {
+  Future<void> _openCurrent({MediaProgress? prefetchedProgress}) async {
     _openingMedia = true;
     final item = _currentItem;
     final matchedExtSubs = item.isVideo
@@ -243,7 +280,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
               isWebDav: item.sourceType == MediaSourceType.webdav,
             );
 
-      final progress = await MediaHistoryService.instance.getProgress(item.cacheKey);
+      final progress = prefetchedProgress ?? await MediaHistoryService.instance.getProgress(item.cacheKey);
       final isNearEnd = progress.durationMs > 5000 &&
           progress.positionMs >= progress.durationMs - 3000;
       final savedMs = (item.isAudio && !_playbackSettings.rememberAudioPosition) ||
@@ -255,7 +292,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
         '开始播放: ${item.name} (历史进度=${savedMs}ms / 总时长=${progress.durationMs}ms)',
       );
 
-      final media = Media(
+      final media = MpvMedia(
         uri,
         start: savedMs > 3000 ? Duration(milliseconds: savedMs) : null,
       );
@@ -311,6 +348,82 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
       }
     } finally {
       _openingMedia = false;
+    }
+    if (mounted &&
+        !_selfTestTriggered &&
+        item.isVideo &&
+        item.sourceType == MediaSourceType.smb &&
+        await PlayerSelfTest.isEnabled()) {
+      _selfTestTriggered = true;
+      unawaited(_runSelfTestForCurrentItem(item));
+    }
+  }
+
+  Future<void> _runSelfTestForCurrentItem(BrowserItem item) async {
+    if (!mounted || _isExiting || _selfTestRunning) return;
+    _setState(() {
+      _selfTestRunning = true;
+      _selfTestStatusText = '准备中';
+    });
+    try {
+      final report = await PlayerSelfTest.run(
+        player: _player,
+        item: item,
+        initialLandscape: _isLandscape,
+        initialBoxFit: _boxFit,
+        initialSpeed: _speed,
+        isActive: () => mounted && !_isExiting,
+        onProgress: (step) {
+          if (mounted) _setState(() => _selfTestStatusText = step);
+        },
+        applyOrientation: (land) async {
+          if (!mounted || _isExiting) return;
+          _isLandscape = land;
+          if (land) {
+            await SystemChrome.setPreferredOrientations([
+              DeviceOrientation.landscapeLeft,
+              DeviceOrientation.landscapeRight,
+            ]);
+          } else {
+            await SystemChrome.setPreferredOrientations([
+              DeviceOrientation.portraitUp,
+            ]);
+          }
+        },
+        applyBoxFit: (fit) {
+          if (!mounted || _isExiting) return;
+          _setState(() => _boxFit = fit);
+          if (fit == BoxFit.contain) {
+            unawaited(_player.setProperty('keepaspect', 'yes'));
+            unawaited(_player.setProperty('panscan', '0.0'));
+          } else if (fit == BoxFit.cover) {
+            unawaited(_player.setProperty('keepaspect', 'yes'));
+            unawaited(_player.setProperty('panscan', '1.0'));
+          } else {
+            unawaited(_player.setProperty('keepaspect', 'no'));
+            unawaited(_player.setProperty('panscan', '0.0'));
+          }
+        },
+        applySpeed: (rate) async {
+          if (!mounted || _isExiting) return;
+          _speed = rate;
+          await _applyPlaybackRate(rate);
+        },
+      );
+      if (mounted && !_isExiting) {
+        _setState(() {
+          _selfTestRunning = false;
+          _selfTestStatusText = null;
+        });
+        await PlayerSelfTest.showReportDialog(context, report);
+      }
+    } finally {
+      if (mounted) {
+        _setState(() {
+          _selfTestRunning = false;
+          _selfTestStatusText = null;
+        });
+      }
     }
   }
 
@@ -519,6 +632,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     _statsTimer?.cancel();
     _seekDebounceTimer?.cancel();
     _hintClearTimer?.cancel();
+    _bufferingShowTimer?.cancel();
 
     await _saveProgress(updateThumb: true);
     unawaited(SeekPreviewService.instance.stopAndClear());
@@ -545,6 +659,9 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
 
     await _restoreBrightness();
     await _restoreOrientation();
+    // Hide native SurfaceView immediately before an instant (zero-duration) pop
+    // so there is neither a black pause before exit nor a last-frame flash.
+    await _player.hideSurface();
     if (mounted) {
       Navigator.of(context).pop(true);
     }

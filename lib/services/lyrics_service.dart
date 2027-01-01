@@ -504,25 +504,25 @@ class LyricsService {
 
     while (pos + 10 <= limit) {
       if (buf[pos] == 0) break;
-      final frameId = ascii.decode(buf.sublist(pos, pos + 4), allowInvalid: true);
+      final frameId = ascii.decode(Uint8List.sublistView(buf, pos, pos + 4), allowInvalid: true);
       final frameSize = version == 4
           ? _readSyncSafeInt(buf, pos + 4)
           : _readUint32BE(buf, pos + 4);
       pos += 10;
       if (frameSize <= 0 || pos + frameSize > limit) break;
-      final payload = buf.sublist(pos, pos + frameSize);
+      final payload = Uint8List.sublistView(buf, pos, pos + frameSize);
       pos += frameSize;
 
       if (frameId == 'USLT' && payload.length > 4) {
         final enc = payload[0];
         // skip encoding(1) + lang(3) + content descriptor
         final descEnd = _findTerminator(payload, 4, enc);
-        final textBytes = descEnd >= 0 ? payload.sublist(descEnd) : payload.sublist(4);
+        final textBytes = descEnd >= 0 ? Uint8List.sublistView(payload, descEnd) : Uint8List.sublistView(payload, 4);
         lyrics ??= _decodeId3String(textBytes, enc);
       } else if (frameId == 'TIT2' && payload.length > 1) {
-        title ??= _decodeId3String(payload.sublist(1), payload[0]).trim();
+        title ??= _decodeId3String(Uint8List.sublistView(payload, 1), payload[0]).trim();
       } else if (frameId == 'TPE1' && payload.length > 1) {
-        artist ??= _decodeId3String(payload.sublist(1), payload[0]).trim();
+        artist ??= _decodeId3String(Uint8List.sublistView(payload, 1), payload[0]).trim();
       }
       if (lyrics != null && title != null && artist != null) break;
     }
@@ -545,7 +545,7 @@ class LyricsService {
       pos += 4;
       if (blockType == 4 && blockLen > 0 && blockLen <= _maxEmbeddedReadBytes) {
         final data = pos + blockLen <= head.length
-            ? head.sublist(pos, pos + blockLen)
+            ? Uint8List.sublistView(head, pos, pos + blockLen)
             : await readRange(pos, blockLen);
         if (data.length >= 8) {
           int c = 0;
@@ -558,7 +558,7 @@ class LyricsService {
               final len = _readUint32LE(data, c);
               c += 4;
               if (c + len > data.length) break;
-              final entry = utf8.decode(data.sublist(c, c + len), allowMalformed: true);
+              final entry = utf8.decode(Uint8List.sublistView(data, c, c + len), allowMalformed: true);
               c += len;
               final eq = entry.indexOf('=');
               if (eq <= 0) continue;
@@ -757,13 +757,13 @@ class LyricsService {
 
   static String _decodeTextBytes(Uint8List bytes) {
     if (bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
-      return utf8.decode(bytes.sublist(3), allowMalformed: true);
+      return utf8.decode(Uint8List.sublistView(bytes, 3), allowMalformed: true);
     }
     if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
-      return _decodeUtf16(bytes.sublist(2), littleEndian: true);
+      return _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: true);
     }
     if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
-      return _decodeUtf16(bytes.sublist(2), littleEndian: false);
+      return _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: false);
     }
     try {
       return utf8.decode(bytes);
@@ -778,10 +778,10 @@ class LyricsService {
     if (enc == 3) return utf8.decode(bytes, allowMalformed: true).replaceAll('\x00', '');
     if (enc == 1) {
       if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
-        return _decodeUtf16(bytes.sublist(2), littleEndian: false);
+        return _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: false);
       }
       if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
-        return _decodeUtf16(bytes.sublist(2), littleEndian: true);
+        return _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: true);
       }
       return _decodeUtf16(bytes, littleEndian: true);
     }

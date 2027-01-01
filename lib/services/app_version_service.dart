@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-
+import 'package:flutter/foundation.dart';
 /// 全局应用版本读取服务：从原生 PackageInfo 读取 pubspec.yaml 中的 versionName，
 /// 实现全项目仅维护 pubspec.yaml 单一版本号来源。
 class AppVersionService {
@@ -22,6 +22,8 @@ class AppVersionService {
       if (v != null && v.trim().isNotEmpty) {
         _version = v.trim();
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[APP_VERSION_SERVICE] 捕获异常(L25): $e');
+    }
   }
 }

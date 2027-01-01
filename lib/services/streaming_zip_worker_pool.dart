@@ -182,7 +182,10 @@ extension _StreamingZipCacheAndCd on StreamingZipReader {
           cacheValid = true;
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[STREAMING_ZIP_WORKER_POOL] 捕获异常(L185): $e');
+    }
 
     if (cacheValid) {
       try {
@@ -198,7 +201,10 @@ extension _StreamingZipCacheAndCd on StreamingZipReader {
           entries: entries,
         ));
         return;
-      } catch (_) {}
+      } catch (e) {
+        // ignore: avoid_print
+        print('[STREAMING_ZIP_WORKER_POOL] 捕获异常(L201): $e');
+      }
     }
 
     // Source modified or no valid cache: wipe stale archive cache and rebuild.
@@ -227,7 +233,10 @@ extension _StreamingZipCacheAndCd on StreamingZipReader {
         isValidComic: validComic,
         entries: entries,
       );
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[STREAMING_ZIP_WORKER_POOL] 捕获异常(L230): $e');
+    }
   }
 
   Future<void> _readCentralDirectory() async {
@@ -345,7 +354,10 @@ extension _StreamingZipCacheAndCd on StreamingZipReader {
           await entity.delete();
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[STREAMING_ZIP_WORKER_POOL] 捕获异常(L348): $e');
+    }
   }
 
   Future<int> _getSourceModifiedMs() async {
@@ -357,7 +369,10 @@ extension _StreamingZipCacheAndCd on StreamingZipReader {
         final st = await File(item.path).stat();
         return st.modified.millisecondsSinceEpoch;
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[STREAMING_ZIP_WORKER_POOL] 捕获异常(L360): $e');
+    }
     return 0;
   }
 }

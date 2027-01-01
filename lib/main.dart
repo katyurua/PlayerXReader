@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:media_kit/media_kit.dart';
 
 import 'l10n/generated/app_localizations.dart';
 import 'screens/home_screen.dart';
@@ -16,7 +15,6 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   PaintingBinding.instance.imageCache.maximumSizeBytes = 64 * 1024 * 1024;
   PaintingBinding.instance.imageCache.maximumSize = 200;
-  MediaKit.ensureInitialized();
   final (_, _, _, _, pb, bs, _) = await (
     AppVersionService.instance.init(),
     AppLogger.instance.init(),

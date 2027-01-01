@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <cstring>
 #include <string>
 #include "smb2_avio_engine.h"
 
@@ -11,6 +12,30 @@ std::string jstr_to_std(JNIEnv* env, jstring s) {
     std::string out(chars);
     env->ReleaseStringUTFChars(s, chars);
     return out;
+}
+
+// Converts standard UTF-8 bytes (including 4-byte Emoji/SMP code points) to a
+// Java String safely, avoiding ART Modified UTF-8 CheckJNI aborts from NewStringUTF.
+jstring std_to_jstring_utf8(JNIEnv* env, const std::string& s) {
+    if (s.empty()) return env->NewStringUTF("");
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(s.size()));
+    if (!bytes) return env->NewStringUTF("");
+    env->SetByteArrayRegion(
+        bytes, 0, static_cast<jsize>(s.size()),
+        reinterpret_cast<const jbyte*>(s.data())
+    );
+    jclass strCls = env->FindClass("java/lang/String");
+    jmethodID ctor = env->GetMethodID(strCls, "<init>", "([BLjava/lang/String;)V");
+    jstring charset = env->NewStringUTF("UTF-8");
+    jstring out = static_cast<jstring>(env->NewObject(strCls, ctor, bytes, charset));
+    env->DeleteLocalRef(charset);
+    env->DeleteLocalRef(strCls);
+    env->DeleteLocalRef(bytes);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return env->NewStringUTF("");
+    }
+    return out ? out : env->NewStringUTF("");
 }
 
 } // namespace
@@ -172,7 +197,7 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeExtractKeyframe(
 
     env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
     env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(boolCls, boolValOf, res.cancelled ? JNI_TRUE : JNI_FALSE));
-    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 2, std_to_jstring_utf8(env, res.error));
     env->SetObjectArrayElement(arr, 3, env->CallStaticObjectMethod(intCls, intValOf, res.width));
     env->SetObjectArrayElement(arr, 4, env->CallStaticObjectMethod(intCls, intValOf, res.height));
     env->SetObjectArrayElement(arr, 5, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.keyframe_pts_ms)));
@@ -254,7 +279,7 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeExtractKeyframeDirect
 
     env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
     env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(boolCls, boolValOf, res.cancelled ? JNI_TRUE : JNI_FALSE));
-    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 2, std_to_jstring_utf8(env, res.error));
     env->SetObjectArrayElement(arr, 3, env->CallStaticObjectMethod(intCls, intValOf, res.width));
     env->SetObjectArrayElement(arr, 4, env->CallStaticObjectMethod(intCls, intValOf, res.height));
     env->SetObjectArrayElement(arr, 5, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.keyframe_pts_ms)));
@@ -313,7 +338,7 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeReadRangeIntoDirect(
     );
     env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, ok ? JNI_TRUE : JNI_FALSE));
     env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(intCls, intValOf, static_cast<jint>(written)));
-    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(err.c_str()));
+    env->SetObjectArrayElement(arr, 2, std_to_jstring_utf8(env, err));
     return arr;
 }
 
@@ -341,7 +366,7 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeStreamRangeToFd(
     jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
     env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, ok ? JNI_TRUE : JNI_FALSE));
     env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(sent)));
-    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(err.c_str()));
+    env->SetObjectArrayElement(arr, 2, std_to_jstring_utf8(env, err));
     return arr;
 }
 
@@ -360,15 +385,19 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeListShares(
     jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
 
     env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
-    env->SetObjectArrayElement(arr, 1, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 1, std_to_jstring_utf8(env, res.error));
     env->SetObjectArrayElement(arr, 2, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.elapsed_ms)));
 
     jclass strCls = env->FindClass("java/lang/String");
     jobjectArray sharesArr = env->NewObjectArray(static_cast<jsize>(res.shares.size()), strCls, nullptr);
     for (size_t i = 0; i < res.shares.size(); ++i) {
-        env->SetObjectArrayElement(sharesArr, static_cast<jsize>(i), env->NewStringUTF(res.shares[i].c_str()));
+        jstring s = std_to_jstring_utf8(env, res.shares[i]);
+        env->SetObjectArrayElement(sharesArr, static_cast<jsize>(i), s);
+        if (s) env->DeleteLocalRef(s);
     }
+    env->DeleteLocalRef(strCls);
     env->SetObjectArrayElement(arr, 3, sharesArr);
+    env->DeleteLocalRef(sharesArr);
     return arr;
 }
 
@@ -391,20 +420,32 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeListDirectory(
     jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
 
     env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
-    env->SetObjectArrayElement(arr, 1, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 1, std_to_jstring_utf8(env, res.error));
     env->SetObjectArrayElement(arr, 2, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.elapsed_ms)));
 
-    jobjectArray rows = env->NewObjectArray(static_cast<jsize>(res.entries.size()), env->FindClass("[Ljava/lang/Object;"), nullptr);
+    jclass rowCls = env->FindClass("[Ljava/lang/Object;");
+    jobjectArray rows = env->NewObjectArray(static_cast<jsize>(res.entries.size()), rowCls, nullptr);
+    env->DeleteLocalRef(rowCls);
     for (size_t i = 0; i < res.entries.size(); ++i) {
         const auto& e = res.entries[i];
         jobjectArray row = env->NewObjectArray(4, objCls, nullptr);
-        env->SetObjectArrayElement(row, 0, env->NewStringUTF(e.name.c_str()));
-        env->SetObjectArrayElement(row, 1, env->CallStaticObjectMethod(boolCls, boolValOf, e.is_directory ? JNI_TRUE : JNI_FALSE));
-        env->SetObjectArrayElement(row, 2, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(e.size)));
-        env->SetObjectArrayElement(row, 3, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(e.modified_ms)));
+        jstring nameStr = std_to_jstring_utf8(env, e.name);
+        jobject isDirObj = env->CallStaticObjectMethod(boolCls, boolValOf, e.is_directory ? JNI_TRUE : JNI_FALSE);
+        jobject sizeObj = env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(e.size));
+        jobject modObj = env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(e.modified_ms));
+        env->SetObjectArrayElement(row, 0, nameStr);
+        env->SetObjectArrayElement(row, 1, isDirObj);
+        env->SetObjectArrayElement(row, 2, sizeObj);
+        env->SetObjectArrayElement(row, 3, modObj);
         env->SetObjectArrayElement(rows, static_cast<jsize>(i), row);
+        if (nameStr) env->DeleteLocalRef(nameStr);
+        if (isDirObj) env->DeleteLocalRef(isDirObj);
+        if (sizeObj) env->DeleteLocalRef(sizeObj);
+        if (modObj) env->DeleteLocalRef(modObj);
+        env->DeleteLocalRef(row);
     }
     env->SetObjectArrayElement(arr, 3, rows);
+    env->DeleteLocalRef(rows);
     return arr;
 }
 
@@ -422,7 +463,7 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeOpenRangeFile(
     jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
     env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
     env->SetObjectArrayElement(arr, 1, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.file_size)));
-    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 2, std_to_jstring_utf8(env, res.error));
     return arr;
 }
 
@@ -446,7 +487,7 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeReadRange(
             env->SetObjectArrayElement(arr, 1, bytes);
         }
     }
-    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 2, std_to_jstring_utf8(env, res.error));
     return arr;
 }
 
@@ -472,7 +513,53 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeReadZipEntry(
             env->SetObjectArrayElement(arr, 1, bytes);
         }
     }
-    env->SetObjectArrayElement(arr, 2, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 2, std_to_jstring_utf8(env, res.error));
+    return arr;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeReadZipEntryDirect(
+    JNIEnv* env, jobject, jstring serverId, jstring smbPath,
+    jlong localHeaderOffset, jlong compressedSize, jlong uncompressedSize, jint compressionMethod,
+    jobject directBuffer
+) {
+    auto res = pxr_smb2_avio::Smb2AvioEngine::instance().read_zip_entry(
+        jstr_to_std(env, serverId), jstr_to_std(env, smbPath),
+        static_cast<int64_t>(localHeaderOffset), static_cast<int64_t>(compressedSize),
+        static_cast<int64_t>(uncompressedSize), static_cast<int>(compressionMethod));
+
+    jclass objCls = env->FindClass("java/lang/Object");
+    jobjectArray arr = env->NewObjectArray(3, objCls, nullptr);
+    jclass boolCls = env->FindClass("java/lang/Boolean");
+    jmethodID boolValOf = env->GetStaticMethodID(boolCls, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jclass intCls = env->FindClass("java/lang/Integer");
+    jmethodID intValOf = env->GetStaticMethodID(intCls, "valueOf", "(I)Ljava/lang/Integer;");
+
+    const jlong outSize = static_cast<jlong>(res.bytes.size());
+    bool copied = false;
+    if (res.ok && outSize > 0 && directBuffer != nullptr) {
+        void* raw = env->GetDirectBufferAddress(directBuffer);
+        jlong cap = env->GetDirectBufferCapacity(directBuffer);
+        if (raw != nullptr && cap >= outSize) {
+            std::memcpy(raw, res.bytes.data(), static_cast<size_t>(outSize));
+            copied = true;
+        }
+    }
+
+    jobject okObj = env->CallStaticObjectMethod(boolCls, boolValOf, (res.ok && copied) ? JNI_TRUE : JNI_FALSE);
+    // Negative size signals caller's DirectByteBuffer was too small for the decoded page.
+    jint reportedLen = !res.ok ? 0 : (copied ? static_cast<jint>(outSize) : -static_cast<jint>(outSize));
+    jobject lenObj = env->CallStaticObjectMethod(intCls, intValOf, reportedLen);
+    jstring errStr = std_to_jstring_utf8(env, res.ok && !copied ? "direct_buffer_too_small" : res.error);
+    env->SetObjectArrayElement(arr, 0, okObj);
+    env->SetObjectArrayElement(arr, 1, lenObj);
+    env->SetObjectArrayElement(arr, 2, errStr);
+    if (okObj) env->DeleteLocalRef(okObj);
+    if (lenObj) env->DeleteLocalRef(lenObj);
+    if (errStr) env->DeleteLocalRef(errStr);
+    env->DeleteLocalRef(intCls);
+    env->DeleteLocalRef(boolCls);
+    env->DeleteLocalRef(objCls);
     return arr;
 }
 
@@ -505,7 +592,7 @@ Java_com_katyurua_playerxreader_NativeSmbAvioHandler_nativeDownloadToFile(
     jmethodID longValOf = env->GetStaticMethodID(longCls, "valueOf", "(J)Ljava/lang/Long;");
 
     env->SetObjectArrayElement(arr, 0, env->CallStaticObjectMethod(boolCls, boolValOf, res.ok ? JNI_TRUE : JNI_FALSE));
-    env->SetObjectArrayElement(arr, 1, env->NewStringUTF(res.error.c_str()));
+    env->SetObjectArrayElement(arr, 1, std_to_jstring_utf8(env, res.error));
     env->SetObjectArrayElement(arr, 2, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.bytes_downloaded)));
     env->SetObjectArrayElement(arr, 3, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.total_bytes)));
     env->SetObjectArrayElement(arr, 4, env->CallStaticObjectMethod(longCls, longValOf, static_cast<jlong>(res.elapsed_ms)));

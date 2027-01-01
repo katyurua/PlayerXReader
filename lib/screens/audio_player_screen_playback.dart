@@ -6,7 +6,9 @@ extension _AudioPlayerScreenPlayback on _AudioPlayerScreenState {
       VolumeController.instance.showSystemUI = false;
       final v = await VolumeController.instance.getVolume();
       if (mounted) _setState(() => _systemVolume = v);
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('AUDIO_PLAYER_SCREEN_PLAYBACK', '捕获异常(L9): $e');
+    }
   }
 
   Future<void> _initAndOpen() async {

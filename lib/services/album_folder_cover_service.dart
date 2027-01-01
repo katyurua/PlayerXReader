@@ -507,7 +507,7 @@ class AlbumFolderCoverService {
       );
     }
 
-    return Uint8List.fromList(img.encodeJpg(resized, quality: _jpegQuality));
+    return img.encodeJpg(resized, quality: _jpegQuality);
   }
 
   static ({Uint8List thumb, Uint8List hd})? _encodeManualCoverPair(
@@ -538,8 +538,8 @@ class AlbumFolderCoverService {
     final thumbImg = resizeMax(_maxDim);
     final hdImg = resizeMax(_maxHdDim);
     return (
-      thumb: Uint8List.fromList(img.encodeJpg(thumbImg, quality: _jpegQuality)),
-      hd: Uint8List.fromList(img.encodeJpg(hdImg, quality: _hdJpegQuality)),
+      thumb: img.encodeJpg(thumbImg, quality: _jpegQuality),
+      hd: img.encodeJpg(hdImg, quality: _hdJpegQuality),
     );
   }
 

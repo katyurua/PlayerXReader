@@ -263,50 +263,59 @@ extension SeekPreviewWorkers on SeekPreviewService {
     ];
 
     final targetSet = targetIndices.toSet();
-    final consumed = <int>{};
+    int nextSeq = 1;
+    bool scanBusy = false;
     bool ffmpegDone = false;
     final sw = Stopwatch()..start();
 
+    String framePath(int seq) =>
+        p.join(batchDir.path, 'f_${seq.toString().padLeft(5, '0')}.jpg');
+
     Future<void> scanProduced({bool flushLast = false}) async {
-      if (!await batchDir.exists()) return;
-      final files = await batchDir
-          .list(followLinks: false)
-          .where((e) => e is File && e.path.endsWith('.jpg'))
-          .cast<File>()
-          .toList();
-      files.sort((a, b) => a.path.compareTo(b.path));
-      final limit = flushLast ? files.length : max(0, files.length - 1);
-      for (int i = 0; i < limit; i++) {
-        final f = files[i];
-        final name = p.basenameWithoutExtension(f.path);
-        final seq = int.tryParse(name.replaceFirst('f_', ''));
-        if (seq == null || consumed.contains(seq)) continue;
-        final mappedIdx = startIdx + seq - 1;
-        consumed.add(seq);
-        if (!targetSet.contains(mappedIdx) || _memFrames.containsKey(mappedIdx)) {
-          await f.delete().catchError((_) => f);
-          continue;
-        }
-        try {
-          final b = await f.readAsBytes();
-          if (b.length > 300 && sid == _sessionId && _running) {
-            _memFrames[mappedIdx] = b;
-            _memoryBytes += b.length;
-            _generatedCount++;
-            _dirtyForSpriteSheet = true;
-            _lastFrameMs = max(1, sw.elapsedMilliseconds ~/ max(1, _generatedCount));
-            _totalExtractMs += _lastFrameMs;
-            _tryLockFixedScaleFromJpeg(b);
+      if (scanBusy || !await batchDir.exists()) return;
+      scanBusy = true;
+      var updated = false;
+      try {
+        // Direct sequential probing + lookahead sentinel avoids full directory
+        // list()/sort() scans on every poll tick and prevents partial JPEG reads.
+        while (sid == _sessionId && _running) {
+          final curFile = File(framePath(nextSeq));
+          if (!await curFile.exists()) break;
+          if (!flushLast && !await File(framePath(nextSeq + 1)).exists()) {
+            break;
           }
-        } catch (e) {
-          AppLogger.instance.log('SEEK_PREVIEW', '捕获异常(L1214): $e');
+          final mappedIdx = startIdx + nextSeq - 1;
+          nextSeq++;
+          if (!targetSet.contains(mappedIdx) || _memFrames.containsKey(mappedIdx)) {
+            await curFile.delete().catchError((_) => curFile);
+            continue;
+          }
+          try {
+            final b = await curFile.readAsBytes();
+            if (b.length > 300 && sid == _sessionId && _running) {
+              _memFrames[mappedIdx] = b;
+              _memoryBytes += b.length;
+              _generatedCount++;
+              _dirtyForSpriteSheet = true;
+              _lastFrameMs = max(1, sw.elapsedMilliseconds ~/ max(1, _generatedCount));
+              _totalExtractMs += _lastFrameMs;
+              _tryLockFixedScaleFromJpeg(b);
+              updated = true;
+            }
+          } catch (e) {
+            AppLogger.instance.log('SEEK_PREVIEW', '捕获异常(L1214): $e');
+          }
+          await curFile.delete().catchError((_) => curFile);
         }
-        await f.delete().catchError((_) => f);
+        if (updated || flushLast) {
+          _emitDebugStats();
+        }
+      } finally {
+        scanBusy = false;
       }
-      _emitDebugStats();
     }
 
-    final poller = Timer.periodic(const Duration(milliseconds: 450), (_) {
+    final poller = Timer.periodic(const Duration(milliseconds: 120), (_) {
       if (!ffmpegDone && sid == _sessionId && _running) {
         unawaited(scanProduced());
       }

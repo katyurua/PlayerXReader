@@ -325,4 +325,10 @@ class ComicDownscaleHandler(messenger: BinaryMessenger) : MethodChannel.MethodCa
     private fun sharpenGpu(bytes: ByteArray, kernel: DoubleArray, amount: Double): ByteArray {
         return gpuSharpenEngine.sharpen(bytes, kernel, amount, quality = 92)
     }
+
+    fun dispose() {
+        channel.setMethodCallHandler(null)
+        executor.shutdownNow()
+        inflateExecutor.shutdownNow()
+    }
 }

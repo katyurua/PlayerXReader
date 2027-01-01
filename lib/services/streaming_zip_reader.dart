@@ -177,7 +177,10 @@ class StreamingZipReader implements ComicPageSource {
       if (await dir.exists()) {
         await dir.delete(recursive: true);
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[STREAMING_ZIP_READER] 捕获异常(L180): $e');
+    }
   }
 
   static Future<StreamingZipReader> open(BrowserItem item) async {
@@ -241,7 +244,10 @@ class StreamingZipReader implements ComicPageSource {
           knownNonComicKeys.remove(item.cacheKey);
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('[STREAMING_ZIP_READER] 捕获异常(L244): $e');
+    }
   }
 
 
@@ -393,7 +399,10 @@ class StreamingZipReader implements ComicPageSource {
         try {
           await f.file.delete();
           total -= f.size;
-        } catch (_) {}
+        } catch (e) {
+          // ignore: avoid_print
+          print('[STREAMING_ZIP_READER] 捕获异常(L396): $e');
+        }
       }
     } catch (_) {
     } finally {
@@ -542,7 +551,10 @@ class StreamingZipReader implements ComicPageSource {
           try {
             await diskFile.writeAsBytes(decoded, flush: false);
             await _enforceDiskLimit();
-          } catch (_) {}
+          } catch (e) {
+            // ignore: avoid_print
+            print('[STREAMING_ZIP_READER] 捕获异常(L545): $e');
+          }
         }());
 
         if (prefetchNeighbors) _prefetchAround(index);

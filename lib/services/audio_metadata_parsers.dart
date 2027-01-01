@@ -43,7 +43,7 @@ Future<AudioTagMetadata> _parseId3v2(
   if (major == 2) {
     while (pos + 6 <= limit) {
       if (buf[pos] == 0) break;
-      final id = ascii.decode(buf.sublist(pos, pos + 3), allowInvalid: true);
+      final id = ascii.decode(Uint8List.sublistView(buf, pos, pos + 3), allowInvalid: true);
       final frameSize =
           (buf[pos + 3] << 16) | (buf[pos + 4] << 8) | buf[pos + 5];
       pos += 6;
@@ -51,7 +51,7 @@ Future<AudioTagMetadata> _parseId3v2(
       final payload = Uint8List.sublistView(buf, pos, pos + frameSize);
       pos += frameSize;
       if (payload.length > 1) {
-        final text = _decodeId3String(payload.sublist(1), payload[0]);
+        final text = _decodeId3String(Uint8List.sublistView(payload, 1), payload[0]);
         if (id == 'TT2') title ??= AudioMetadataExtractor._cleanText(text);
         if (id == 'TP1') artist ??= AudioMetadataExtractor._cleanText(text);
         if (id == 'TAL') album ??= AudioMetadataExtractor._cleanText(text);
@@ -62,7 +62,7 @@ Future<AudioTagMetadata> _parseId3v2(
   } else {
     while (pos + 10 <= limit) {
       if (buf[pos] == 0) break;
-      final id = ascii.decode(buf.sublist(pos, pos + 4), allowInvalid: true);
+      final id = ascii.decode(Uint8List.sublistView(buf, pos, pos + 4), allowInvalid: true);
       final frameSize = major == 4
           ? _readSyncSafeInt(buf, pos + 4)
           : _readUint32BE(buf, pos + 4);
@@ -72,7 +72,7 @@ Future<AudioTagMetadata> _parseId3v2(
       pos += frameSize;
       if (payload.length > 1) {
         if (id == 'TIT2' || id == 'TPE1' || id == 'TALB' || id == 'TPE2' || id == 'TLEN') {
-          final text = _decodeId3String(payload.sublist(1), payload[0]);
+          final text = _decodeId3String(Uint8List.sublistView(payload, 1), payload[0]);
           if (id == 'TIT2') title ??= AudioMetadataExtractor._cleanText(text);
           if (id == 'TPE1') artist ??= AudioMetadataExtractor._cleanText(text);
           if (id == 'TALB') album ??= AudioMetadataExtractor._cleanText(text);
@@ -101,7 +101,7 @@ AudioTagMetadata _parseId3v1(Uint8List tail) {
     return const AudioTagMetadata();
   }
   String readField(int start, int len) =>
-      AudioMetadataExtractor._cleanText(latin1.decode(tail.sublist(start, start + len))) ?? '';
+      AudioMetadataExtractor._cleanText(latin1.decode(Uint8List.sublistView(tail, start, start + len))) ?? '';
 
   final t = readField(3, 30);
   final ar = readField(33, 30);
@@ -385,7 +385,7 @@ Future<AudioTagMetadata> _parseMp4(
     if (hdr.length < 8) break;
     final bd = ByteData.sublistView(hdr);
     int boxSize = bd.getUint32(0);
-    final type = String.fromCharCodes(hdr.sublist(4, 8));
+    final type = String.fromCharCodes(Uint8List.sublistView(hdr, 4, 8));
     int headerLen = 8;
     if (boxSize == 1) {
       if (hdr.length < 16) break;
@@ -446,7 +446,7 @@ AudioTagMetadata _parseMp4Moov(Uint8List moov) {
   final bd = ByteData.sublistView(buf);
   while (p + 8 <= end) {
     int size = bd.getUint32(p);
-    final type = String.fromCharCodes(buf.sublist(p + 4, p + 8));
+    final type = String.fromCharCodes(Uint8List.sublistView(buf, p + 4, p + 8));
     int hdrLen = 8;
     if (size == 1 && p + 16 <= end) {
       size = bd.getUint64(p + 8);
@@ -469,10 +469,10 @@ String _decodeId3String(Uint8List bytes, int enc) {
   if (enc == 3) return utf8.decode(bytes, allowMalformed: true).replaceAll('\x00', '');
   if (enc == 1) {
     if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
-      return _decodeUtf16(bytes.sublist(2), littleEndian: false);
+      return _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: false);
     }
     if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
-      return _decodeUtf16(bytes.sublist(2), littleEndian: true);
+      return _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: true);
     }
     return _decodeUtf16(bytes, littleEndian: true);
   }

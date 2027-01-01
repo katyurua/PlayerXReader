@@ -142,7 +142,9 @@ class _AlbumCoverPickerSheetState extends State<_AlbumCoverPickerSheet> {
             int size = 0;
             try {
               size = await entity.length();
-            } catch (_) {}
+            } catch (e) {
+              AppLogger.instance.log('ALBUM_COVER_PICKER_SHEET', '捕获异常(L145): $e');
+            }
             list.add(
               BrowserItem(
                 name: name,

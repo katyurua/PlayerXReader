@@ -419,7 +419,9 @@ extension _ThumbnailPipeline on ThumbnailService {
           durMs = (durSec * 1000).round();
           unawaited(MediaHistoryService.instance.saveDuration(mediaCacheKey, durMs));
         }
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.log('THUMBNAIL_PIPELINE', '捕获异常(L422): $e');
+      }
     }
 
     if (targetGen != _generation || _pausedForPlayback) return null;
@@ -585,7 +587,9 @@ extension _ThumbnailPipeline on ThumbnailService {
       if (await f.exists()) {
         return await f.readAsBytes();
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('THUMBNAIL_PIPELINE', '捕获异常(L588): $e');
+    }
     return null;
   }
 
@@ -595,6 +599,8 @@ extension _ThumbnailPipeline on ThumbnailService {
       if (overwrite || !await f.exists()) {
         await f.writeAsBytes(bytes, flush: false);
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.log('THUMBNAIL_PIPELINE', '捕获异常(L598): $e');
+    }
   }
 }

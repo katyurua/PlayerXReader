@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(smb2_ffmpeg_avio LANGUAGES C CXX)
+project(playerxreader_native LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,6 +49,10 @@ target_compile_options(smb2_ffmpeg_avio PRIVATE
     $<$<CONFIG:Release>:-O3 -DNDEBUG -fomit-frame-pointer>
 )
 
+target_link_options(smb2_ffmpeg_avio PRIVATE
+    "-Wl,-z,max-page-size=16384"
+)
+
 if(HAVE_PREBUILT_DEPS)
     message(STATUS "[smb2_ffmpeg_avio] Found prebuilt libsmb2 + FFmpeg for ${ANDROID_ABI} at ${PREBUILT_ROOT}")
     target_compile_definitions(smb2_ffmpeg_avio PRIVATE HAVE_LIBSMB2_FFMPEG=1)
@@ -57,7 +61,6 @@ if(HAVE_PREBUILT_DEPS)
         "-Wl,--gc-sections"
         "-Wl,--exclude-libs,ALL"
     )
-    # 静态库依赖顺序：avformat -> avcodec -> swscale -> avutil -> smb2 -> z/m/log/android
     set(EXTRA_FFMPEG_LIBS "")
     if(EXISTS "${SWRESAMPLE_LIB}")
         list(APPEND EXTRA_FFMPEG_LIBS "${SWRESAMPLE_LIB}")
@@ -82,4 +85,61 @@ else()
         ${LOG_LIB}
         ${ANDROID_LIB}
     )
+endif()
+
+# ==============================================================================
+# mpv-android JNI bridge (libplayer.so -> is.xyz.mpv.MPVLib)
+# ==============================================================================
+set(MPV_PREBUILT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/prebuilt_mpv/${ANDROID_ABI}")
+set(MPV_INCLUDE_DIR "${MPV_PREBUILT_ROOT}/include")
+set(MPV_LIB_DIR "${MPV_PREBUILT_ROOT}/lib")
+
+if(EXISTS "${MPV_INCLUDE_DIR}/mpv/client.h"
+   AND EXISTS "${MPV_LIB_DIR}/libmpv.so"
+   AND EXISTS "${MPV_LIB_DIR}/libavcodec-mpv.so"
+   AND EXISTS "${MPV_LIB_DIR}/libswscale-mpv.so")
+    message(STATUS "[mpv_player] Found prebuilt mpv-android libs for ${ANDROID_ABI} at ${MPV_PREBUILT_ROOT}")
+
+    add_library(mpv_prebuilt SHARED IMPORTED)
+    set_target_properties(mpv_prebuilt PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libmpv.so")
+
+    add_library(mpv_avcodec_prebuilt SHARED IMPORTED)
+    set_target_properties(mpv_avcodec_prebuilt PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libavcodec-mpv.so")
+
+    add_library(mpv_swscale_prebuilt SHARED IMPORTED)
+    set_target_properties(mpv_swscale_prebuilt PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libswscale-mpv.so")
+
+    add_library(player SHARED
+        mpv_jni/main.cpp
+        mpv_jni/render.cpp
+        mpv_jni/log.cpp
+        mpv_jni/jni_utils.cpp
+        mpv_jni/property.cpp
+        mpv_jni/event.cpp
+        mpv_jni/thumbnail.cpp
+    )
+
+    target_include_directories(player PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/mpv_jni"
+        "${MPV_INCLUDE_DIR}"
+    )
+
+    target_compile_options(player PRIVATE
+        $<$<CONFIG:Release>:-O3 -DNDEBUG>
+        -Wno-deprecated-declarations
+    )
+
+    target_link_options(player PRIVATE
+        "-Wl,-z,max-page-size=16384"
+    )
+
+    target_link_libraries(player
+        mpv_prebuilt
+        mpv_avcodec_prebuilt
+        mpv_swscale_prebuilt
+        ${LOG_LIB}
+        atomic
+    )
+else()
+    message(WARNING "[mpv_player] Prebuilt mpv-android libs not found at ${MPV_PREBUILT_ROOT}; skipping libplayer.so target.")
 endif()

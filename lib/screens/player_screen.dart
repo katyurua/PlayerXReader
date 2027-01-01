@@ -3,8 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
+import '../services/mpv_player.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 
@@ -19,6 +18,7 @@ import '../services/app_logger.dart';
 import '../services/mini_audio_player_service.dart';
 import '../services/background_playback_service.dart';
 import '../services/media_history_service.dart';
+import '../services/player_self_test.dart';
 import '../services/playlist_controller.dart';
 import '../services/remote_server_repository.dart';
 import '../services/seek_preview_service.dart';
@@ -62,8 +62,7 @@ class PlayerScreen extends StatefulWidget {
 const String _kHwdecZeroCopyOrder = 'mediacodec,mediacodec-copy,auto-safe';
 
 class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver {
-  late final Player _player;
-  late final VideoController _controller;
+  late final MpvPlayer _player;
   late int _currentIndex;
 
   bool _showControls = true;
@@ -72,6 +71,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   BoxFit _boxFit = BoxFit.contain;
   double _speed = 1.0;
   double _lastAppliedRate = 1.0;
+  String _lastSkipFrame = 'default';
+  String _lastFrameDrop = 'vo';
   bool _isLongPress2x = false;
   bool _isExiting = false;
   bool _handedOffToMini = false;
@@ -109,6 +110,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Duration _duration = Duration.zero;
   bool _isPlaying = false;
   bool _isBuffering = true;
+  bool _showBufferingSpinner = false;
+  Timer? _bufferingShowTimer;
   double _systemVolume = 0.5;
   double _brightness = 0.5;
   bool _brightnessModified = false;
@@ -120,7 +123,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   static const double _longPressLockSlidePx = 56.0;
   bool _isDraggingSeek = false;
   bool _seekDragActive = false;
-  bool _wasPlayingBeforeSeekDrag = false;
   double _dragAccumulatedDx = 0.0;
   Duration _dragStartPosition = Duration.zero;
   Duration _dragTargetPosition = Duration.zero;
@@ -128,6 +130,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   double _dragSmoothedSpeed = 0.45;
   DateTime _lastDragTime = DateTime.now();
   Timer? _seekDebounceTimer;
+
+  bool _selfTestTriggered = false;
+  bool _selfTestRunning = false;
+  String? _selfTestStatusText;
 
   Timer? _hideTimer;
   Timer? _saveTimer;
@@ -148,18 +154,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       currentIndex: _currentIndex,
       loopMode: PlayLoopMode.listLoop,
     );
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 32 * 1024 * 1024,
-      ),
-    );
-    _controller = VideoController(
-      _player,
-      configuration: const VideoControllerConfiguration(
-        enableHardwareAcceleration: true,
-        hwdec: _kHwdecZeroCopyOrder,
-      ),
-    );
+    _player = MpvPlayer();
 
     WidgetsBinding.instance.addObserver(this);
     _bindBackgroundCommands();
@@ -175,6 +170,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _enterSavedFullscreenOrientation();
     _initBrightness();
     _bindStreams();
+    _bufferingShowTimer = Timer(const Duration(milliseconds: 250), () {
+      if (mounted && _isBuffering && !_isExiting) {
+        setState(() => _showBufferingSpinner = true);
+      }
+    });
     _initAndOpen();
     _resetHideTimer();
   }
@@ -186,8 +186,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       _isInBackground = true;
       if (_bgPlaybackEnabled) {
-        if (_currentItem.isVideo && _player.platform is NativePlayer) {
-          (_player.platform as NativePlayer).setProperty('vid', 'no');
+        if (_currentItem.isVideo) {
+          _player.setProperty('vid', 'no');
         }
         if (_isPlaying) {
           _syncBackgroundNotification();
@@ -202,8 +202,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     } else if (state == AppLifecycleState.resumed) {
       _isInBackground = false;
       if (_bgPlaybackEnabled) {
-        if (_currentItem.isVideo && _player.platform is NativePlayer) {
-          (_player.platform as NativePlayer).setProperty('vid', 'auto');
+        if (_currentItem.isVideo) {
+          _player.setProperty('vid', 'auto');
         }
       } else if (_wasPlayingBeforeBackground) {
         _wasPlayingBeforeBackground = false;
@@ -231,6 +231,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _statsTimer?.cancel();
     _seekDebounceTimer?.cancel();
     _hintClearTimer?.cancel();
+    _bufferingShowTimer?.cancel();
     if (!_isExiting) {
       SmbStreamProxy.instance.cancelPlaybackStreams();
       ThumbnailService.instance.setPlaybackPaused(false);
@@ -263,10 +264,35 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         fit: StackFit.expand,
         children: [
           Center(
-              child: Video(
-                controller: _controller,
+              child: MpvVideoView(
                 fit: _boxFit,
-                controls: NoVideoControls,
+              ),
+            ),
+
+          if (_selfTestRunning && _selfTestStatusText != null)
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 12,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.7)),
+                    ),
+                    child: Text(
+                      '自检中: $_selfTestStatusText',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
 
@@ -337,7 +363,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   onLongPressEnd: (_) {
                     if (_isLongPress2x) {
                       _isLongPress2x = false;
-                      _applyPlaybackRate(_speed);
+                      if ((_speed - _lastAppliedRate).abs() >= 0.001) {
+                        _applyPlaybackRate(_speed);
+                      }
                       if (_longPressHandledToggle) {
                         _hintClearTimer?.cancel();
                         _hintClearTimer = Timer(const Duration(milliseconds: 950), () {
@@ -362,7 +390,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     if (_isLongPress2x) {
                       _isLongPress2x = false;
                       _longPressHandledToggle = false;
-                      _applyPlaybackRate(_speed);
+                      if ((_speed - _lastAppliedRate).abs() >= 0.001) {
+                        _applyPlaybackRate(_speed);
+                      }
                       setState(() {
                         _longPressShowFeedback = false;
                         _longPressSlideProgress = 0.0;
@@ -380,7 +410,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     _dragAccumulatedDx = 0.0;
                     _dragSignedDeltaMs = 0.0;
                     _dragSmoothedSpeed = 0.45;
-                    _wasPlayingBeforeSeekDrag = false;
                     _dragStartPosition = _position;
                     _dragTargetPosition = _position;
                     _lastDragTime = DateTime.now();
@@ -398,10 +427,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         return;
                       }
                       _seekDragActive = true;
-                      _wasPlayingBeforeSeekDrag = _isPlaying;
-                      if (_wasPlayingBeforeSeekDrag) {
-                        _player.pause();
-                      }
                       SeekPreviewService.instance.setBufferingPaused(true);
                       _dragStartPosition = _position;
                       _dragTargetPosition = _position;
@@ -462,26 +487,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   onHorizontalDragEnd: (_) {
                     if (_isDraggingSeek) {
                       final wasActive = _seekDragActive;
-                      final shouldResume = _wasPlayingBeforeSeekDrag;
                       final target = _dragTargetPosition;
                       _isDraggingSeek = false;
                       _seekDragActive = false;
                       _dragAccumulatedDx = 0.0;
                       _dragSignedDeltaMs = 0.0;
-                      _wasPlayingBeforeSeekDrag = false;
                       SeekPreviewService.instance.setBufferingPaused(false);
                       if (wasActive) {
                         _seekDebounceTimer?.cancel();
-                        _seekDebounceTimer = Timer(
-                          const Duration(milliseconds: 50),
-                          () async {
-                            if (!mounted) return;
-                            await _player.seek(target);
-                            if (mounted && shouldResume) {
-                              await _player.play();
-                            }
-                          },
-                        );
+                        _position = target;
+                        unawaited(_player.seek(target));
                       }
                     }
                     setState(() {
@@ -490,16 +505,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     });
                   },
                   onHorizontalDragCancel: () {
-                    final shouldResume = _seekDragActive && _wasPlayingBeforeSeekDrag;
                     _isDraggingSeek = false;
                     _seekDragActive = false;
                     _dragAccumulatedDx = 0.0;
                     _dragSignedDeltaMs = 0.0;
-                    _wasPlayingBeforeSeekDrag = false;
                     SeekPreviewService.instance.setBufferingPaused(false);
-                    if (shouldResume) {
-                      _player.play();
-                    }
                     setState(() {
                       _gestureHint = null;
                       _seekPreviewBytes = null;
@@ -557,7 +567,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               },
             ),
 
-          if (_isBuffering)
+          if (_showBufferingSpinner)
             const IgnorePointer(
               child: Center(
                 child: CircularProgressIndicator(color: Colors.white),
