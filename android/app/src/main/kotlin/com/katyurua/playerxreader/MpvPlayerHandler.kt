@@ -28,7 +28,7 @@ import java.util.concurrent.Executors
 class MpvPlayerHandler(
     private val appContext: Context,
     messenger: BinaryMessenger,
-) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler, MPVLib.EventObserver {
+) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler, MPVLib.EventObserver, MPVLib.LogObserver {
 
     companion object {
         private const val TAG = "MpvPlayerHandler"
@@ -208,6 +208,7 @@ class MpvPlayerHandler(
             MPVLib.setOptionString("idle", "once")
 
             MPVLib.addObserver(this)
+            MPVLib.addLogObserver(this)
             observeDefaultProperties()
             isInitialized = true
         }
@@ -354,6 +355,7 @@ class MpvPlayerHandler(
             pendingLoadCommand = null
             try {
                 MPVLib.removeObserver(this)
+                MPVLib.removeLogObserver(this)
                 if (surfaceAttached) {
                     MPVLib.setPropertyString("vo", "null")
                     MPVLib.setPropertyString("force-window", "no")
@@ -496,12 +498,18 @@ class MpvPlayerHandler(
             }
             "setRate" -> {
                 val rate = (call.arguments as? Number)?.toDouble() ?: 1.0
+                val enqMs = System.currentTimeMillis()
                 workerExecutor.execute {
+                    val startMs = System.currentTimeMillis()
                     synchronized(lock) {
                         if (isInitialized) {
                             MPVLib.setPropertyDouble("speed", rate)
                         }
                     }
+                    val endMs = System.currentTimeMillis()
+                    PlaybackForegroundService.enqueueLog(
+                        "[MPV] setRate($rate) queue=${startMs - enqMs}ms native=${endMs - startMs}ms"
+                    )
                     mainHandler.post { result.success(null) }
                 }
             }
@@ -652,10 +660,12 @@ class MpvPlayerHandler(
             }
             "paused-for-cache" -> {
                 lastPausedForCache = value
+                PlaybackForegroundService.enqueueLog("[MPV] paused-for-cache=$value")
                 emitBufferingState()
             }
             "core-idle" -> {
                 lastCoreIdle = value
+                PlaybackForegroundService.enqueueLog("[MPV] core-idle=$value")
                 emitBufferingState()
             }
             "eof-reached" -> {
@@ -709,12 +719,42 @@ class MpvPlayerHandler(
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                 fileLoading = false
+                PlaybackForegroundService.enqueueLog("[MPV] event: PLAYBACK_RESTART")
                 emitBufferingState()
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                 fileLoading = false
                 emitBufferingState()
             }
+        }
+    }
+
+    override fun logMessage(prefix: String, level: Int, text: String) {
+        // Forward key mpv audio/filter/sync/decoder logs to the diagnostic log file
+        // so speed-switch pauses can be diagnosed with millisecond precision.
+        val msg = text.trim()
+        if (msg.isEmpty()) return
+        val interesting = prefix == "ao/audiotrack" ||
+            prefix == "ao/aaudio" ||
+            prefix == "af" ||
+            prefix == "ad" ||
+            prefix == "vd" ||
+            prefix == "vo/gpu" ||
+            prefix == "scaletempo2" ||
+            (prefix == "cplayer" && (
+                msg.contains("AO:", ignoreCase = true) ||
+                msg.contains("VO:", ignoreCase = true) ||
+                msg.contains("audio", ignoreCase = true) ||
+                msg.contains("speed", ignoreCase = true) ||
+                msg.contains("frame", ignoreCase = true) ||
+                msg.contains("desync", ignoreCase = true) ||
+                msg.contains("restart", ignoreCase = true) ||
+                msg.contains("pause", ignoreCase = true) ||
+                msg.contains("reset", ignoreCase = true)
+            )) ||
+            level <= 30 // error / warn / fatal
+        if (interesting) {
+            PlaybackForegroundService.enqueueLog("[MPV:$prefix:$level] $msg")
         }
     }
 
