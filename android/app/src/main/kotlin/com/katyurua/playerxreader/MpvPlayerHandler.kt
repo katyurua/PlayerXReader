@@ -176,7 +176,13 @@ class MpvPlayerHandler(
             MPVLib.setOptionString("hwdec", hwdec)
             MPVLib.setOptionString("hwdec-codecs", "all")
             MPVLib.setOptionString("hr-seek", "no")
-            MPVLib.setOptionString("audio-buffer", "0.2")
+            // Keep audio buffer tight and keep scaletempo2 permanently in the filter chain
+            // so switching speed (e.g. long-press 1x -> 2x -> 1x) doesn't stall video on
+            // the old-speed AudioTrack buffer or rebuild the audio filter graph dynamically.
+            MPVLib.setOptionString("audio-buffer", "0.05")
+            MPVLib.setOptionString("audio-stream-silence", "yes")
+            MPVLib.setOptionString("audio-wait-open", "0")
+            MPVLib.setOptionString("af", "scaletempo2")
             MPVLib.setOptionString("demuxer-seekable-cache", "yes")
             MPVLib.setOptionString("cache-pause-wait", "0.1")
             MPVLib.setOptionString("ytdl", "no")
