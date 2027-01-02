@@ -225,6 +225,17 @@ class MainActivity : FlutterActivity() {
                         result.success("")
                     }
                 }
+                "setKeepScreenOn" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    runOnUiThread {
+                        if (enabled) {
+                            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+                    result.success(null)
+                }
                 "stop" -> {
                     stopService(Intent(this, PlaybackForegroundService::class.java))
                     result.success(null)
@@ -321,6 +332,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         PlaybackForegroundService.onMediaCommand = null
         PlaybackForegroundService.onDebugLog = null
         // 用户按返回键彻底退出 Activity 时（非屏幕旋转等配置重建），同步停止前台媒体服务，避免通知栏残留与时间继续走动

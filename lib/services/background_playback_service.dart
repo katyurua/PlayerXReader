@@ -192,6 +192,20 @@ class BackgroundPlaybackService {
     }
   }
 
+  bool? _lastKeepScreenOn;
+
+  Future<void> setKeepScreenOn(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    if (_lastKeepScreenOn == enabled) return;
+    _lastKeepScreenOn = enabled;
+    try {
+      await _channel.invokeMethod('setKeepScreenOn', {'enabled': enabled});
+    } catch (e) {
+      _lastKeepScreenOn = null;
+      AppLogger.instance.log('BG', 'setKeepScreenOn($enabled) 失败: $e');
+    }
+  }
+
   Future<void> stop() async {
     if (!Platform.isAndroid || !_isRunning) return;
     _isRunning = false;

@@ -185,6 +185,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (_isExiting) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       _isInBackground = true;
+      _syncKeepScreenOn();
       if (_bgPlaybackEnabled) {
         if (_currentItem.isVideo) {
           _player.setProperty('vid', 'no');
@@ -201,6 +202,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       }
     } else if (state == AppLifecycleState.resumed) {
       _isInBackground = false;
+      _syncKeepScreenOn();
       if (_bgPlaybackEnabled) {
         if (_currentItem.isVideo) {
           _player.setProperty('vid', 'auto');
@@ -217,6 +219,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     _pipChannel.setMethodCallHandler(null);
+    unawaited(BackgroundPlaybackService.instance.setKeepScreenOn(false));
     WidgetsBinding.instance.removeObserver(this);
     unawaited(SeekPreviewService.instance.stopAndClear());
     if (!_handedOffToMini) {

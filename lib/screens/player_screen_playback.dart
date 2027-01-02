@@ -39,6 +39,12 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     }, owner: this);
   }
 
+  void _syncKeepScreenOn() {
+    final shouldKeepOn =
+        _currentItem.isVideo && _isPlaying && !_isExiting && !_isInBackground;
+    unawaited(BackgroundPlaybackService.instance.setKeepScreenOn(shouldKeepOn));
+  }
+
   void _syncBackgroundNotification({
     bool includeArtwork = true,
     bool progressOnly = false,
@@ -213,6 +219,7 @@ extension _PlayerScreenPlayback on _PlayerScreenState {
     _subs.add(_player.stream.playing.listen((p) {
       if (mounted) {
         _setState(() => _isPlaying = p);
+        _syncKeepScreenOn();
         _syncBackgroundNotification();
       }
     }));
