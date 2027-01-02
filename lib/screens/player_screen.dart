@@ -93,6 +93,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   double _longPressSlideProgress = 0.0;
   double _longPressActiveRate = 2.0;
   Timer? _hintClearTimer;
+  bool _isVerticalDragging = false;
+  int _verticalDragGen = 0;
   GestureSettings _gestures = const GestureSettings();
   PlaybackSettings _playbackSettings = const PlaybackSettings();
   bool _isSliderDragging = false;
@@ -518,7 +520,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       _seekPreviewBytes = null;
                     });
                   },
-                  onVerticalDragUpdate: (details) async {
+                  onVerticalDragStart: (_) {
+                    _isVerticalDragging = true;
+                    _verticalDragGen++;
+                    _hintClearTimer?.cancel();
+                  },
+                  onVerticalDragUpdate: (details) {
+                    if (!_isVerticalDragging) {
+                      _isVerticalDragging = true;
+                      _verticalDragGen++;
+                    }
+                    final myGen = _verticalDragGen;
                     final delta = -details.delta.dy / size.height;
                     final isLeft = details.localPosition.dx < size.width / 2;
                     final action = isLeft
@@ -527,31 +539,58 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     if (action == GestureAction.brightness) {
                       _brightness = (_brightness + delta).clamp(0.0, 1.0);
                       _brightnessModified = true;
-                      try {
-                        await ScreenBrightness()
-                            .setApplicationScreenBrightness(_brightness);
-                      } catch (e) {
-                        AppLogger.instance.log('PLAYER', '捕获异常(L1534): $e');
-                      }
+                      final target = _brightness;
                       if (mounted) {
+                        _hintClearTimer?.cancel();
                         setState(() => _gestureHint =
-                            '亮度 ${(_brightness * 100).round()}%');
+                            '亮度 ${(target * 100).round()}%');
+                        _hintClearTimer = Timer(const Duration(milliseconds: 1200), () {
+                          if (mounted && !_isVerticalDragging && _verticalDragGen == myGen) {
+                            setState(() => _gestureHint = null);
+                          }
+                        });
                       }
+                      unawaited(
+                        ScreenBrightness()
+                            .setApplicationScreenBrightness(target)
+                            .catchError((Object e) {
+                          AppLogger.instance.log('PLAYER', '捕获异常(L1534): $e');
+                        }),
+                      );
                     } else if (action == GestureAction.volume) {
                       _systemVolume = (_systemVolume + delta).clamp(0.0, 1.0);
-                      try {
-                        await VolumeController.instance.setVolume(_systemVolume);
-                      } catch (e) {
-                        AppLogger.instance.log('PLAYER', '捕获异常(L1543): $e');
-                      }
+                      final target = _systemVolume;
                       if (mounted) {
+                        _hintClearTimer?.cancel();
                         setState(() => _gestureHint =
-                            '系统音量 ${(_systemVolume * 100).round()}%');
+                            '系统音量 ${(target * 100).round()}%');
+                        _hintClearTimer = Timer(const Duration(milliseconds: 1200), () {
+                          if (mounted && !_isVerticalDragging && _verticalDragGen == myGen) {
+                            setState(() => _gestureHint = null);
+                          }
+                        });
                       }
+                      unawaited(
+                        VolumeController.instance
+                            .setVolume(target)
+                            .catchError((Object e) {
+                          AppLogger.instance.log('PLAYER', '捕获异常(L1543): $e');
+                        }),
+                      );
                     }
                   },
-                  onVerticalDragEnd: (_) =>
-                      setState(() => _gestureHint = null),
+                  onVerticalDragEnd: (_) {
+                    _isVerticalDragging = false;
+                    _verticalDragGen++;
+                    _hintClearTimer?.cancel();
+                    if (mounted) setState(() => _gestureHint = null);
+                  },
+                  onVerticalDragCancel: () {
+                    _isVerticalDragging = false;
+                    _verticalDragGen++;
+                    _hintClearTimer?.cancel();
+                    if (mounted) setState(() => _gestureHint = null);
+                  },
                 );
               },
             )
